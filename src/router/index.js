@@ -35,6 +35,13 @@ const routes = [
         name: 'project-board',
         component: () => import('@/views/ProjectBoardView.vue'),
       },
+      {
+        // /qa opens the selected project (the view adds its key); the view sets the full title.
+        path: 'qa/:projectKey?',
+        name: 'qa',
+        component: () => import('@/views/QaCenterView.vue'),
+        meta: { title: 'QA Center' },
+      },
       ...plannedModuleRoutes,
       {
         path: ':pathMatch(.*)*',

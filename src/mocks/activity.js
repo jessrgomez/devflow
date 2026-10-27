@@ -3,7 +3,7 @@
  *
  * Activity shape: actor + action + target, rendered as
  * "<actor> <action> <target> <detail>", with an optional quoted excerpt.
- * type: status_change | comment | test_failed | test_passed | deploy | created | assigned | completed
+ * type: status_change | comment | test_failed | test_passed | test_blocked | deploy | created | assigned | completed | updated
  */
 import { hoursAgo, minutesAgo } from './mockHelpers.js'
 
@@ -138,7 +138,7 @@ export const mockActivity = [
     action: 'marked',
     target: 'TC-88',
     detail: 'as failed on PAY-63 (partial refund rounding)',
-    createdAt: hoursAgo(3),
+    createdAt: hoursAgo(26),
   },
   {
     id: 'a-24',

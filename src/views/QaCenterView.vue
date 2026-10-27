@@ -1,0 +1,430 @@
+<script setup>
+/*
+ * QA Center for one project: /qa/:projectKey (/qa opens the project selected in the top bar).
+ * Test cases grouped by suite with their latest result, a details panel opened
+ * from the URL (?case=TC-311), and forms to write test cases and record results.
+ * Filters live in the URL too (?q=&suite=&result=).
+ */
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import AppIcon from '@/components/base/AppIcon.vue'
+import BasePanel from '@/components/base/BasePanel.vue'
+import PageHeader from '@/components/base/PageHeader.vue'
+import StateMessage from '@/components/base/StateMessage.vue'
+import StatCard from '@/components/dashboard/StatCard.vue'
+import TestCaseDetailsDrawer from '@/components/qa/TestCaseDetailsDrawer.vue'
+import TestCaseFilters from '@/components/qa/TestCaseFilters.vue'
+import TestCaseFormDialog from '@/components/qa/TestCaseFormDialog.vue'
+import TestCaseTable from '@/components/qa/TestCaseTable.vue'
+import TestResultFormDialog from '@/components/qa/TestResultFormDialog.vue'
+import { useProjectQa } from '@/composables/useProjectQa.js'
+import { useTaskFilters } from '@/composables/useTaskFilters.js'
+import { RESULT_FILTERS, getResultMeta } from '@/constants/qaMeta.js'
+import { useToastStore } from '@/stores/toastStore.js'
+import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+import { computeQaSummary } from '@/utils/dashboardMetrics.js'
+import {
+  buildTestCaseRows,
+  filterTestCaseRows,
+  groupRowsBySuite,
+  listSuites,
+  resultsForCase,
+  summarizeFailures,
+  summarizeTestResults,
+} from '@/utils/qaMetrics.js'
+
+const route = useRoute()
+const router = useRouter()
+const workspace = useWorkspaceStore()
+const toast = useToastStore()
+
+// ---------- Project (from the URL) ----------
+const project = computed(() => workspace.findProjectByKey(route.params.projectKey))
+const isWorkspaceLoading = computed(() => workspace.status === 'idle' || workspace.status === 'loading')
+const hasNoProjects = computed(() => workspace.status === 'ready' && workspace.projects.length === 0)
+const projectNotFound = computed(
+  () => workspace.status === 'ready' && Boolean(route.params.projectKey) && !project.value,
+)
+
+// /qa has no project in the URL yet: open the selected project's QA Center.
+watch(
+  () => [workspace.status, route.params.projectKey],
+  () => {
+    if (workspace.status !== 'ready' || route.params.projectKey || !workspace.currentProject) return
+    router.replace({ name: 'qa', params: { projectKey: workspace.currentProject.key }, query: route.query })
+  },
+  { immediate: true },
+)
+
+// Opening a project's QA Center also makes it the selected project in the top bar.
+watch(
+  project,
+  (current) => {
+    if (!current) return
+    workspace.selectProject(current.id)
+    document.title = `QA Center · ${current.name} · DevFlow`
+  },
+  { immediate: true },
+)
+
+// ---------- Data ----------
+const qa = useProjectQa(() => project.value?.id)
+
+const isLoading = computed(
+  () => isWorkspaceLoading.value || qa.status.value === 'idle' || qa.status.value === 'loading',
+)
+const tasksById = computed(() => Object.fromEntries(qa.tasks.value.map((task) => [task.id, task])))
+const rows = computed(() => buildTestCaseRows(qa.testCases.value, qa.results.value, tasksById.value))
+const suites = computed(() => listSuites(qa.testCases.value))
+const members = computed(() =>
+  (project.value?.memberIds ?? []).map((id) => workspace.usersById[id]).filter(Boolean),
+)
+
+// ---------- Filters ----------
+const { filters: urlFilters, setFilter, clearFilters } = useTaskFilters(['q', 'suite', 'result'])
+
+// A suite or result in the URL that doesn't exist is ignored.
+const filters = computed(() => ({
+  q: urlFilters.value.q,
+  suite: suites.value.includes(urlFilters.value.suite) ? urlFilters.value.suite : '',
+  result: RESULT_FILTERS.some((option) => option.key === urlFilters.value.result) ? urlFilters.value.result : '',
+}))
+const activeFilterCount = computed(() => Object.values(filters.value).filter(Boolean).length)
+const visibleRows = computed(() => filterTestCaseRows(rows.value, filters.value))
+const groups = computed(() => groupRowsBySuite(visibleRows.value))
+
+// ---------- Summary cards ----------
+const statCards = computed(() => {
+  const summary = computeQaSummary(summarizeTestResults(qa.testCases.value, qa.results.value))
+  const failures = summarizeFailures(rows.value)
+  const failedCount = summary?.failed ?? 0
+  const notRunCount = summary?.notRun ?? rows.value.length
+  const failedMeta =
+    [
+      failures.awaitingFixCount && `${failures.awaitingFixCount} awaiting a fix`,
+      failures.withoutBugCount && `${failures.withoutBugCount} not handed off`,
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'All fixes are ready for retest'
+
+  return [
+    {
+      id: 'pass-rate',
+      label: 'Pass rate',
+      icon: 'check-circle',
+      tone: 'teal',
+      value: summary?.passRate != null ? `${summary.passRate}%` : '—',
+      meta: summary?.executed ? `${summary.passed} of ${summary.executed} cases run passed` : 'No results yet',
+      metaTone: 'neutral',
+    },
+    {
+      id: 'failed',
+      label: 'Failed',
+      icon: 'x-circle',
+      tone: 'red',
+      value: failedCount,
+      meta: failedCount ? failedMeta : 'No failing tests',
+      metaTone: failures.withoutBugCount ? 'danger' : failedCount ? 'warning' : 'success',
+    },
+    {
+      id: 'retest',
+      label: 'Ready for retest',
+      icon: 'refresh',
+      tone: 'violet',
+      value: failures.readyForRetestCount,
+      meta: failures.readyForRetestCount ? 'Fixed bugs waiting for QA' : 'Nothing waiting',
+      metaTone: failures.readyForRetestCount ? 'warning' : 'neutral',
+    },
+    {
+      id: 'blocked',
+      label: 'Blocked',
+      icon: 'ban',
+      tone: 'amber',
+      value: summary?.blocked ?? 0,
+      meta: `${notRunCount} not run · ${rows.value.length} cases in total`,
+      metaTone: 'neutral',
+    },
+  ]
+})
+
+// ---------- Test case details (driven by the URL) ----------
+const openCaseKey = computed(() =>
+  typeof route.query.case === 'string' ? route.query.case.toUpperCase() : '',
+)
+const openRow = computed(() => rows.value.find((row) => row.key === openCaseKey.value) ?? null)
+const openRowResults = computed(() => (openRow.value ? resultsForCase(qa.results.value, openRow.value.id) : []))
+
+function caseLink(row) {
+  return { query: { ...route.query, case: row.key } }
+}
+
+async function closeCaseDetails() {
+  const closedKey = openCaseKey.value
+  const query = { ...route.query }
+  delete query.case
+  await router.replace({ query })
+  await nextTick()
+
+  // The dialog returns focus to the link that opened it. If that row was
+  // re-rendered (e.g. it moved to another suite), focus its new copy instead.
+  const active = document.activeElement
+  const focusWasLost =
+    !active || active === document.body || Boolean(active.closest('dialog:not([open])'))
+  if (focusWasLost) document.querySelector(`[data-case-key="${closedKey}"]`)?.focus()
+}
+
+const detailsFeedback = ref(null)
+watch(openCaseKey, () => {
+  detailsFeedback.value = null
+})
+
+/** Inside the open details panel, show the message there (a toast would be hidden behind it). */
+function notify(tone, message) {
+  if (openCaseKey.value) detailsFeedback.value = { tone, message }
+  else toast[tone](message)
+}
+
+// ---------- Create / edit test case ----------
+const caseForm = reactive({ open: false, testCase: null })
+
+function openCreateCase() {
+  caseForm.testCase = null
+  caseForm.open = true
+}
+
+function openEditCase(row) {
+  caseForm.testCase = qa.testCases.value.find((testCase) => testCase.id === row.id) ?? null
+  caseForm.open = true
+}
+
+/** Called by TestCaseFormDialog. Throws on failure so the form can show the error. */
+async function submitTestCase(values) {
+  if (caseForm.testCase) {
+    const saved = await qa.editTestCase(caseForm.testCase.id, values)
+    notify('success', `Saved changes to ${saved.key}.`)
+    return
+  }
+  const created = await qa.addTestCase(project.value.id, values)
+  const isVisible = visibleRows.value.some((row) => row.id === created.id)
+  toast.success(isVisible ? `Created ${created.key}.` : `Created ${created.key}. Clear the filters to see it.`)
+}
+
+// ---------- Record a result ----------
+const resultForm = reactive({ open: false, caseId: null })
+const resultFormRow = computed(() => rows.value.find((row) => row.id === resultForm.caseId) ?? null)
+
+function openRecordResult(row) {
+  resultForm.caseId = row.id
+  resultForm.open = true
+}
+
+function describeSavedResult(row, payload, { result, bugTask }, bugStatusBefore) {
+  const message = `${row.key} marked as ${getResultMeta(result.status).label.toLowerCase()}.`
+  if (!bugTask) return message
+  if (payload.handoff?.type === 'create') return `${message} Created bug ${bugTask.key}.`
+  if (payload.handoff?.type === 'link') {
+    return bugTask.status !== bugStatusBefore
+      ? `${message} Linked ${bugTask.key} and moved it back to To do.`
+      : `${message} Linked to ${bugTask.key}.`
+  }
+  if (bugTask.status !== bugStatusBefore) return `${message} ${bugTask.key} moved to Done.`
+  return message
+}
+
+/** Called by TestResultFormDialog. Throws on failure so the form can show the error. */
+async function submitResult(payload) {
+  const row = resultFormRow.value
+  const bugId = payload.handoff?.taskId ?? row.bugTask?.id
+  const bugStatusBefore = tasksById.value[bugId]?.status
+  const saved = await qa.recordResult(row.id, payload)
+  notify('success', describeSavedResult(row, payload, saved, bugStatusBefore))
+}
+</script>
+
+<template>
+  <div class="qa-page">
+    <div v-if="isWorkspaceLoading || (!route.params.projectKey && !hasNoProjects)" class="qa-page__header-skeleton" aria-label="Loading QA Center">
+      <span class="skeleton" style="width: 220px; height: 30px" />
+      <span class="skeleton" style="width: 320px; height: 14px" />
+    </div>
+
+    <StateMessage
+      v-else-if="hasNoProjects"
+      icon="folder"
+      title="No projects yet"
+      description="Test cases belong to a project. Create one to start writing them."
+      class="qa-page__state"
+    >
+      <RouterLink to="/projects" class="btn btn--secondary btn--sm">Go to Projects</RouterLink>
+    </StateMessage>
+
+    <StateMessage
+      v-else-if="projectNotFound"
+      icon="folder"
+      title="Project not found"
+      :description="`There's no project with the key “${route.params.projectKey}”.`"
+      class="qa-page__state"
+    >
+      <RouterLink to="/qa" class="btn btn--secondary btn--sm">Open the QA Center</RouterLink>
+    </StateMessage>
+
+    <template v-else-if="project">
+      <PageHeader title="QA Center">
+        <template #subtitle>
+          <span>Test cases and results for <strong>{{ project.name }}</strong>.</span>
+        </template>
+        <template #actions>
+          <button
+            type="button"
+            class="btn btn--primary"
+            :disabled="isLoading || qa.status.value === 'error'"
+            @click="openCreateCase"
+          >
+            <AppIcon name="plus" :size="16" />
+            New test case
+          </button>
+        </template>
+      </PageHeader>
+
+      <StateMessage
+        v-if="qa.status.value === 'error'"
+        variant="error"
+        title="We couldn't load the QA Center"
+        :description="qa.error.value?.message"
+        retryable
+        class="qa-page__state"
+        @retry="qa.reload"
+      />
+
+      <template v-else>
+        <section class="stat-grid" aria-label="Test summary">
+          <StatCard v-for="card in statCards" :key="card.id" v-bind="card" :loading="isLoading" />
+        </section>
+
+        <StateMessage
+          v-if="!isLoading && rows.length === 0"
+          icon="qa"
+          title="No test cases yet"
+          description="Write the first test case: the steps to run and what should happen. Then record results as you test."
+          class="qa-page__state"
+        >
+          <button type="button" class="btn btn--primary btn--sm" @click="openCreateCase">
+            <AppIcon name="plus" :size="14" />
+            Create a test case
+          </button>
+        </StateMessage>
+
+        <template v-else>
+          <TestCaseFilters
+            :filters="filters"
+            :suites="suites"
+            :active-filter-count="activeFilterCount"
+            :result-count="visibleRows.length"
+            :total-count="rows.length"
+            :disabled="isLoading"
+            @change="setFilter"
+            @clear="clearFilters"
+          />
+
+          <StateMessage
+            v-if="!isLoading && visibleRows.length === 0"
+            icon="filter"
+            title="No test cases match these filters"
+            description="Try a different search or clear the filters."
+            class="qa-page__state"
+          >
+            <button type="button" class="btn btn--secondary btn--sm" @click="clearFilters">Clear filters</button>
+          </StateMessage>
+
+          <BasePanel v-else flush>
+            <TestCaseTable
+              :groups="groups"
+              :users-by-id="workspace.usersById"
+              :project-key="project.key"
+              :case-link="caseLink"
+              :loading="isLoading"
+              @run="openRecordResult"
+            />
+          </BasePanel>
+        </template>
+      </template>
+
+      <TestCaseDetailsDrawer
+        :open="Boolean(openCaseKey) && !isLoading && qa.status.value === 'success'"
+        :row="openRow"
+        :case-key="openCaseKey"
+        :results="openRowResults"
+        :project-key="project.key"
+        :users-by-id="workspace.usersById"
+        :tasks-by-id="tasksById"
+        :feedback="detailsFeedback"
+        @close="closeCaseDetails"
+        @edit="openEditCase"
+        @record="openRecordResult"
+      />
+
+      <TestCaseFormDialog
+        :open="caseForm.open"
+        :test-case="caseForm.testCase"
+        :tasks="qa.tasks.value"
+        :suites="suites"
+        :submit="submitTestCase"
+        @close="caseForm.open = false"
+      />
+
+      <TestResultFormDialog
+        :open="resultForm.open"
+        :row="resultFormRow"
+        :members="members"
+        :tasks="qa.tasks.value"
+        :submit="submitResult"
+        @close="resultForm.open = false"
+      />
+    </template>
+  </div>
+</template>
+
+<style scoped>
+/* Layout responds to the content width (the sidebar takes space on tablet/desktop). */
+.qa-page {
+  container-type: inline-size;
+}
+
+.qa-page__header-skeleton {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-6);
+}
+
+.qa-page__state {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+}
+
+@container (min-width: 320px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+}
+
+@container (min-width: 600px) {
+  .stat-grid {
+    gap: var(--space-4);
+  }
+}
+
+@container (min-width: 900px) {
+  .stat-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+</style>

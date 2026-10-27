@@ -13,6 +13,7 @@
  */
 import { mockResponse } from '@/mocks/mockHelpers.js'
 import { mockDb } from '@/mocks/mockDatabase.js'
+import { summarizeTestResults } from '@/utils/qaMetrics.js'
 
 const ACTIVITY_LIMIT = 20
 
@@ -25,7 +26,11 @@ function buildProjectDashboard(projectId) {
   return {
     tasks: mockDb.tasks.filter((task) => task.projectId === projectId),
     sprint: mockDb.sprints.find((sprint) => sprint.projectId === projectId) ?? null,
-    qaSummary: mockDb.qaSummaries.find((summary) => summary.projectId === projectId) ?? null,
+    // Counted from each test case's newest result, as the summary endpoint will do.
+    qaSummary: summarizeTestResults(
+      mockDb.testCases.filter((testCase) => testCase.projectId === projectId),
+      mockDb.testResults.filter((result) => result.projectId === projectId),
+    ),
     activity: mockDb.activity
       .filter((item) => item.projectId === projectId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
