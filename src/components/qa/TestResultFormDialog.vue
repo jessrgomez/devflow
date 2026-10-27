@@ -1,0 +1,769 @@
+<script setup>
+/*
+ * Record the result of running a test case:
+ *   - passed / failed / blocked, with notes (required unless passed)
+ *   - evidence: files (screenshots, recordings, logs) and links
+ *   - failed: hand off to developers by creating a bug task or linking an existing one
+ *   - retest (the last result failed): close the bug on a pass, or reopen it on a new failure
+ * `submit` is an async function from the parent that saves and throws on failure.
+ */
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import AppIcon from '@/components/base/AppIcon.vue'
+import BaseDialog from '@/components/base/BaseDialog.vue'
+import FormField from '@/components/base/FormField.vue'
+import TestResultBadge from './TestResultBadge.vue'
+import { FIX_READY_STATUSES, TEST_RESULT_STATUSES } from '@/constants/qaMeta.js'
+import { TASK_PRIORITIES, getStatusMeta } from '@/constants/taskMeta.js'
+import { formatRelativeTime } from '@/utils/dates.js'
+import { describeLink, formatFileSize } from '@/utils/evidence.js'
+import { TASK_TITLE_MAX } from '@/utils/taskValidation.js'
+import {
+  EVIDENCE_ACCEPT,
+  EVIDENCE_MAX_FILE_MB,
+  EVIDENCE_MAX_ITEMS,
+  RESULT_NOTES_MAX,
+  checkEvidenceFile,
+  parseEvidenceLink,
+  toTestResultPayload,
+  validateTestResultForm,
+} from '@/utils/testResultValidation.js'
+
+const props = defineProps({
+  open: { type: Boolean, default: false },
+  /** A row from buildTestCaseRows(): the case, its newest result and that result's bug. */
+  row: { type: Object, default: null },
+  /** Project members, for the new bug's assignee. */
+  members: { type: Array, default: () => [] },
+  /** All tasks in the project; bugs can be linked. */
+  tasks: { type: Array, default: () => [] },
+  submit: { type: Function, required: true },
+})
+
+const emit = defineEmits(['close'])
+
+// Used to focus the first field with an error after a failed submit (in form order).
+const FIELD_ELEMENT_IDS = {
+  status: 'result-status-passed',
+  notes: 'result-notes',
+  bugTitle: 'result-bug-title',
+  bugPriority: 'result-bug-priority',
+  bugAssigneeId: 'result-bug-assignee',
+  bugTaskId: 'result-bug-task',
+}
+
+const HANDOFF_OPTIONS = [
+  { key: 'create', label: 'Create a bug task', hint: 'Steps, actual result and evidence links are copied into it.' },
+  { key: 'link', label: 'Link an existing bug', hint: '' },
+  { key: 'none', label: 'Don’t hand off now', hint: 'You can create the bug when you run this test again.' },
+]
+
+const form = reactive({
+  status: '',
+  notes: '',
+  handoff: 'create',
+  bugTitle: '',
+  bugPriority: 'medium',
+  bugAssigneeId: '',
+  bugTaskId: '',
+  reopenBug: true,
+  closeBug: false,
+})
+const evidence = ref([])
+const linkText = ref('')
+const evidenceError = ref('')
+const errors = ref({})
+const submitted = ref(false)
+const saving = ref(false)
+const saveError = ref('')
+const initialSnapshot = ref('')
+const fileInputRef = ref(null)
+const linkInputRef = ref(null)
+const attachButtonRef = ref(null)
+
+// ---------- Retest context ----------
+const previousResult = computed(() => props.row?.latestResult ?? null)
+const isRetest = computed(() => previousResult.value?.status === 'failed')
+/** The bug the last failure was handed off as, if any. */
+const previousBug = computed(() => (isRetest.value ? props.row?.bugTask : null) ?? null)
+
+const bugOptions = computed(() => {
+  const bugs = props.tasks.filter((task) => task.type === 'bug' || task.id === previousBug.value?.id)
+  const isOpen = (task) => task.status !== 'done'
+  return bugs
+    .sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)) || a.key.localeCompare(b.key, undefined, { numeric: true }))
+    .map((task) => ({ value: task.id, label: `${task.key} · ${task.title} (${getStatusMeta(task.status).label})` }))
+})
+const linkedBug = computed(() => props.tasks.find((task) => task.id === form.bugTaskId) ?? null)
+const canReopenLinkedBug = computed(
+  () => form.handoff === 'link' && Boolean(linkedBug.value) && FIX_READY_STATUSES.includes(linkedBug.value.status),
+)
+const canCloseBug = computed(
+  () => form.status === 'passed' && Boolean(previousBug.value) && previousBug.value.status !== 'done',
+)
+
+const notesField = computed(() => {
+  if (form.status === 'failed') {
+    return { label: 'Actual result', required: true, placeholder: 'What happened instead of the expected result? Include the browser or device.' }
+  }
+  if (form.status === 'blocked') {
+    return { label: 'What’s blocking it?', required: true, placeholder: 'e.g. Staging doesn’t have the new build yet' }
+  }
+  return { label: 'Notes', required: false, placeholder: 'Anything worth knowing, e.g. the browsers you tested' }
+})
+
+// ---------- Form lifecycle ----------
+const isDirty = computed(
+  () => JSON.stringify(form) !== initialSnapshot.value || evidence.value.length > 0 || Boolean(linkText.value.trim()),
+)
+
+function resetForm() {
+  const row = props.row
+  if (!row) return
+  Object.assign(form, {
+    status: '',
+    notes: '',
+    handoff: previousBug.value ? 'link' : 'create',
+    bugTitle: `${row.key} fails: ${row.title}`.slice(0, TASK_TITLE_MAX),
+    bugPriority: row.priority,
+    bugAssigneeId: '',
+    bugTaskId: previousBug.value?.id ?? '',
+    reopenBug: true,
+    // A bug that's In QA is waiting for exactly this retest.
+    closeBug: previousBug.value?.status === 'qa',
+  })
+  evidence.value = []
+  linkText.value = ''
+  evidenceError.value = ''
+  errors.value = {}
+  submitted.value = false
+  saveError.value = ''
+  initialSnapshot.value = JSON.stringify(form)
+}
+
+watch(
+  () => props.open,
+  (open) => {
+    if (open) resetForm()
+  },
+  { immediate: true },
+)
+
+function validate() {
+  return validateTestResultForm(form, {
+    memberIds: props.members.map((user) => user.id),
+    bugTaskIds: bugOptions.value.map((option) => option.value),
+  })
+}
+
+watch(
+  form,
+  () => {
+    if (submitted.value) errors.value = validate()
+  },
+  { deep: true },
+)
+
+// ---------- Evidence ----------
+let evidenceUid = 0
+const evidenceIsFull = computed(() => evidence.value.length >= EVIDENCE_MAX_ITEMS)
+
+function handleFilesChosen(event) {
+  const files = [...event.target.files]
+  event.target.value = '' // lets the same file be chosen again after removing it
+  const problems = []
+
+  for (const file of files) {
+    if (evidence.value.length >= EVIDENCE_MAX_ITEMS) {
+      problems.push(`Only ${EVIDENCE_MAX_ITEMS} items can be attached, so some files were left out.`)
+      break
+    }
+    const problem = checkEvidenceFile(file)
+    if (problem) problems.push(problem)
+    else evidence.value.push({ uid: ++evidenceUid, type: 'file', file, name: file.name, size: file.size })
+  }
+  evidenceError.value = problems.join(' ')
+}
+
+/** Returns false (and shows why) if the pasted text isn't a link that can be added. */
+function addLink() {
+  if (evidenceIsFull.value) {
+    evidenceError.value = `Only ${EVIDENCE_MAX_ITEMS} items can be attached.`
+    return false
+  }
+  const { url, error } = parseEvidenceLink(linkText.value)
+  if (error) {
+    evidenceError.value = error
+    return false
+  }
+  evidence.value.push({ uid: ++evidenceUid, type: 'link', url, name: describeLink(url) })
+  linkText.value = ''
+  evidenceError.value = ''
+  return true
+}
+
+function removeEvidence(uid) {
+  evidence.value = evidence.value.filter((item) => item.uid !== uid)
+  evidenceError.value = ''
+  attachButtonRef.value?.focus()
+}
+
+// ---------- Submit ----------
+async function handleSubmit() {
+  submitted.value = true
+  errors.value = validate()
+
+  const firstInvalidField = Object.keys(FIELD_ELEMENT_IDS).find((field) => errors.value[field])
+  if (firstInvalidField) {
+    await nextTick()
+    document.getElementById(FIELD_ELEMENT_IDS[firstInvalidField])?.focus()
+    return
+  }
+  // A link pasted but not added yet is added now, so it isn't silently dropped.
+  if (linkText.value.trim() && !addLink()) {
+    linkInputRef.value?.focus()
+    return
+  }
+
+  saving.value = true
+  saveError.value = ''
+  try {
+    await props.submit(toTestResultPayload(form, evidence.value))
+    initialSnapshot.value = JSON.stringify(form)
+    evidence.value = []
+    emit('close')
+  } catch (err) {
+    saveError.value = err?.message || 'Something went wrong. Please try again.'
+  } finally {
+    saving.value = false
+  }
+}
+
+function confirmClose() {
+  if (saving.value) return false
+  return !isDirty.value || window.confirm('Discard this result? It hasn’t been saved.')
+}
+
+function cancel() {
+  if (confirmClose()) emit('close')
+}
+</script>
+
+<template>
+  <BaseDialog
+    :open="open"
+    :title="row ? (isRetest ? `Retest ${row.key}` : `Record result for ${row.key}`) : 'Record result'"
+    size="lg"
+    :before-close="confirmClose"
+    @close="emit('close')"
+  >
+    <form v-if="row" id="test-result-form" novalidate @submit.prevent="handleSubmit">
+      <div class="context">
+        <p class="context__title">{{ row.title }}</p>
+        <p v-if="previousResult" class="context__last">
+          Last result: <TestResultBadge :status="previousResult.status" />
+          <span>{{ formatRelativeTime(previousResult.executedAt) }}</span>
+        </p>
+        <p v-if="previousBug" class="context__bug">
+          <AppIcon name="bug" :size="14" />
+          Handed off as <strong class="task-key">{{ previousBug.key }}</strong>, now
+          {{ getStatusMeta(previousBug.status).label }}.
+        </p>
+        <details class="context__steps">
+          <summary>Show the {{ row.steps.length }} {{ row.steps.length === 1 ? 'step' : 'steps' }}</summary>
+          <p v-if="row.preconditions" class="context__preconditions">
+            <strong>Preconditions:</strong> {{ row.preconditions }}
+          </p>
+          <ol>
+            <li v-for="(step, index) in row.steps" :key="index">
+              {{ step.action }}
+              <span class="context__expected">Expected: {{ step.expected }}</span>
+            </li>
+          </ol>
+        </details>
+      </div>
+
+      <div v-if="saveError" class="form-alert" role="alert">
+        <AppIcon name="alert" :size="16" />
+        <span>{{ saveError }}</span>
+      </div>
+
+      <fieldset class="form-fieldset" :disabled="saving">
+        <!-- Result -->
+        <fieldset class="form-fieldset" :aria-describedby="errors.status ? 'result-status-error' : undefined">
+          <legend class="field-legend">Result <span class="field-legend__required" aria-hidden="true">*</span></legend>
+          <div class="result-options">
+            <label
+              v-for="option in TEST_RESULT_STATUSES"
+              :key="option.key"
+              class="result-option"
+              :class="[`result-option--${option.key}`, { 'is-selected': form.status === option.key }]"
+            >
+              <input
+                :id="`result-status-${option.key}`"
+                v-model="form.status"
+                type="radio"
+                name="result-status"
+                :value="option.key"
+                :aria-invalid="errors.status ? 'true' : undefined"
+              />
+              <AppIcon :name="option.icon" :size="18" class="result-option__icon" />
+              {{ option.label }}
+            </label>
+          </div>
+          <p v-if="errors.status" id="result-status-error" class="field-error-text">
+            <AppIcon name="alert" :size="14" />
+            {{ errors.status }}
+          </p>
+        </fieldset>
+
+        <!-- Notes -->
+        <FormField
+          id="result-notes"
+          :label="notesField.label"
+          :hint="`${form.notes.length} / ${RESULT_NOTES_MAX} characters`"
+          :error="errors.notes"
+          :required="notesField.required"
+          class="section"
+        >
+          <template #default="{ describedBy, invalid }">
+            <textarea
+              id="result-notes"
+              v-model="form.notes"
+              class="form-control"
+              rows="4"
+              :placeholder="notesField.placeholder"
+              :aria-describedby="describedBy"
+              :aria-invalid="invalid"
+              :aria-required="notesField.required ? 'true' : undefined"
+            />
+          </template>
+        </FormField>
+
+        <!-- Evidence -->
+        <fieldset class="form-fieldset section" aria-describedby="result-evidence-help">
+          <legend class="field-legend">Evidence</legend>
+          <p id="result-evidence-help" class="help-text">
+            Screenshots, recordings, PDFs or logs up to {{ EVIDENCE_MAX_FILE_MB }} MB each, or links (CI run, video).
+            Up to {{ EVIDENCE_MAX_ITEMS }} items. Demo: files stay in this browser until the page is reloaded.
+          </p>
+
+          <div class="evidence-actions">
+            <button
+              ref="attachButtonRef"
+              type="button"
+              class="btn btn--secondary btn--sm"
+              :disabled="evidenceIsFull"
+              @click="fileInputRef.click()"
+            >
+              <AppIcon name="paperclip" :size="14" />
+              Attach files
+            </button>
+            <input
+              ref="fileInputRef"
+              type="file"
+              multiple
+              :accept="EVIDENCE_ACCEPT"
+              hidden
+              @change="handleFilesChosen"
+            />
+            <div class="evidence-link">
+              <label for="result-evidence-link" class="visually-hidden">Link to evidence</label>
+              <input
+                id="result-evidence-link"
+                ref="linkInputRef"
+                v-model="linkText"
+                type="url"
+                class="form-control"
+                placeholder="https://"
+                autocomplete="off"
+                :disabled="evidenceIsFull"
+                :aria-invalid="evidenceError && linkText ? 'true' : undefined"
+                aria-describedby="result-evidence-error"
+                @keydown.enter.prevent="addLink"
+              />
+              <button type="button" class="btn btn--secondary btn--sm" :disabled="evidenceIsFull" @click="addLink">
+                <AppIcon name="link" :size="14" />
+                Add link
+              </button>
+            </div>
+          </div>
+
+          <div id="result-evidence-error" aria-live="polite">
+            <p v-if="evidenceError" class="field-error-text">
+              <AppIcon name="alert" :size="14" />
+              {{ evidenceError }}
+            </p>
+          </div>
+
+          <ul v-if="evidence.length" role="list" class="pending-evidence" aria-label="Evidence to save">
+            <li v-for="item in evidence" :key="item.uid" class="pending-evidence__item">
+              <AppIcon :name="item.type === 'link' ? 'link' : 'file'" :size="16" class="pending-evidence__icon" />
+              <span class="pending-evidence__name">{{ item.name }}</span>
+              <span v-if="item.size != null" class="pending-evidence__size">{{ formatFileSize(item.size) }}</span>
+              <button
+                type="button"
+                class="icon-btn pending-evidence__remove"
+                :aria-label="`Remove ${item.name}`"
+                @click="removeEvidence(item.uid)"
+              >
+                <AppIcon name="close" :size="16" />
+              </button>
+            </li>
+          </ul>
+        </fieldset>
+
+        <!-- Failed: hand off to developers -->
+        <fieldset v-if="form.status === 'failed'" class="form-fieldset section handoff-fieldset">
+          <legend class="field-legend">Hand off to developers</legend>
+          <div class="choice-list">
+            <label v-for="option in HANDOFF_OPTIONS" :key="option.key" class="choice">
+              <input v-model="form.handoff" type="radio" name="result-handoff" :value="option.key" />
+              <span>
+                {{ option.label }}
+                <span v-if="option.hint" class="choice__hint">{{ option.hint }}</span>
+              </span>
+            </label>
+          </div>
+
+          <div v-if="form.handoff === 'create'" class="form-grid form-grid--2 handoff__fields">
+            <FormField
+              id="result-bug-title"
+              label="Bug title"
+              :hint="`${form.bugTitle.trim().length} / ${TASK_TITLE_MAX} characters`"
+              :error="errors.bugTitle"
+              required
+              class="form-grid__full"
+            >
+              <template #default="{ describedBy, invalid }">
+                <input
+                  id="result-bug-title"
+                  v-model="form.bugTitle"
+                  class="form-control"
+                  type="text"
+                  autocomplete="off"
+                  :aria-describedby="describedBy"
+                  :aria-invalid="invalid"
+                  aria-required="true"
+                />
+              </template>
+            </FormField>
+            <FormField id="result-bug-priority" label="Priority" :error="errors.bugPriority" required>
+              <template #default="{ describedBy, invalid }">
+                <select
+                  id="result-bug-priority"
+                  v-model="form.bugPriority"
+                  class="form-control"
+                  :aria-describedby="describedBy"
+                  :aria-invalid="invalid"
+                >
+                  <option v-for="priority in TASK_PRIORITIES" :key="priority.key" :value="priority.key">
+                    {{ priority.label }}
+                  </option>
+                </select>
+              </template>
+            </FormField>
+            <FormField id="result-bug-assignee" label="Assign to" :error="errors.bugAssigneeId">
+              <template #default="{ describedBy, invalid }">
+                <select
+                  id="result-bug-assignee"
+                  v-model="form.bugAssigneeId"
+                  class="form-control"
+                  :aria-describedby="describedBy"
+                  :aria-invalid="invalid"
+                >
+                  <option value="">Unassigned</option>
+                  <option v-for="user in members" :key="user.id" :value="user.id">{{ user.name }}</option>
+                </select>
+              </template>
+            </FormField>
+          </div>
+
+          <div v-else-if="form.handoff === 'link'" class="handoff__fields">
+            <FormField id="result-bug-task" label="Bug" :error="errors.bugTaskId" required>
+              <template #default="{ describedBy, invalid }">
+                <select
+                  id="result-bug-task"
+                  v-model="form.bugTaskId"
+                  class="form-control"
+                  :aria-describedby="describedBy"
+                  :aria-invalid="invalid"
+                  aria-required="true"
+                >
+                  <option value="" disabled>Choose a bug</option>
+                  <option v-for="option in bugOptions" :key="option.value" :value="option.value">
+                    {{ option.label }}
+                  </option>
+                </select>
+              </template>
+            </FormField>
+            <label v-if="canReopenLinkedBug" class="choice choice--checkbox">
+              <input v-model="form.reopenBug" type="checkbox" />
+              <span>
+                Reopen {{ linkedBug.key }}: move it from {{ getStatusMeta(linkedBug.status).label }} back to To do
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        <!-- Passed retest: close the bug -->
+        <label v-if="canCloseBug" class="choice choice--checkbox section close-bug">
+          <input v-model="form.closeBug" type="checkbox" />
+          <span>
+            Close {{ previousBug.key }}: move it from {{ getStatusMeta(previousBug.status).label }} to Done
+            <span class="choice__hint">The fix is confirmed by this passing retest.</span>
+          </span>
+        </label>
+      </fieldset>
+    </form>
+
+    <template #footer>
+      <button type="button" class="btn btn--secondary" :disabled="saving" @click="cancel">Cancel</button>
+      <button type="submit" form="test-result-form" class="btn btn--primary" :disabled="saving || !row">
+        {{ saving ? 'Saving…' : 'Save result' }}
+      </button>
+    </template>
+  </BaseDialog>
+</template>
+
+<style scoped>
+.section {
+  margin-top: var(--space-5);
+}
+
+.help-text {
+  margin-bottom: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+/* ---------- What is being tested ---------- */
+.context {
+  margin-bottom: var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+.context__title {
+  color: var(--color-text);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.context__last,
+.context__bug {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.context__steps {
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.context__steps summary {
+  width: fit-content;
+  color: var(--color-link);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.context__steps ol {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  color: var(--color-gray-700);
+}
+
+.context__preconditions {
+  margin-top: var(--space-2);
+  color: var(--color-gray-700);
+}
+
+.context__expected {
+  display: block;
+  color: var(--color-text-muted);
+}
+
+/* ---------- Result choice ---------- */
+.result-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.result-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) ease,
+    border-color var(--duration-fast) ease;
+}
+
+.result-option:hover {
+  background: var(--color-bg-hover);
+}
+
+.result-option:active {
+  background: var(--color-gray-100);
+}
+
+.result-option__icon {
+  color: var(--color-text-muted);
+}
+
+.result-option--passed.is-selected {
+  border-color: var(--tone-teal-fg);
+  background: var(--tone-teal-bg);
+  color: var(--tone-teal-fg);
+}
+
+.result-option--failed.is-selected {
+  border-color: var(--tone-red-fg);
+  background: var(--tone-red-bg);
+  color: var(--tone-red-fg);
+}
+
+.result-option--blocked.is-selected {
+  border-color: var(--tone-amber-fg);
+  background: var(--tone-amber-bg);
+  color: var(--tone-amber-fg);
+}
+
+.result-option.is-selected .result-option__icon {
+  color: currentColor;
+}
+
+/* ---------- Evidence ---------- */
+.evidence-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.evidence-link {
+  display: flex;
+  flex: 1 1 260px;
+  gap: var(--space-2);
+}
+
+.evidence-link .form-control {
+  min-height: 30px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.pending-evidence {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-3) 0 0;
+}
+
+.pending-evidence__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 2px 2px 2px var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.pending-evidence__icon {
+  color: var(--color-text-muted);
+}
+
+.pending-evidence__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pending-evidence__size {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.pending-evidence__remove {
+  width: 32px;
+  height: 32px;
+}
+
+/* ---------- Handoff and checkboxes ---------- */
+.handoff-fieldset {
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+.handoff-fieldset .field-legend {
+  float: left; /* keeps the legend inside the bordered box */
+  width: 100%;
+}
+
+.choice-list {
+  display: grid;
+  clear: both;
+  gap: var(--space-2);
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--color-gray-800);
+  cursor: pointer;
+}
+
+.choice input {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.choice__hint {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.handoff__fields {
+  margin-top: var(--space-4);
+}
+
+.choice--checkbox {
+  margin-top: var(--space-3);
+}
+
+.close-bug {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+@media (max-width: 479px) {
+  .result-options {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

@@ -64,6 +64,7 @@ export const MODULES = [
     icon: 'qa',
     section: 'main',
     phase: 4,
+    available: true,
     summary: 'Test cases, execution results and the handoff from failed tests to developers.',
     planned: ['Test cases and suites', 'Execution results', 'Failed-test handoff', 'Retesting'],
   },

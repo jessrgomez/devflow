@@ -16,6 +16,7 @@ const TYPE_STYLES = {
   comment: { icon: 'message', tone: 'violet' },
   test_failed: { icon: 'x-circle', tone: 'red' },
   test_passed: { icon: 'check-circle', tone: 'teal' },
+  test_blocked: { icon: 'ban', tone: 'amber' },
   deploy: { icon: 'rocket', tone: 'navy' },
   created: { icon: 'plus', tone: 'neutral' },
   assigned: { icon: 'user', tone: 'amber' },

@@ -5,6 +5,9 @@ import AppIcon from '@/components/base/AppIcon.vue'
 import { useDismissable } from '@/composables/useDismissable.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 
+// Pages whose URL contains the project key (/projects/WEB, /qa/WEB).
+const PROJECT_ROUTES = ['project-board', 'qa']
+
 const workspace = useWorkspaceStore()
 const route = useRoute()
 const router = useRouter()
@@ -22,10 +25,10 @@ function chooseProject(projectId) {
   isOpen.value = false
   triggerRef.value?.focus()
 
-  // On a project board, switching project should show that project's board.
-  if (route.name === 'project-board') {
+  // On a project's board or QA Center, switching project should show that project's page.
+  if (PROJECT_ROUTES.includes(route.name)) {
     const projectKey = workspace.projectsById[projectId]?.key
-    if (projectKey) router.push({ name: 'project-board', params: { projectKey } })
+    if (projectKey) router.push({ name: route.name, params: { projectKey } })
   }
 }
 </script>
