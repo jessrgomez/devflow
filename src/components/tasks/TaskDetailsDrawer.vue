@@ -1,0 +1,255 @@
+<script setup>
+/*
+ * Side panel with everything about one task. Status can be changed right
+ * here (the keyboard/touch alternative to drag and drop); other fields are
+ * edited through the task form.
+ */
+import { computed } from 'vue'
+import AppIcon from '@/components/base/AppIcon.vue'
+import BaseAvatar from '@/components/base/BaseAvatar.vue'
+import BaseDialog from '@/components/base/BaseDialog.vue'
+import StateMessage from '@/components/base/StateMessage.vue'
+import TaskDueDate from './TaskDueDate.vue'
+import TaskPriority from './TaskPriority.vue'
+import TaskTypeIcon from './TaskTypeIcon.vue'
+import { TASK_STATUSES, getTypeMeta } from '@/constants/taskMeta.js'
+import { formatRelativeTime } from '@/utils/dates.js'
+
+const props = defineProps({
+  open: { type: Boolean, default: false },
+  /** The task, or null if the key in the URL didn't match anything. */
+  task: { type: Object, default: null },
+  taskKey: { type: String, default: '' },
+  project: { type: Object, default: null },
+  usersById: { type: Object, default: () => ({}) },
+  /** Shows an "Open in project" link (used on My Tasks). */
+  showProjectLink: { type: Boolean, default: false },
+  savingStatus: { type: Boolean, default: false },
+  /** { tone: 'success' | 'error', message } shown under the status field. */
+  feedback: { type: Object, default: null },
+})
+
+const emit = defineEmits(['close', 'edit', 'change-status'])
+
+const assignee = computed(() => (props.task?.assigneeId ? props.usersById[props.task.assigneeId] : null))
+const reporter = computed(() => (props.task?.reporterId ? props.usersById[props.task.reporterId] : null))
+const assigneeIsMember = computed(
+  () => !assignee.value || Boolean(props.project?.memberIds.includes(assignee.value.id)),
+)
+const projectBoardLink = computed(() =>
+  props.project && props.task
+    ? { name: 'project-board', params: { projectKey: props.project.key }, query: { task: props.task.key } }
+    : null,
+)
+</script>
+
+<template>
+  <BaseDialog
+    :open="open"
+    variant="sheet"
+    :title="task ? task.title : 'Task not found'"
+    @close="emit('close')"
+  >
+    <template v-if="task" #eyebrow>
+      <p class="details__eyebrow">
+        <TaskTypeIcon :type="task.type" :size="14" />
+        <span class="task-key">{{ task.key }}</span>
+        <template v-if="project">· {{ project.name }}</template>
+      </p>
+    </template>
+
+    <template v-if="task">
+      <div class="details__status">
+        <label for="task-details-status" class="field-legend">Status</label>
+        <select
+          id="task-details-status"
+          class="form-control"
+          :value="task.status"
+          :disabled="savingStatus"
+          aria-describedby="task-details-status-feedback"
+          @change="emit('change-status', { task, status: $event.target.value })"
+        >
+          <option v-for="status in TASK_STATUSES" :key="status.key" :value="status.key">
+            {{ status.label }}
+          </option>
+        </select>
+        <p
+          id="task-details-status-feedback"
+          class="details__feedback"
+          :class="feedback ? `details__feedback--${feedback.tone}` : ''"
+          aria-live="polite"
+        >
+          <template v-if="savingStatus">Saving…</template>
+          <template v-else-if="feedback">{{ feedback.message }}</template>
+        </p>
+      </div>
+
+      <dl class="details__grid">
+        <div>
+          <dt>Priority</dt>
+          <dd><TaskPriority :priority="task.priority" /></dd>
+        </div>
+        <div>
+          <dt>Assignee</dt>
+          <dd class="details__person">
+            <BaseAvatar :user="assignee" :size="22" decorative />
+            {{ assignee?.name ?? 'Unassigned' }}
+            <span v-if="!assigneeIsMember" class="details__muted">(not on this project)</span>
+          </dd>
+        </div>
+        <div>
+          <dt>Due date</dt>
+          <dd>
+            <TaskDueDate v-if="task.dueDate" :due-date="task.dueDate" />
+            <span v-else class="details__muted">No due date</span>
+          </dd>
+        </div>
+        <div>
+          <dt>Story points</dt>
+          <dd>{{ task.storyPoints ?? '—' }}</dd>
+        </div>
+        <div>
+          <dt>Type</dt>
+          <dd>{{ getTypeMeta(task.type).label }}</dd>
+        </div>
+        <div>
+          <dt>Sprint</dt>
+          <dd>{{ task.sprintId ? 'Current sprint' : 'Backlog' }}</dd>
+        </div>
+        <div>
+          <dt>Reporter</dt>
+          <dd>{{ reporter?.name ?? '—' }}</dd>
+        </div>
+        <div>
+          <dt>Last updated</dt>
+          <dd>
+            <time :datetime="task.updatedAt">{{ formatRelativeTime(task.updatedAt) }}</time>
+          </dd>
+        </div>
+      </dl>
+
+      <section class="details__section" aria-labelledby="task-details-description">
+        <h3 id="task-details-description" class="details__section-title">Description</h3>
+        <p v-if="task.description" class="details__description">{{ task.description }}</p>
+        <p v-else class="details__muted">No description yet.</p>
+      </section>
+
+      <p class="details__note">
+        <AppIcon name="flag" :size="14" />
+        Comments, attachments and history arrive with Issues &amp; Bugs (Phase 3).
+      </p>
+    </template>
+
+    <StateMessage
+      v-else
+      compact
+      icon="search"
+      :title="`We couldn't find ${taskKey || 'that task'}`"
+      description="It may belong to another board, or the link may be out of date."
+    />
+
+    <template v-if="task" #footer>
+      <RouterLink v-if="showProjectLink && projectBoardLink" :to="projectBoardLink" class="btn btn--secondary">
+        <AppIcon name="external-link" :size="14" />
+        Open in project
+      </RouterLink>
+      <button type="button" class="btn btn--primary" @click="emit('edit', task)">
+        <AppIcon name="pencil" :size="14" />
+        Edit task
+      </button>
+    </template>
+  </BaseDialog>
+</template>
+
+<style scoped>
+.details__eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.details__status {
+  max-width: 260px;
+}
+
+.details__feedback {
+  min-height: 1.4em;
+  margin-top: 6px;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.details__feedback--success {
+  color: var(--tone-teal-fg);
+}
+
+.details__feedback--error {
+  color: var(--tone-red-fg);
+}
+
+.details__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4) var(--space-5);
+  margin: var(--space-4) 0 0;
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.details__grid dt {
+  margin-bottom: 4px;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.details__grid dd {
+  margin: 0;
+  color: var(--color-text);
+}
+
+.details__person {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.details__muted {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.details__section {
+  margin-top: var(--space-5);
+}
+
+.details__section-title {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-md);
+}
+
+.details__description {
+  color: var(--color-gray-700);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.details__note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+</style>

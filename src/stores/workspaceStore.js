@@ -1,0 +1,118 @@
+/*
+ * Shared workspace state: the signed-in user, everyone in the workspace,
+ * their projects, and which project is selected. The top bar, the dashboard,
+ * the Projects page and the boards all read this, which is why it lives in
+ * Pinia rather than in a single component.
+ */
+import { defineStore } from 'pinia'
+import { computed, ref, watch } from 'vue'
+import { createProject as apiCreateProject, updateProject as apiUpdateProject } from '@/services/projectService.js'
+import { fetchCurrentUser, fetchProjects, fetchUsers } from '@/services/workspaceService.js'
+
+// Remembering the last project is a per-browser convenience, not saved data.
+const SELECTED_PROJECT_KEY = 'devflow.selectedProjectId'
+
+function readSavedProjectId() {
+  try {
+    return localStorage.getItem(SELECTED_PROJECT_KEY)
+  } catch {
+    return null // storage can be unavailable (private mode, blocked cookies)
+  }
+}
+
+function saveProjectId(projectId) {
+  try {
+    localStorage.setItem(SELECTED_PROJECT_KEY, projectId)
+  } catch {
+    // Not critical: the app just won't remember the choice.
+  }
+}
+
+export const useWorkspaceStore = defineStore('workspace', () => {
+  const currentUser = ref(null)
+  const users = ref([])
+  const projects = ref([])
+  const currentProjectId = ref(null)
+  /** 'idle' | 'loading' | 'ready' | 'error' */
+  const status = ref('idle')
+  const error = ref(null)
+
+  const currentProject = computed(
+    () => projects.value.find((project) => project.id === currentProjectId.value) ?? null,
+  )
+  const usersById = computed(() => Object.fromEntries(users.value.map((user) => [user.id, user])))
+  const projectsById = computed(() =>
+    Object.fromEntries(projects.value.map((project) => [project.id, project])),
+  )
+
+  async function loadWorkspace() {
+    status.value = 'loading'
+    error.value = null
+
+    try {
+      const [user, userList, projectList] = await Promise.all([
+        fetchCurrentUser(),
+        fetchUsers(),
+        fetchProjects(),
+      ])
+      currentUser.value = user
+      users.value = userList
+      projects.value = projectList
+
+      // Restore the last selection if that project still exists, else use the first one.
+      const savedId = readSavedProjectId()
+      const savedProjectExists = projectList.some((project) => project.id === savedId)
+      currentProjectId.value = savedProjectExists ? savedId : (projectList[0]?.id ?? null)
+
+      status.value = 'ready'
+    } catch (err) {
+      error.value = err
+      status.value = 'error'
+    }
+  }
+
+  function selectProject(projectId) {
+    if (projects.value.some((project) => project.id === projectId)) {
+      currentProjectId.value = projectId
+    }
+  }
+
+  function findProjectByKey(key) {
+    const normalizedKey = String(key ?? '').toUpperCase()
+    return projects.value.find((project) => project.key === normalizedKey) ?? null
+  }
+
+  /** Throws if the save fails, so the form can show the error. */
+  async function createProject(input) {
+    const project = await apiCreateProject(input)
+    projects.value = [...projects.value, project]
+    return project
+  }
+
+  async function updateProject(projectId, changes) {
+    const project = await apiUpdateProject(projectId, changes)
+    projects.value = projects.value.map((item) => (item.id === projectId ? project : item))
+    return project
+  }
+
+  watch(currentProjectId, (projectId) => {
+    if (projectId) saveProjectId(projectId)
+  })
+
+  return {
+    currentUser,
+    users,
+    usersById,
+    projects,
+    projectsById,
+    currentProjectId,
+    currentProject,
+    status,
+    error,
+    loadWorkspace,
+    selectProject,
+    findProjectByKey,
+    createProject,
+    updateProject,
+  }
+})

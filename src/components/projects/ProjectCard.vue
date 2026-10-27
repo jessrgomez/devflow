@@ -1,0 +1,176 @@
+<script setup>
+import { computed } from 'vue'
+import AppIcon from '@/components/base/AppIcon.vue'
+import AvatarStack from '@/components/base/AvatarStack.vue'
+import ProgressBar from '@/components/base/ProgressBar.vue'
+
+const props = defineProps({
+  project: { type: Object, required: true },
+  /** { totalCount, openCount, doneCount, openBugCount } or null while loading */
+  stats: { type: Object, default: null },
+  members: { type: Array, default: () => [] },
+})
+
+const emit = defineEmits(['edit'])
+
+const boardLink = computed(() => ({
+  name: 'project-board',
+  params: { projectKey: props.project.key },
+}))
+
+const percentDone = computed(() => {
+  if (!props.stats?.totalCount) return 0
+  return Math.round((props.stats.doneCount / props.stats.totalCount) * 100)
+})
+</script>
+
+<template>
+  <article class="project-card">
+    <div class="project-card__head">
+      <span class="project-mark" :style="{ backgroundColor: project.color }" aria-hidden="true">
+        {{ project.key.charAt(0) }}
+      </span>
+      <div class="project-card__titles">
+        <h2 class="project-card__name">
+          <RouterLink :to="boardLink">{{ project.name }}</RouterLink>
+        </h2>
+        <span class="task-key">{{ project.key }}</span>
+      </div>
+      <button
+        type="button"
+        class="icon-btn"
+        :aria-label="`Edit ${project.name}`"
+        title="Edit project"
+        @click="emit('edit', project)"
+      >
+        <AppIcon name="pencil" :size="16" />
+      </button>
+    </div>
+
+    <p class="project-card__description">{{ project.description || 'No description yet.' }}</p>
+
+    <dl class="project-card__stats">
+      <div>
+        <dt>Open tasks</dt>
+        <dd>{{ stats?.openCount ?? '—' }}</dd>
+      </div>
+      <div>
+        <dt>Open bugs</dt>
+        <dd>{{ stats?.openBugCount ?? '—' }}</dd>
+      </div>
+      <div>
+        <dt>Done</dt>
+        <dd>{{ stats?.totalCount ? `${percentDone}%` : '—' }}</dd>
+      </div>
+    </dl>
+    <ProgressBar :value="percentDone" :label="`${project.name}: tasks done`" size="sm" />
+
+    <footer class="project-card__footer">
+      <AvatarStack :users="members" :size="26" />
+      <RouterLink :to="boardLink" class="btn btn--secondary btn--sm">
+        Open board
+        <AppIcon name="arrow-right" :size="14" />
+      </RouterLink>
+    </footer>
+  </article>
+</template>
+
+<style scoped>
+.project-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
+  transition:
+    border-color var(--duration-fast) ease,
+    box-shadow var(--duration-fast) ease;
+}
+
+.project-card:hover {
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.project-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.project-mark {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  color: #fff;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+}
+
+.project-card__titles {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.project-card__name {
+  font-size: var(--text-md);
+  line-height: 1.3;
+}
+
+.project-card__name a {
+  color: var(--color-text);
+}
+
+.project-card__name a:hover {
+  color: var(--color-link);
+}
+
+.project-card__description {
+  display: -webkit-box;
+  min-height: 2.9em;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.project-card__stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.project-card__stats dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.project-card__stats dd {
+  margin: 2px 0 0;
+  color: var(--color-text);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-card__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: auto;
+}
+</style>
