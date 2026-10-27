@@ -1,0 +1,386 @@
+<script setup>
+/*
+ * Create or edit a task. Validation runs on submit, then live while the
+ * user fixes errors. `submit` is an async function from the parent that
+ * receives { projectId, ...fields }, saves, and throws on failure.
+ */
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import AppIcon from '@/components/base/AppIcon.vue'
+import BaseDialog from '@/components/base/BaseDialog.vue'
+import FormField from '@/components/base/FormField.vue'
+import { TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '@/constants/taskMeta.js'
+import {
+  STORY_POINT_OPTIONS,
+  TASK_DESCRIPTION_MAX,
+  TASK_TITLE_MAX,
+  toTaskPayload,
+  validateTaskForm,
+} from '@/utils/taskValidation.js'
+
+const props = defineProps({
+  open: { type: Boolean, default: false },
+  /** Set to edit an existing task; null to create one. */
+  task: { type: Object, default: null },
+  /** Projects the task can belong to. */
+  projects: { type: Array, default: () => [] },
+  /** When set, the project is fixed and the project field is hidden. */
+  lockedProjectId: { type: String, default: null },
+  defaultProjectId: { type: String, default: null },
+  /** Pre-selected assignee for new tasks (if they're on the project). */
+  defaultAssigneeId: { type: String, default: null },
+  usersById: { type: Object, default: () => ({}) },
+  submit: { type: Function, required: true },
+})
+
+const emit = defineEmits(['close'])
+
+// Used to focus the first field with an error after a failed submit.
+const FIELD_ELEMENT_IDS = {
+  projectId: 'task-project',
+  title: 'task-title',
+  type: 'task-type',
+  priority: 'task-priority',
+  status: 'task-status',
+  assigneeId: 'task-assignee',
+  dueDate: 'task-due-date',
+  description: 'task-description',
+}
+
+const isEdit = computed(() => Boolean(props.task))
+const form = reactive({
+  projectId: '',
+  title: '',
+  description: '',
+  type: 'task',
+  status: 'todo',
+  priority: 'medium',
+  assigneeId: '',
+  dueDate: '',
+  storyPoints: '',
+})
+const errors = ref({})
+const submitted = ref(false)
+const saving = ref(false)
+const saveError = ref('')
+const initialSnapshot = ref('')
+
+const isDirty = computed(() => JSON.stringify(form) !== initialSnapshot.value)
+const selectedProject = computed(() => props.projects.find((project) => project.id === form.projectId) ?? null)
+const memberIds = computed(() => selectedProject.value?.memberIds ?? [])
+
+// Members of the chosen project, plus the current assignee if they've since left it.
+const assigneeOptions = computed(() => {
+  const ids = [...memberIds.value]
+  if (props.task?.assigneeId && !ids.includes(props.task.assigneeId)) ids.push(props.task.assigneeId)
+  return ids
+    .map((id) => props.usersById[id])
+    .filter(Boolean)
+    .map((user) => ({
+      value: user.id,
+      label: memberIds.value.includes(user.id) ? user.name : `${user.name} (not on this project)`,
+    }))
+})
+
+function today() {
+  const now = new Date()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${now.getFullYear()}-${month}-${day}`
+}
+
+function resetForm() {
+  const task = props.task
+  if (task) {
+    Object.assign(form, {
+      projectId: task.projectId,
+      title: task.title,
+      description: task.description ?? '',
+      type: task.type,
+      status: task.status,
+      priority: task.priority,
+      assigneeId: task.assigneeId ?? '',
+      dueDate: task.dueDate ?? '',
+      storyPoints: task.storyPoints == null ? '' : String(task.storyPoints),
+    })
+  } else {
+    const projectId = props.lockedProjectId ?? props.defaultProjectId ?? props.projects[0]?.id ?? ''
+    const project = props.projects.find((item) => item.id === projectId)
+    const assigneeId = project?.memberIds.includes(props.defaultAssigneeId) ? props.defaultAssigneeId : ''
+    Object.assign(form, {
+      projectId,
+      title: '',
+      description: '',
+      type: 'task',
+      status: 'todo',
+      priority: 'medium',
+      assigneeId,
+      dueDate: '',
+      storyPoints: '',
+    })
+  }
+  errors.value = {}
+  submitted.value = false
+  saveError.value = ''
+  initialSnapshot.value = JSON.stringify(form)
+}
+
+watch(
+  () => props.open,
+  (open) => {
+    if (open) resetForm()
+  },
+  { immediate: true },
+)
+
+// Switching project (new tasks only) clears an assignee who isn't on the new project.
+watch(
+  () => form.projectId,
+  () => {
+    if (isEdit.value || !form.assigneeId) return
+    if (!memberIds.value.includes(form.assigneeId)) form.assigneeId = ''
+  },
+)
+
+function validate() {
+  return validateTaskForm(form, {
+    isNew: !isEdit.value,
+    allowedAssigneeIds: assigneeOptions.value.map((option) => option.value),
+  })
+}
+
+watch(
+  form,
+  () => {
+    if (submitted.value) errors.value = validate()
+  },
+  { deep: true },
+)
+
+async function handleSubmit() {
+  submitted.value = true
+  errors.value = validate()
+
+  const firstInvalidField = Object.keys(FIELD_ELEMENT_IDS).find((field) => errors.value[field])
+  if (firstInvalidField) {
+    await nextTick()
+    document.getElementById(FIELD_ELEMENT_IDS[firstInvalidField])?.focus()
+    return
+  }
+
+  saving.value = true
+  saveError.value = ''
+  try {
+    await props.submit({ projectId: form.projectId, ...toTaskPayload(form) })
+    initialSnapshot.value = JSON.stringify(form)
+    emit('close')
+  } catch (err) {
+    saveError.value = err?.message || 'Something went wrong. Please try again.'
+  } finally {
+    saving.value = false
+  }
+}
+
+function confirmClose() {
+  if (saving.value) return false
+  return !isDirty.value || window.confirm('Discard your changes to this task?')
+}
+
+function cancel() {
+  if (confirmClose()) emit('close')
+}
+</script>
+
+<template>
+  <BaseDialog
+    :open="open"
+    :title="isEdit ? `Edit ${task.key}` : 'New task'"
+    size="lg"
+    :before-close="confirmClose"
+    @close="emit('close')"
+  >
+    <form id="task-form" novalidate @submit.prevent="handleSubmit">
+      <p class="form-required-note">Fields marked <span aria-hidden="true">*</span> are required.</p>
+
+      <div v-if="saveError" class="form-alert" role="alert">
+        <AppIcon name="alert" :size="16" />
+        <span>{{ saveError }}</span>
+      </div>
+
+      <fieldset class="form-fieldset" :disabled="saving">
+        <div class="form-grid form-grid--2">
+          <FormField
+            v-if="!lockedProjectId"
+            id="task-project"
+            label="Project"
+            :hint="isEdit ? 'Moving tasks between projects isn’t supported yet.' : ''"
+            :error="errors.projectId"
+            required
+            class="form-grid__full"
+          >
+            <template #default="{ describedBy, invalid }">
+              <select
+                id="task-project"
+                v-model="form.projectId"
+                class="form-control"
+                :disabled="isEdit"
+                :aria-describedby="describedBy"
+                :aria-invalid="invalid"
+                aria-required="true"
+              >
+                <option value="" disabled>Choose a project</option>
+                <option v-for="project in projects" :key="project.id" :value="project.id">
+                  {{ project.name }} ({{ project.key }})
+                </option>
+              </select>
+            </template>
+          </FormField>
+
+          <FormField
+            id="task-title"
+            label="Title"
+            :hint="`${form.title.trim().length} / ${TASK_TITLE_MAX} characters`"
+            :error="errors.title"
+            required
+            class="form-grid__full"
+          >
+            <template #default="{ describedBy, invalid }">
+              <input
+                id="task-title"
+                v-model="form.title"
+                class="form-control"
+                type="text"
+                autocomplete="off"
+                autofocus
+                placeholder="What needs to be done?"
+                :aria-describedby="describedBy"
+                :aria-invalid="invalid"
+                aria-required="true"
+              />
+            </template>
+          </FormField>
+
+          <FormField id="task-type" label="Type" :error="errors.type" required>
+            <template #default="{ describedBy, invalid }">
+              <select
+                id="task-type"
+                v-model="form.type"
+                class="form-control"
+                :aria-describedby="describedBy"
+                :aria-invalid="invalid"
+              >
+                <option v-for="type in TASK_TYPES" :key="type.key" :value="type.key">{{ type.label }}</option>
+              </select>
+            </template>
+          </FormField>
+
+          <FormField id="task-priority" label="Priority" :error="errors.priority" required>
+            <template #default="{ describedBy, invalid }">
+              <select
+                id="task-priority"
+                v-model="form.priority"
+                class="form-control"
+                :aria-describedby="describedBy"
+                :aria-invalid="invalid"
+              >
+                <option v-for="priority in TASK_PRIORITIES" :key="priority.key" :value="priority.key">
+                  {{ priority.label }}
+                </option>
+              </select>
+            </template>
+          </FormField>
+
+          <FormField id="task-status" label="Status" :error="errors.status" required>
+            <template #default="{ describedBy, invalid }">
+              <select
+                id="task-status"
+                v-model="form.status"
+                class="form-control"
+                :aria-describedby="describedBy"
+                :aria-invalid="invalid"
+              >
+                <option v-for="status in TASK_STATUSES" :key="status.key" :value="status.key">
+                  {{ status.label }}
+                </option>
+              </select>
+            </template>
+          </FormField>
+
+          <FormField id="task-assignee" label="Assignee" :error="errors.assigneeId">
+            <template #default="{ describedBy, invalid }">
+              <select
+                id="task-assignee"
+                v-model="form.assigneeId"
+                class="form-control"
+                :disabled="!form.projectId"
+                :aria-describedby="describedBy"
+                :aria-invalid="invalid"
+              >
+                <option value="">Unassigned</option>
+                <option v-for="option in assigneeOptions" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
+            </template>
+          </FormField>
+
+          <FormField id="task-due-date" label="Due date" :error="errors.dueDate">
+            <template #default="{ describedBy, invalid }">
+              <input
+                id="task-due-date"
+                v-model="form.dueDate"
+                class="form-control"
+                type="date"
+                :min="isEdit ? undefined : today()"
+                :aria-describedby="describedBy"
+                :aria-invalid="invalid"
+              />
+            </template>
+          </FormField>
+
+          <FormField id="task-story-points" label="Story points">
+            <template #default="{ describedBy }">
+              <select
+                id="task-story-points"
+                v-model="form.storyPoints"
+                class="form-control"
+                :aria-describedby="describedBy"
+              >
+                <option value="">Not estimated</option>
+                <option v-for="points in STORY_POINT_OPTIONS" :key="points" :value="String(points)">
+                  {{ points }}
+                </option>
+              </select>
+            </template>
+          </FormField>
+
+          <FormField
+            id="task-description"
+            label="Description"
+            :hint="`${form.description.length} / ${TASK_DESCRIPTION_MAX} characters`"
+            :error="errors.description"
+            class="form-grid__full"
+          >
+            <template #default="{ describedBy, invalid }">
+              <textarea
+                id="task-description"
+                v-model="form.description"
+                class="form-control"
+                rows="5"
+                placeholder="Context, acceptance criteria, links…"
+                :aria-describedby="describedBy"
+                :aria-invalid="invalid"
+              />
+            </template>
+          </FormField>
+        </div>
+      </fieldset>
+    </form>
+
+    <template #footer>
+      <button type="button" class="btn btn--secondary" :disabled="saving" @click="cancel">Cancel</button>
+      <button type="submit" form="task-form" class="btn btn--primary" :disabled="saving">
+        {{ saving ? 'Saving…' : isEdit ? 'Save changes' : 'Create task' }}
+      </button>
+    </template>
+  </BaseDialog>
+</template>

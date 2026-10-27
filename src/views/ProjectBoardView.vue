@@ -1,0 +1,296 @@
+<script setup>
+/*
+ * Kanban board for one project: /projects/:projectKey
+ * Filters and the open task live in the URL (?q=&assignee=&priority=&type=&task=).
+ */
+import { computed, reactive, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import AppIcon from '@/components/base/AppIcon.vue'
+import AvatarStack from '@/components/base/AvatarStack.vue'
+import PageHeader from '@/components/base/PageHeader.vue'
+import StateMessage from '@/components/base/StateMessage.vue'
+import ProjectFormDialog from '@/components/projects/ProjectFormDialog.vue'
+import KanbanBoard from '@/components/tasks/KanbanBoard.vue'
+import TaskDetailsDrawer from '@/components/tasks/TaskDetailsDrawer.vue'
+import TaskFilters from '@/components/tasks/TaskFilters.vue'
+import TaskFormDialog from '@/components/tasks/TaskFormDialog.vue'
+import { useTaskBoardActions } from '@/composables/useTaskBoardActions.js'
+import { useTaskFilters } from '@/composables/useTaskFilters.js'
+import { useTaskList } from '@/composables/useTaskList.js'
+import { fetchProjectTasks } from '@/services/taskService.js'
+import { useToastStore } from '@/stores/toastStore.js'
+import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+import { filterTasks } from '@/utils/taskFilters.js'
+
+const route = useRoute()
+const workspace = useWorkspaceStore()
+const toast = useToastStore()
+
+const project = computed(() => workspace.findProjectByKey(route.params.projectKey))
+const currentUserId = computed(() => workspace.currentUser?.id ?? null)
+const isWorkspaceLoading = computed(() => workspace.status === 'idle' || workspace.status === 'loading')
+const projectNotFound = computed(() => workspace.status === 'ready' && !project.value)
+
+// Opening a project's board also makes it the selected project in the top bar.
+watch(
+  project,
+  (current) => {
+    if (!current) return
+    workspace.selectProject(current.id)
+    document.title = `${current.name} board · DevFlow`
+  },
+  { immediate: true },
+)
+
+const board = useTaskList(
+  () => project.value?.id,
+  (projectId) => fetchProjectTasks(projectId),
+  { belongs: (task) => task.projectId === project.value?.id },
+)
+
+const actions = useTaskBoardActions(board, {
+  removedMessage: (task) => `${task.key} was moved out of this project.`,
+})
+
+const { filters, activeFilterCount, setFilter, clearFilters } = useTaskFilters([
+  'q',
+  'assignee',
+  'priority',
+  'type',
+])
+
+const isBoardLoading = computed(
+  () => isWorkspaceLoading.value || board.status.value === 'idle' || board.status.value === 'loading',
+)
+const visibleTasks = computed(() =>
+  filterTasks(board.tasks.value, filters.value, { currentUserId: currentUserId.value }),
+)
+
+const members = computed(() =>
+  (project.value?.memberIds ?? []).map((id) => workspace.usersById[id]).filter(Boolean),
+)
+const assigneeOptions = computed(() => [
+  { value: 'me', label: 'Assigned to me' },
+  { value: 'unassigned', label: 'Unassigned' },
+  ...members.value
+    .filter((user) => user.id !== currentUserId.value)
+    .map((user) => ({ value: user.id, label: user.name })),
+])
+
+// ---------- Edit project (name, color, members) ----------
+const projectDialog = reactive({ open: false })
+
+async function saveProject(values) {
+  const saved = await workspace.updateProject(project.value.id, values)
+  toast.success(`Saved changes to ${saved.name}.`)
+}
+</script>
+
+<template>
+  <div class="board-page">
+    <div v-if="isWorkspaceLoading" class="board-page__header-skeleton" aria-label="Loading project">
+      <span class="skeleton" style="width: 120px; height: 14px" />
+      <span class="skeleton" style="width: 260px; height: 30px" />
+    </div>
+
+    <StateMessage
+      v-else-if="projectNotFound"
+      icon="folder"
+      title="Project not found"
+      :description="`There's no project with the key “${route.params.projectKey}”.`"
+      class="board-page__state"
+    >
+      <RouterLink to="/projects" class="btn btn--secondary btn--sm">See all projects</RouterLink>
+    </StateMessage>
+
+    <template v-else-if="project">
+      <PageHeader>
+        <template #eyebrow>
+          <nav aria-label="Breadcrumb" class="breadcrumb">
+            <RouterLink to="/projects">Projects</RouterLink>
+            <span aria-hidden="true">/</span>
+            <span aria-current="page">{{ project.key }}</span>
+          </nav>
+        </template>
+        <template #title>
+          <span class="board-page__title">
+            <span class="project-mark" :style="{ backgroundColor: project.color }" aria-hidden="true">
+              {{ project.key.charAt(0) }}
+            </span>
+            {{ project.name }}
+          </span>
+        </template>
+        <template #subtitle>{{ project.description || 'No description yet.' }}</template>
+        <template #actions>
+          <AvatarStack :users="members" :size="30" class="board-page__members" />
+          <button type="button" class="btn btn--secondary" @click="projectDialog.open = true">
+            <AppIcon name="pencil" :size="14" />
+            Edit project
+          </button>
+          <button
+            type="button"
+            class="btn btn--primary"
+            :disabled="isBoardLoading || board.status.value === 'error'"
+            @click="actions.openCreateTask"
+          >
+            <AppIcon name="plus" :size="16" />
+            New task
+          </button>
+        </template>
+      </PageHeader>
+
+      <StateMessage
+        v-if="board.status.value === 'error'"
+        variant="error"
+        title="We couldn't load this board"
+        :description="board.error.value?.message"
+        retryable
+        class="board-page__state"
+        @retry="board.reload"
+      />
+
+      <template v-else>
+        <TaskFilters
+          :filters="filters"
+          :assignee-options="assigneeOptions"
+          :active-filter-count="activeFilterCount"
+          :result-count="visibleTasks.length"
+          :total-count="board.tasks.value.length"
+          :disabled="isBoardLoading"
+          @change="setFilter"
+          @clear="clearFilters"
+        />
+
+        <StateMessage
+          v-if="!isBoardLoading && board.tasks.value.length === 0"
+          icon="kanban"
+          title="No tasks in this project yet"
+          description="Create the first task to start the board."
+          class="board-page__state"
+        >
+          <button type="button" class="btn btn--primary btn--sm" @click="actions.openCreateTask">
+            <AppIcon name="plus" :size="14" />
+            Create a task
+          </button>
+        </StateMessage>
+
+        <StateMessage
+          v-else-if="!isBoardLoading && visibleTasks.length === 0"
+          icon="filter"
+          title="No tasks match these filters"
+          description="Try a different search or clear the filters."
+          class="board-page__state"
+        >
+          <button type="button" class="btn btn--secondary btn--sm" @click="clearFilters">Clear filters</button>
+        </StateMessage>
+
+        <KanbanBoard
+          v-else
+          :tasks="visibleTasks"
+          :users-by-id="workspace.usersById"
+          :task-link="actions.taskLink"
+          :loading="isBoardLoading"
+          @move-task="actions.changeStatus"
+        />
+        <p v-if="!isBoardLoading && visibleTasks.length" class="board-page__hint">
+          Drag cards between columns, or open a task to change its status.
+        </p>
+      </template>
+
+      <TaskDetailsDrawer
+        :open="Boolean(actions.openTaskKey.value) && !isBoardLoading && board.status.value === 'success'"
+        :task="actions.openTask.value"
+        :task-key="actions.openTaskKey.value"
+        :project="project"
+        :users-by-id="workspace.usersById"
+        :saving-status="actions.savingStatusTaskId.value === actions.openTask.value?.id"
+        :feedback="actions.detailsFeedback.value"
+        @close="actions.closeTaskDetails"
+        @edit="actions.openEditTask"
+        @change-status="actions.changeStatus"
+      />
+
+      <TaskFormDialog
+        :open="actions.taskForm.open"
+        :task="actions.taskForm.task"
+        :projects="[project]"
+        :locked-project-id="project.id"
+        :default-assignee-id="currentUserId"
+        :users-by-id="workspace.usersById"
+        :submit="actions.submitTask"
+        @close="actions.closeTaskForm"
+      />
+
+      <ProjectFormDialog
+        :open="projectDialog.open"
+        :project="project"
+        :existing-projects="workspace.projects"
+        :users="workspace.users"
+        :current-user-id="currentUserId"
+        :submit="saveProject"
+        @close="projectDialog.open = false"
+      />
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.board-page__header-skeleton {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-6);
+}
+
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.breadcrumb [aria-current='page'] {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.board-page__title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.project-mark {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  color: #fff;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+  letter-spacing: 0;
+}
+
+.board-page__members {
+  margin-right: var(--space-2);
+}
+
+.board-page__state {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+}
+
+.board-page__hint {
+  margin-top: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+@media (max-width: 639px) {
+  .board-page__members {
+    display: none;
+  }
+}
+</style>

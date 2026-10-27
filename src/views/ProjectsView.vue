@@ -1,0 +1,140 @@
+<script setup>
+import { computed, reactive } from 'vue'
+import AppIcon from '@/components/base/AppIcon.vue'
+import PageHeader from '@/components/base/PageHeader.vue'
+import StateMessage from '@/components/base/StateMessage.vue'
+import ProjectCard from '@/components/projects/ProjectCard.vue'
+import ProjectFormDialog from '@/components/projects/ProjectFormDialog.vue'
+import { useAsyncData } from '@/composables/useAsyncData.js'
+import { fetchProjectStats } from '@/services/projectService.js'
+import { useToastStore } from '@/stores/toastStore.js'
+import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+
+const workspace = useWorkspaceStore()
+const toast = useToastStore()
+
+const { data: stats, status, error, reload } = useAsyncData('all-projects', () => fetchProjectStats())
+
+const isLoading = computed(
+  () => workspace.status !== 'ready' || status.value === 'idle' || status.value === 'loading',
+)
+const statsByProjectId = computed(() =>
+  Object.fromEntries((stats.value ?? []).map((item) => [item.projectId, item])),
+)
+
+function membersOf(project) {
+  return project.memberIds.map((id) => workspace.usersById[id]).filter(Boolean)
+}
+
+const projectDialog = reactive({ open: false, project: null })
+
+function openCreateDialog() {
+  projectDialog.project = null
+  projectDialog.open = true
+}
+
+function openEditDialog(project) {
+  projectDialog.project = project
+  projectDialog.open = true
+}
+
+async function saveProject(values) {
+  if (projectDialog.project) {
+    const saved = await workspace.updateProject(projectDialog.project.id, values)
+    toast.success(`Saved changes to ${saved.name}.`)
+  } else {
+    const created = await workspace.createProject(values)
+    toast.success(`Created ${created.name}. Task IDs will start with ${created.key}-1.`)
+    reload() // refresh task counts so the new project has its stats
+  }
+}
+</script>
+
+<template>
+  <div class="projects-page">
+    <PageHeader title="Projects" subtitle="Every project in the workspace, with its team and progress.">
+      <template #actions>
+        <button type="button" class="btn btn--primary" :disabled="isLoading" @click="openCreateDialog">
+          <AppIcon name="plus" :size="16" />
+          New project
+        </button>
+      </template>
+    </PageHeader>
+
+    <StateMessage
+      v-if="status === 'error'"
+      variant="error"
+      title="We couldn't load project details"
+      :description="error?.message"
+      retryable
+      class="projects-page__state"
+      @retry="reload"
+    />
+
+    <div v-else-if="isLoading" class="project-grid" aria-label="Loading projects">
+      <div v-for="n in 3" :key="n" class="project-skeleton">
+        <span class="skeleton" style="width: 40px; height: 40px; border-radius: 8px" />
+        <span class="skeleton" style="width: 60%; height: 16px" />
+        <span class="skeleton" style="width: 90%; height: 12px" />
+        <span class="skeleton" style="width: 100%; height: 44px" />
+      </div>
+    </div>
+
+    <StateMessage
+      v-else-if="workspace.projects.length === 0"
+      icon="folder"
+      title="No projects yet"
+      description="Create a project to start planning tasks with your team."
+      class="projects-page__state"
+    >
+      <button type="button" class="btn btn--primary btn--sm" @click="openCreateDialog">
+        <AppIcon name="plus" :size="14" />
+        Create a project
+      </button>
+    </StateMessage>
+
+    <div v-else class="project-grid">
+      <ProjectCard
+        v-for="project in workspace.projects"
+        :key="project.id"
+        :project="project"
+        :stats="statsByProjectId[project.id] ?? null"
+        :members="membersOf(project)"
+        @edit="openEditDialog"
+      />
+    </div>
+
+    <ProjectFormDialog
+      :open="projectDialog.open"
+      :project="projectDialog.project"
+      :existing-projects="workspace.projects"
+      :users="workspace.users"
+      :current-user-id="workspace.currentUser?.id"
+      :submit="saveProject"
+      @close="projectDialog.open = false"
+    />
+  </div>
+</template>
+
+<style scoped>
+.project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-5);
+}
+
+.project-skeleton {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+}
+
+.projects-page__state {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+}
+</style>
