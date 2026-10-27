@@ -75,6 +75,7 @@ export const MODULES = [
     icon: 'chat',
     section: 'main',
     phase: 5,
+    available: true,
     summary: 'Project channels and ticket-linked conversations, so context stays with the work.',
     planned: [
       'Project channels',

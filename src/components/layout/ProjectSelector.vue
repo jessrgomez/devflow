@@ -5,8 +5,9 @@ import AppIcon from '@/components/base/AppIcon.vue'
 import { useDismissable } from '@/composables/useDismissable.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 
-// Pages whose URL contains the project key (/projects/WEB, /qa/WEB).
-const PROJECT_ROUTES = ['project-board', 'qa']
+// Pages whose URL contains the project key (/projects/WEB, /qa/WEB, /chat/WEB/...),
+// mapped to the page to open for another project.
+const PROJECT_ROUTES = { 'project-board': 'project-board', qa: 'qa', chat: 'chat', 'chat-ticket': 'chat' }
 
 const workspace = useWorkspaceStore()
 const route = useRoute()
@@ -25,10 +26,11 @@ function chooseProject(projectId) {
   isOpen.value = false
   triggerRef.value?.focus()
 
-  // On a project's board or QA Center, switching project should show that project's page.
-  if (PROJECT_ROUTES.includes(route.name)) {
+  // On a project's board, QA Center or chat, switching project shows that project's page.
+  const targetRoute = PROJECT_ROUTES[route.name]
+  if (targetRoute) {
     const projectKey = workspace.projectsById[projectId]?.key
-    if (projectKey) router.push({ name: route.name, params: { projectKey } })
+    if (projectKey) router.push({ name: targetRoute, params: { projectKey } })
   }
 }
 </script>

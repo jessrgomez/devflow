@@ -1,22 +1,32 @@
 /*
  * Notifications for the signed-in user (across all projects).
  *
- * NOW: backed by the in-memory mock database (src/mocks). There is no backend yet,
- * so "mark as read" only changes in-memory state and resets on reload.
- * PHASE 5: fetchNotifications() -> GET /api/notifications, and marking
- * as read becomes PATCH /api/notifications/{id} (or a bulk endpoint).
+ * NOW: backed by the in-memory mock database (src/mocks), so read state lasts
+ * until the page is reloaded. Notifications are created by the mock database
+ * when someone is mentioned, a ticket discussion gets a reply or a task is assigned.
+ * PHASE 8: replace each body with a REST call, keeping names and return shapes:
+ *   fetchNotifications()          -> GET   /api/notifications
+ *   markNotificationsRead(ids)    -> PATCH /api/notifications  { ids, read: true }
+ * Real-time delivery of new notifications also arrives in Phase 8.
  */
-import { mockResponse } from '@/mocks/mockHelpers.js'
-import { mockDb } from '@/mocks/mockDatabase.js'
+import { mockResponse, mockWrite } from '@/mocks/mockHelpers.js'
+import { markNotificationsRead as markReadInDb, mockDb } from '@/mocks/mockDatabase.js'
+import { MOCK_CURRENT_USER_ID } from '@/mocks/users.js'
 
 export function fetchNotifications() {
   return mockResponse(() =>
     mockDb.notifications
+      .filter((notification) => notification.userId === MOCK_CURRENT_USER_ID)
       .map((notification) => ({
         ...notification,
         // The planned API embeds the actor so the menu doesn't need a second lookup.
         actor: mockDb.users.find((user) => user.id === notification.actorId) ?? null,
       }))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
   )
+}
+
+/** Resolves with { ids } of the notifications that changed. */
+export function markNotificationsRead(ids) {
+  return mockWrite(() => markReadInDb(ids))
 }

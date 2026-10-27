@@ -7,7 +7,7 @@
  */
 
 // One locale for now so dates match the English UI copy. Revisit with i18n.
-const LOCALE = 'en-US'
+export const LOCALE = 'en-US'
 const DAY_MS = 24 * 60 * 60 * 1000
 
 const shortDateFormat = new Intl.DateTimeFormat(LOCALE, { month: 'short', day: 'numeric' })
@@ -17,6 +17,8 @@ const longDateFormat = new Intl.DateTimeFormat(LOCALE, {
   day: 'numeric',
 })
 const relativeFormat = new Intl.RelativeTimeFormat(LOCALE, { numeric: 'auto' })
+const timeFormat = new Intl.DateTimeFormat(LOCALE, { hour: 'numeric', minute: '2-digit' })
+const dateTimeFormat = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeStyle: 'short' })
 
 export function parseLocalDate(dateString) {
   const [year, month, day] = dateString.split('-').map(Number)
@@ -61,6 +63,32 @@ export function describeDueDate(dateString, now = new Date()) {
   if (days === 1) return { label: 'Due tomorrow', urgency: 'soon' }
   if (days <= 7) return { label: `Due ${formatShortDate(dateString)}`, urgency: 'soon' }
   return { label: `Due ${formatShortDate(dateString)}`, urgency: 'later' }
+}
+
+/** "2:45 PM" for a timestamp. */
+export function formatTime(isoString) {
+  return timeFormat.format(new Date(isoString))
+}
+
+/** "Oct 27, 2026, 2:45 PM": the exact time, e.g. next to a relative time. */
+export function formatDateTime(isoString) {
+  return dateTimeFormat.format(new Date(isoString))
+}
+
+/** The local calendar day of a timestamp as "YYYY-MM-DD", for grouping by day. */
+export function localDayKey(isoString) {
+  const date = new Date(isoString)
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
+}
+
+/** "Today", "Yesterday" or "Monday, October 26" for a "YYYY-MM-DD" day. */
+export function formatDayLabel(dateString, now = new Date()) {
+  const days = daysUntil(dateString, now)
+  if (days === 0) return 'Today'
+  if (days === -1) return 'Yesterday'
+  return longDateFormat.format(parseLocalDate(dateString))
 }
 
 /** "just now", "12 minutes ago", "yesterday", "3 days ago", or a short date. */

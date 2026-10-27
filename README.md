@@ -2,11 +2,11 @@
 
 One workspace for development and QA teams: tasks, issues, QA, team chat and releases in one place.
 
-> **Status: Phases 1, 2 and 4 done (dashboard, projects, tasks, Kanban, QA Center).** Phase 3
-> (Issues & Bugs) hasn't started. There is no backend yet. Data comes from an in-memory mock
-> database in `src/mocks/`: you can create and edit projects, tasks and test cases and record test
-> results, but **changes (including attached evidence files) reset when you reload the page**. The
-> sidebar footer and the dashboard's "Demo data" badge say so in the UI too.
+> **Status: Phases 1, 2, 4 and 5 done (dashboard, projects, tasks, Kanban, QA Center, Team Chat).**
+> Phase 3 (Issues & Bugs) hasn't started. There is no backend yet. Data comes from an in-memory mock
+> database in `src/mocks/`: you can create and edit projects, tasks and test cases, record test results
+> and chat, but **changes (including attached evidence files and messages) reset when you reload the
+> page**. The sidebar footer and the dashboard's "Demo data" badge say so in the UI too.
 
 ## Tech stack
 
@@ -14,7 +14,7 @@ One workspace for development and QA teams: tasks, issues, QA, team chat and rel
 | ------------- | --------------------------------------- | -------------------------------------------------------- |
 | UI framework  | Vue 3 (Composition API, `<script setup>`) | Project standard                                       |
 | Routing       | Vue Router 5                            | Official router; same `createRouter` API as v4           |
-| Shared state  | Pinia (one store)                       | Selected project and current user are used app-wide      |
+| Shared state  | Pinia (workspace, notifications, toasts) | Selected project, current user and notifications are used app-wide |
 | Build tool    | Vite 8 + `@vitejs/plugin-vue`           | Official Vue tooling, fast dev server                    |
 | Styling       | Plain CSS with design tokens            | No UI framework or CSS library needed                    |
 | Icons         | Inline SVG (`AppIcon.vue`)              | Paths adapted from Lucide (ISC), no icon package         |
@@ -34,6 +34,31 @@ npm run preview   # serve the production build locally
 
 There are no lint or test scripts yet; `npm run build` is the compile check. ESLint and
 Vitest are planned for Phase 9 (or earlier if you want them sooner).
+
+## What Phase 5 adds
+
+- **Team Chat** (`/chat/WEB/general`; `/chat` opens the project selected in the top bar). Tablet and wider:
+  conversations on the left, the open one on the right, #general by default. Phones: the list, then the
+  conversation with a Back button.
+- **Channels** per project (`#general`, `#frontend`, ...). Anyone on the project can read and post. Create one
+  with **+**: the name becomes lowercase-with-hyphens while you type and must be unique in the project.
+- **Ticket discussions**: one conversation per task (`/chat/WEB/tickets/WEB-142`), opened from the task
+  details panel (**Open discussion**). The header shows the task's status and assignee with a link back to it.
+  Posting records a "commented on" entry in the project activity.
+- **Messages**: grouped by day and author, a "New messages" divider where your unread messages start,
+  task keys (WEB-142) link to the task. Enter sends, Shift+Enter adds a line, unsent text is kept per conversation.
+- **@mentions**: typing `@` suggests project members (arrow keys, Enter or Tab to insert, Escape to close).
+  Mentions are highlighted, and messages that mention you are marked.
+- **Notifications** (bell): a mention, a reply in the discussion of a task assigned to you, or a task assigned
+  to you creates one. Selecting a notification opens the message, task or test case; read state is saved
+  (until reload) and "Mark all as read" works. Opening a conversation reads it and the notifications about it.
+  Unread counts per conversation in the chat list (highlighted when they include a mention of you).
+  After you post, the composer says who was notified.
+
+Not in Phase 5: real-time delivery (Phase 8; teammates' messages only come from the seed data, and
+notifications you create go to other people, so you see the "Notified ..." confirmation instead), editing or
+deleting messages, threads, reactions, files in chat, direct messages, private channels, renaming or
+archiving channels, notification preferences, @channel/@here.
 
 ## What Phase 4 adds
 
@@ -105,6 +130,8 @@ src/
     projects/           ProjectCard, ProjectFormDialog
     qa/                 QA Center: TestCaseTable, TestCaseFilters, TestCaseDetailsDrawer, TestResultHistory,
                         EvidenceList, TestResultBadge, BugHandoffNote, TestCaseFormDialog, TestResultFormDialog
+    chat/               Team Chat: ChatSidebar, ConversationHeader, MessageList, MessageBody, MessageComposer,
+                        ChannelFormDialog
     dashboard/          Dashboard panels: StatCard, MyTasksPanel, RecentTasksPanel, SprintPanel, ActivityFeed
   composables/
     useAsyncData.js     loading / success / error state for a request, ignores stale responses
@@ -114,6 +141,7 @@ src/
     useTaskFilters.js   filters read from and written to the URL query
     useTaskBoardActions.js  task details via ?task=, form state, status changes, feedback
     useProjectQa.js     a project's test cases, results and tasks + create / edit / record result
+    useConversation.js  one channel's or ticket discussion's messages + sending
   constants/
     modules.js          The 8 modules: route, label, icon, roadmap phase. Drives sidebar and routes
     taskMeta.js         Labels and badge tones for task statuses, priorities and types
@@ -126,6 +154,7 @@ src/
   stores/
     workspaceStore.js   Current user, users, projects (+ create/edit), selected project
     toastStore.js       Confirmation and error toasts
+    notificationStore.js  Your notifications and unread count (bell menu + Team Chat)
   utils/
     dates.js            Date parsing/formatting with Intl (no date library)
     dashboardMetrics.js Pure functions: counts, pass rate, sprint progress, task lists
@@ -133,6 +162,9 @@ src/
     taskValidation.js   Task form rules (mirrored by the backend later)
     projectValidation.js Project form rules, key suggestion, color palette
     qaMetrics.js        Pure functions: a test case's state, retest readiness, QA summary, filters, suites
+    chatMessages.js     Conversation keys, @mention detection and suggestions, message pieces, day grouping
+    channelValidation.js  Channel name rules and normalizing
+    notifications.js    Where a notification leads (route), which conversation it is about
     testCaseValidation.js / testResultValidation.js  QA form rules, evidence file and link checks
     evidence.js         File sizes, link labels, which evidence URLs are safe to render
   views/                Route-level pages
@@ -168,7 +200,9 @@ Keep the function names and return shapes, swap the body for HTTP calls, then de
 `mockDatabase.js` also does the jobs the backend will own: generating IDs and task keys
 (WEB-153) and test case keys (TC-343), timestamps, activity entries, rejecting duplicate project keys,
 and the QA handoff (creating, reopening or closing the bug in the same step as saving a result, and
-writing the bug description). Evidence files are kept as `blob:` URLs in browser memory; with the API,
+writing the bug description). For Team Chat it works out who a message mentions, creates notifications
+(mentions, ticket discussion replies, task assignments) and keeps each user's read marker per conversation;
+reading a conversation also reads your notifications about it. Evidence files are kept as `blob:` URLs in browser memory; with the API,
 `recordTestResult` becomes a multipart POST and the backend returns a download URL in the same `url` field.
 Mock dates are generated relative to "now" so the demo never looks stale. Due dates use
 `YYYY-MM-DD` (what a Java `LocalDate` serializes to) and are parsed as **local** dates on purpose:
@@ -182,8 +216,8 @@ Add these to the URL while running `npm run dev` (ignored in production builds):
 | --------------------------- | -------------------------------------------------- |
 | `/?mock=loading`            | Dashboard loading skeletons (request never resolves) |
 | `/?mock=error`              | Dashboard error state with a working "Try again"   |
-| `?mock=loading` / `?mock=error` on `/projects`, `/projects/WEB`, `/my-tasks`, `/qa/WEB` | Same for those pages |
-| `?mock=save-error`          | Every create/edit/move/result fails: form errors, cards snapping back |
+| `?mock=loading` / `?mock=error` on `/projects`, `/projects/WEB`, `/my-tasks`, `/qa/WEB`, `/chat/WEB/general` | Same for those pages |
+| `?mock=save-error`          | Every create/edit/move/result/message fails: form errors, cards snapping back, unsent text kept |
 | Select **Field Service App** | Empty states (a project with no tasks, sprint or test cases) |
 
 QA demo data covers every state: `/qa/WEB` has a case ready for retest (TC-341), failures waiting for a fix
@@ -222,7 +256,7 @@ turns each row into a stacked card (explicit ARIA table roles keep it readable b
 | 2     | Projects, tasks, Kanban, priorities, assignees, filters       | Done        |
 | 3     | Issues and bug tracking                                       | Not started |
 | 4     | QA center: test cases, results, failed-test handoff, retests  | Done        |
-| 5     | Chat, channels, mentions, notifications                       | Not started |
+| 5     | Chat, channels, mentions, notifications                       | Done        |
 | 6     | Spring Boot + MySQL backend, REST API                         | Not started |
 | 7     | Authentication, roles and permissions, protected routes       | Not started |
 | 8     | Connect frontend to backend, real-time updates                | Not started |

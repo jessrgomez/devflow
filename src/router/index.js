@@ -42,6 +42,18 @@ const routes = [
         component: () => import('@/views/QaCenterView.vue'),
         meta: { title: 'QA Center' },
       },
+      // Team Chat: both routes use the same view, which sets the title itself.
+      // "tickets" can't be a channel name, so /chat/WEB/tickets/... is never a channel.
+      {
+        path: 'chat/:projectKey?/:channelName?',
+        name: 'chat',
+        component: () => import('@/views/TeamChatView.vue'),
+      },
+      {
+        path: 'chat/:projectKey/tickets/:taskKey',
+        name: 'chat-ticket',
+        component: () => import('@/views/TeamChatView.vue'),
+      },
       ...plannedModuleRoutes,
       {
         path: ':pathMatch(.*)*',
