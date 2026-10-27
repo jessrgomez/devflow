@@ -36,6 +36,11 @@ const reporter = computed(() => (props.task?.reporterId ? props.usersById[props.
 const assigneeIsMember = computed(
   () => !assignee.value || Boolean(props.project?.memberIds.includes(assignee.value.id)),
 )
+const discussionLink = computed(() =>
+  props.project && props.task
+    ? { name: 'chat-ticket', params: { projectKey: props.project.key, taskKey: props.task.key } }
+    : null,
+)
 const projectBoardLink = computed(() =>
   props.project && props.task
     ? { name: 'project-board', params: { projectKey: props.project.key }, query: { task: props.task.key } }
@@ -134,9 +139,20 @@ const projectBoardLink = computed(() =>
         <p v-else class="details__muted">No description yet.</p>
       </section>
 
+      <section class="details__section" aria-labelledby="task-details-discussion">
+        <h3 id="task-details-discussion" class="details__section-title">Discussion</h3>
+        <p class="details__muted">
+          Talk this task through in Team Chat. The assignee and anyone you @mention are notified.
+        </p>
+        <RouterLink v-if="discussionLink" :to="discussionLink" class="btn btn--secondary btn--sm details__discuss">
+          <AppIcon name="message" :size="14" />
+          Open discussion
+        </RouterLink>
+      </section>
+
       <p class="details__note">
         <AppIcon name="flag" :size="14" />
-        Comments, attachments and history arrive with Issues &amp; Bugs (Phase 3).
+        Attachments and status history arrive with Issues &amp; Bugs (Phase 3).
       </p>
     </template>
 
@@ -239,6 +255,10 @@ const projectBoardLink = computed(() =>
   color: var(--color-gray-700);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.details__discuss {
+  margin-top: var(--space-3);
 }
 
 .details__note {

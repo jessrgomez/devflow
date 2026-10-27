@@ -11,10 +11,15 @@
  */
 import { FIX_READY_STATUSES, TEST_RESULT_STATUSES, getResultMeta } from '@/constants/qaMeta.js'
 import { getStatusMeta } from '@/constants/taskMeta.js'
+import { validateChannelForm } from '@/utils/channelValidation.js'
+import { MESSAGE_MAX, conversationKey, findMentionedUsers } from '@/utils/chatMessages.js'
+import { isAboutConversation } from '@/utils/notifications.js'
 import { resultsForCase } from '@/utils/qaMetrics.js'
 import { TASK_DESCRIPTION_MAX } from '@/utils/taskValidation.js'
 import { EVIDENCE_MAX_ITEMS } from '@/utils/testResultValidation.js'
 import { mockActivity } from './activity.js'
+import { mockChannels } from './channels.js'
+import { mockMessages, mockReadMarkers } from './messages.js'
 import { mockStoredFile } from './mockHelpers.js'
 import { mockNotifications } from './notifications.js'
 import { mockProjects } from './projects.js'
@@ -31,6 +36,9 @@ export const mockDb = {
   sprints: structuredClone(mockSprints),
   testCases: structuredClone(mockTestCases),
   testResults: structuredClone(mockTestResults),
+  channels: structuredClone(mockChannels),
+  messages: structuredClone(mockMessages),
+  readMarkers: structuredClone(mockReadMarkers),
   activity: structuredClone(mockActivity),
   notifications: structuredClone(mockNotifications),
 }
@@ -85,6 +93,37 @@ function recordActivity(entry) {
   })
 }
 
+/**
+ * Notifies someone about something the signed-in user did. Nobody is notified
+ * about their own actions. Returns the notification, or null if none was created.
+ * (Only the signed-in user's notifications are visible until there is real sign-in.)
+ */
+function notify(recipientId, fields) {
+  if (!recipientId || recipientId === MOCK_CURRENT_USER_ID) return null
+  const notification = {
+    id: newId('n'),
+    userId: recipientId,
+    actorId: MOCK_CURRENT_USER_ID,
+    excerpt: '',
+    subject: null,
+    createdAt: nowIso(),
+    read: false,
+    ...fields,
+  }
+  mockDb.notifications.push(notification)
+  return notification
+}
+
+function notifyAssignee(task) {
+  notify(task.assigneeId, {
+    type: 'assigned',
+    projectId: task.projectId,
+    message: 'assigned you',
+    target: task.key,
+    subject: { type: 'task', taskKey: task.key },
+  })
+}
+
 // ---------- Tasks ----------
 
 export function insertTask(projectId, input) {
@@ -117,6 +156,7 @@ export function insertTask(projectId, input) {
     target: task.key,
     detail: `“${task.title}”`,
   })
+  notifyAssignee(task)
   return task
 }
 
@@ -149,6 +189,7 @@ export function patchTask(taskId, changes) {
   } else {
     recordActivity({ projectId: task.projectId, type: 'updated', action: 'updated', target: task.key })
   }
+  if (before.assigneeId !== task.assigneeId) notifyAssignee(task)
   return task
 }
 
@@ -353,4 +394,157 @@ export function insertTestResult(testCaseId, input) {
   })
 
   return { result, bugTask }
+}
+
+// ---------- Team Chat ----------
+
+const EXCERPT_LENGTH = 140
+const excerptOf = (text) => (text.length > EXCERPT_LENGTH ? `${text.slice(0, EXCERPT_LENGTH - 1)}…` : text)
+
+/**
+ * A conversation ({ type: 'channel' | 'ticket', id }) with what messages and
+ * notifications need to know about it. Ticket discussions belong to a task.
+ */
+function findConversation(conversation) {
+  if (conversation.type === 'channel') {
+    const channel = mockDb.channels.find((item) => item.id === conversation.id)
+    if (!channel) throw new Error('This channel no longer exists.')
+    return {
+      projectId: channel.projectId,
+      label: `#${channel.name}`,
+      task: null,
+      subject: { conversationType: 'channel', conversationId: channel.id, channelName: channel.name },
+    }
+  }
+  if (conversation.type === 'ticket') {
+    const task = findTask(conversation.id)
+    return {
+      projectId: task.projectId,
+      label: task.key,
+      task,
+      subject: { conversationType: 'ticket', conversationId: task.id, taskKey: task.key },
+    }
+  }
+  throw new Error('This conversation doesn’t exist.')
+}
+
+export function readMarkerFor(conversation, userId = MOCK_CURRENT_USER_ID) {
+  return mockDb.readMarkers[userId]?.[conversationKey(conversation)] ?? null
+}
+
+function setReadMarker(conversation, lastReadAt, userId = MOCK_CURRENT_USER_ID) {
+  mockDb.readMarkers[userId] ??= {}
+  mockDb.readMarkers[userId][conversationKey(conversation)] = lastReadAt
+}
+
+export function insertChannel(projectId, input) {
+  const project = findProject(projectId)
+  const existingNames = mockDb.channels.filter((channel) => channel.projectId === projectId).map((channel) => channel.name)
+  const errors = validateChannelForm(input, { existingNames })
+  const firstError = Object.values(errors)[0]
+  if (firstError) throw new Error(firstError)
+
+  const channel = {
+    id: newId('c'),
+    projectId: project.id,
+    name: input.name.trim(),
+    description: (input.description ?? '').trim(),
+    createdById: MOCK_CURRENT_USER_ID,
+    createdAt: nowIso(),
+  }
+  mockDb.channels.push(channel)
+  setReadMarker({ type: 'channel', id: channel.id }, channel.createdAt)
+  recordActivity({ projectId, type: 'created', action: 'created the channel', target: `#${channel.name}` })
+  return channel
+}
+
+/**
+ * Posts a message as the signed-in user. The server works out the mentions
+ * (project members named as "@Full Name") and notifies:
+ *   - everyone mentioned
+ *   - in a ticket discussion, the task's assignee too (unless already notified)
+ * Returns { message, notifiedUserIds }.
+ */
+export function insertMessage(conversation, input) {
+  const { projectId, label, task, subject } = findConversation(conversation)
+  const project = findProject(projectId)
+  const body = (input.body ?? '').trim()
+
+  if (!project.memberIds.includes(MOCK_CURRENT_USER_ID)) {
+    throw new Error('Only members of this project can post here.')
+  }
+  if (!body) throw new Error('Write a message first.')
+  if (body.length > MESSAGE_MAX) throw new Error(`Messages can be up to ${MESSAGE_MAX} characters.`)
+
+  const members = mockDb.users.filter((user) => project.memberIds.includes(user.id))
+  const message = {
+    id: newId('m'),
+    projectId,
+    conversationType: conversation.type,
+    conversationId: conversation.id,
+    authorId: MOCK_CURRENT_USER_ID,
+    body,
+    mentionIds: findMentionedUsers(body, members).map((user) => user.id),
+    createdAt: nowIso(),
+  }
+  mockDb.messages.push(message)
+  setReadMarker(conversation, message.createdAt)
+
+  const messageSubject = { type: 'message', ...subject, messageId: message.id }
+  const notifiedUserIds = new Set()
+  for (const userId of message.mentionIds) {
+    const notification = notify(userId, {
+      type: 'mention',
+      projectId,
+      message: task ? 'mentioned you in the discussion on' : 'mentioned you in',
+      target: label,
+      excerpt: excerptOf(body),
+      subject: messageSubject,
+    })
+    if (notification) notifiedUserIds.add(userId)
+  }
+
+  if (task) {
+    if (task.assigneeId && !notifiedUserIds.has(task.assigneeId)) {
+      const notification = notify(task.assigneeId, {
+        type: 'discussion',
+        projectId,
+        message: 'replied in the discussion on',
+        target: task.key,
+        excerpt: excerptOf(body),
+        subject: messageSubject,
+      })
+      if (notification) notifiedUserIds.add(task.assigneeId)
+    }
+    recordActivity({ projectId, type: 'comment', action: 'commented on', target: task.key, excerpt: excerptOf(body) })
+  }
+
+  return { message, notifiedUserIds: [...notifiedUserIds] }
+}
+
+/** Reading a conversation also reads your notifications about its messages. */
+export function markConversationRead(conversation) {
+  findConversation(conversation)
+  const lastReadAt = nowIso()
+  setReadMarker(conversation, lastReadAt)
+  for (const notification of mockDb.notifications) {
+    if (notification.userId === MOCK_CURRENT_USER_ID && isAboutConversation(notification, conversation)) {
+      notification.read = true
+    }
+  }
+  return { lastReadAt }
+}
+
+// ---------- Notifications ----------
+
+/** Marks the signed-in user's notifications with these ids as read. Returns the ids changed. */
+export function markNotificationsRead(ids) {
+  const changed = []
+  for (const notification of mockDb.notifications) {
+    if (notification.userId === MOCK_CURRENT_USER_ID && ids.includes(notification.id) && !notification.read) {
+      notification.read = true
+      changed.push(notification.id)
+    }
+  }
+  return { ids: changed }
 }

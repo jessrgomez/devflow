@@ -1,20 +1,22 @@
 <script setup>
 /*
- * Bell button + dropdown with the latest notifications.
- * "Read" state is kept locally in this component for Phase 1 (there is no
- * backend to save it), so it resets on page reload.
+ * Bell button + dropdown with the latest notifications (shared store, so
+ * Team Chat can mark them read too). Selecting a notification marks it read
+ * and opens what it's about: the message, task or test case.
  */
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
-import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useDismissable } from '@/composables/useDismissable.js'
-import { fetchNotifications } from '@/services/notificationService.js'
+import { useNotificationStore } from '@/stores/notificationStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { formatRelativeTime } from '@/utils/dates.js'
+import { notificationLink } from '@/utils/notifications.js'
 
 const TYPE_ICONS = {
   mention: 'at-sign',
+  discussion: 'message',
   review_requested: 'git-branch',
   assigned: 'user',
   test_failed: 'x-circle',
@@ -22,34 +24,34 @@ const TYPE_ICONS = {
 }
 
 const workspace = useWorkspaceStore()
-const { data, status, reload } = useAsyncData('current-user', () => fetchNotifications())
+const store = useNotificationStore()
+
+onMounted(() => {
+  if (store.status === 'idle') store.load()
+})
 
 const isOpen = ref(false)
 const rootRef = ref(null)
 const triggerRef = ref(null)
 useDismissable(rootRef, isOpen, { returnFocusTo: triggerRef })
 
-const locallyReadIds = ref(new Set())
-
-const notifications = computed(() => data.value ?? [])
-const isUnread = (notification) =>
-  !notification.read && !locallyReadIds.value.has(notification.id)
-const unreadCount = computed(() => notifications.value.filter(isUnread).length)
+const isLoading = computed(() => store.status === 'idle' || store.status === 'loading')
+const items = computed(() =>
+  store.notifications.map((notification) => {
+    const projectKey = workspace.projectsById[notification.projectId]?.key ?? ''
+    return { ...notification, projectKey, link: notificationLink(notification, projectKey) }
+  }),
+)
+const unreadCount = computed(() => store.unreadCount)
 const badgeText = computed(() => (unreadCount.value > 9 ? '9+' : String(unreadCount.value)))
 const triggerLabel = computed(() =>
   unreadCount.value ? `Notifications, ${unreadCount.value} unread` : 'Notifications',
 )
 
-function projectKey(projectId) {
-  return workspace.projects.find((project) => project.id === projectId)?.key ?? ''
-}
-
-function markAsRead(notification) {
-  locallyReadIds.value.add(notification.id)
-}
-
-function markAllAsRead() {
-  notifications.value.forEach(markAsRead)
+/** Links navigate on their own; this marks the item read and closes the menu. */
+function openNotification(item) {
+  store.markRead([item.id])
+  if (item.link) isOpen.value = false
 }
 </script>
 
@@ -82,62 +84,62 @@ function markAllAsRead() {
           type="button"
           class="btn btn--ghost btn--sm"
           :disabled="unreadCount === 0"
-          @click="markAllAsRead"
+          @click="store.markAllRead()"
         >
           Mark all as read
         </button>
       </header>
 
-      <div v-if="status === 'loading'" class="notifications__loading" aria-label="Loading notifications">
+      <div v-if="isLoading" class="notifications__loading" aria-label="Loading notifications">
         <span v-for="n in 3" :key="n" class="skeleton notifications__skeleton" />
       </div>
 
       <StateMessage
-        v-else-if="status === 'error'"
+        v-else-if="store.status === 'error'"
         compact
         variant="error"
         title="Couldn't load notifications"
         retryable
-        @retry="reload"
+        @retry="store.load()"
       />
 
       <StateMessage
-        v-else-if="notifications.length === 0"
+        v-else-if="items.length === 0"
         compact
         icon="bell"
         title="You're all caught up"
-        description="Mentions, review requests and test results will appear here."
+        description="Mentions, replies to your tasks' discussions, assignments and test results will appear here."
       />
 
       <ul v-else role="list" class="notifications__list">
-        <li v-for="notification in notifications" :key="notification.id">
-          <button
-            type="button"
+        <li v-for="item in items" :key="item.id">
+          <!-- A link when the notification has somewhere to go, otherwise a button that marks it read. -->
+          <component
+            :is="item.link ? RouterLink : 'button'"
+            v-bind="item.link ? { to: item.link } : { type: 'button' }"
             class="notification"
-            :class="{ 'is-unread': isUnread(notification) }"
-            @click="markAsRead(notification)"
+            :class="{ 'is-unread': !item.read }"
+            @click="openNotification(item)"
           >
-            <span class="notification__icon" :class="`notification__icon--${notification.type}`">
-              <AppIcon :name="TYPE_ICONS[notification.type] ?? 'bell'" :size="16" />
+            <span class="notification__icon" :class="`notification__icon--${item.type}`">
+              <AppIcon :name="TYPE_ICONS[item.type] ?? 'bell'" :size="16" />
             </span>
             <span class="notification__body">
               <span class="notification__text">
-                <strong>{{ notification.actor?.name ?? 'Someone' }}</strong>
-                {{ notification.message }}
-                <span class="notification__target">{{ notification.target }}</span>
+                <strong>{{ item.actor?.name ?? 'Someone' }}</strong>
+                {{ item.message }}
+                <span class="notification__target">{{ item.target }}</span>
               </span>
-              <span v-if="notification.excerpt" class="notification__excerpt">
-                “{{ notification.excerpt }}”
-              </span>
+              <span v-if="item.excerpt" class="notification__excerpt">“{{ item.excerpt }}”</span>
               <span class="notification__meta">
-                <span class="task-key">{{ projectKey(notification.projectId) }}</span>
-                · {{ formatRelativeTime(notification.createdAt) }}
+                <span class="task-key">{{ item.projectKey }}</span>
+                · {{ formatRelativeTime(item.createdAt) }}
               </span>
             </span>
-            <span v-if="isUnread(notification)" class="notification__dot">
+            <span v-if="!item.read" class="notification__dot">
               <span class="visually-hidden">Unread</span>
             </span>
-          </button>
+          </component>
         </li>
       </ul>
     </div>
@@ -211,11 +213,18 @@ function markAllAsRead() {
   border: 0;
   border-bottom: 1px solid var(--color-gray-100);
   background: transparent;
+  color: inherit;
   text-align: left;
+  text-decoration: none;
 }
 
 .notification:hover {
   background: var(--color-bg-hover);
+  text-decoration: none;
+}
+
+.notification:active {
+  background: var(--color-gray-100);
 }
 
 .notification.is-unread {
@@ -241,6 +250,11 @@ function markAllAsRead() {
 .notification__icon--mention {
   background: var(--tone-violet-bg);
   color: var(--tone-violet-fg);
+}
+
+.notification__icon--discussion {
+  background: var(--tone-blue-bg);
+  color: var(--tone-blue-fg);
 }
 
 .notification__icon--review_requested {
