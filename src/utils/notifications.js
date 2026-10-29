@@ -1,6 +1,16 @@
 /*
- * Where notifications lead. Pure functions; the notification shape is
- * documented in src/mocks/notifications.js.
+ * Where notifications lead. Pure functions.
+ *
+ * Notification shape (GET /api/notifications, and "notification.created" live updates):
+ *   id, userId (recipient), projectId, actorId, actor (the user, embedded), createdAt (ISO), read
+ *   type: mention | discussion | assigned | review_requested | test_failed | deploy
+ *   message + target  rendered as "<actor> <message> <target>", e.g. "mentioned you in #general"
+ *   excerpt           optional quote (the message text for mentions and discussions)
+ *   subject           what the notification opens, or null:
+ *     { type: 'message', conversationType: 'channel', conversationId, channelName, messageId }
+ *     { type: 'message', conversationType: 'ticket', conversationId, taskKey, messageId }
+ *     { type: 'task', taskKey }
+ *     { type: 'test_case', caseKey }
  */
 
 /** The page a notification opens, as a router location, or null if it has none (e.g. deploys). */

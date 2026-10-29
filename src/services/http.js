@@ -1,11 +1,12 @@
 /*
- * The one place that talks HTTP to the DevFlow API (backend/).
- * Phase 7 uses it for sign-in and accounts; Phase 8 moves every service onto it.
+ * The one place that talks HTTP to the DevFlow API (backend/). Every service
+ * goes through it (live updates use a WebSocket, see liveService.js).
  *
  * - Requests go to /api on this same origin (the Vite dev server passes them to
  *   the API), so the browser sends the session cookie by itself.
  * - Every change (POST/PUT/PATCH/DELETE) carries the CSRF token: the API's
  *   XSRF-TOKEN cookie, copied into the X-XSRF-TOKEN header.
+ * - A body is sent as JSON, or as multipart when it is a FormData (file uploads).
  * - Error responses (RFC 9457 problem details) become an ApiError with the
  *   server's user-facing message and field errors.
  */
@@ -14,6 +15,29 @@ const CSRF_COOKIE = 'XSRF-TOKEN'
 const CSRF_HEADER = 'X-XSRF-TOKEN'
 const UNREACHABLE_MESSAGE =
   "The DevFlow server didn't answer. Make sure the backend is running, then try again."
+
+/*
+ * DEV-ONLY preview of loading and error states, against the real API. Add one to the URL:
+ *   ?simulate=loading     page data never arrives (loading state stays visible)
+ *   ?simulate=error       page data fails to load (error state + retry)
+ *   ?simulate=save-error  every change fails (form errors, cards snapping back, unsent text kept)
+ * "Page data" is what a page loads its content with (requests marked `simulatable`),
+ * so the session, the top bar and sign-in keep working. Ignored in production builds.
+ */
+function simulatedFailure(method, path, simulatable) {
+  if (!import.meta.env.DEV) return null
+  const scenario = new URLSearchParams(window.location.search).get('simulate')
+  if (method === 'GET' && simulatable && scenario === 'loading') return new Promise(() => {})
+  if (method === 'GET' && simulatable && scenario === 'error') {
+    return Promise.reject(new ApiError('Simulated loading failure (dev preview: ?simulate=error).', { status: 0 }))
+  }
+  if (method !== 'GET' && scenario === 'save-error' && !path.startsWith('/auth/')) {
+    return Promise.reject(
+      new ApiError('The changes could not be saved (dev preview: ?simulate=save-error).', { status: 0 }),
+    )
+  }
+  return null
+}
 
 export class ApiError extends Error {
   /**
@@ -56,12 +80,18 @@ async function readJson(response) {
  * @param {string} method
  * @param {string} path    Under /api, e.g. "/auth/session".
  * @param {Object} [options]
- * @param {*}      [options.body]   Sent as JSON.
+ * @param {*}      [options.body]   Sent as JSON, or as multipart if it is a FormData.
  * @param {boolean} [options.quietUnauthorized]  Don't call the 401 handler (e.g. a wrong password).
+ * @param {boolean} [options.simulatable]  Page data that the dev-only ?simulate= switch applies to.
  */
-export async function apiRequest(method, path, { body, quietUnauthorized = false } = {}) {
+export async function apiRequest(method, path, { body, quietUnauthorized = false, simulatable = false } = {}) {
+  const simulated = simulatedFailure(method, path, simulatable)
+  if (simulated) return simulated
+
+  const isForm = body instanceof FormData
   const headers = { Accept: 'application/json' }
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  // The browser sets the multipart Content-Type itself (it includes the boundary).
+  if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json'
   if (method !== 'GET') {
     const token = readCookie(CSRF_COOKIE)
     if (token) headers[CSRF_HEADER] = token
@@ -72,7 +102,7 @@ export async function apiRequest(method, path, { body, quietUnauthorized = false
     response = await fetch(`/api${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined || isForm ? body : JSON.stringify(body),
       credentials: 'same-origin',
     })
   } catch {

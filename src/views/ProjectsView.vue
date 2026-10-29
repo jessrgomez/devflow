@@ -6,6 +6,7 @@ import StateMessage from '@/components/base/StateMessage.vue'
 import ProjectCard from '@/components/projects/ProjectCard.vue'
 import ProjectFormDialog from '@/components/projects/ProjectFormDialog.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
+import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { PERMISSIONS } from '@/constants/roles.js'
 import { fetchProjectStats } from '@/services/projectService.js'
 import { useAuthStore } from '@/stores/authStore.js'
@@ -19,7 +20,15 @@ const auth = useAuthStore()
 // Creating and editing projects is for managers and admins (the API checks the same).
 const canManageProjects = computed(() => auth.can(PERMISSIONS.MANAGE_PROJECTS))
 
-const { data: stats, status, error, reload } = useAsyncData('all-projects', () => fetchProjectStats())
+const { data: stats, status, error, reload, refresh, refreshSoon } = useAsyncData('all-projects', () =>
+  fetchProjectStats(),
+)
+
+// Task counts change whenever anyone saves a task or a project is added.
+useLiveEvents((event) => {
+  if (event.type === 'resync') refresh()
+  else if (event.type === 'task.saved' || event.type === 'project.saved') refreshSoon()
+})
 
 const isLoading = computed(
   () => workspace.status !== 'ready' || status.value === 'idle' || status.value === 'loading',

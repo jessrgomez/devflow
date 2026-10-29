@@ -11,6 +11,8 @@ const apiProxy = {
     target: API_TARGET,
     // X-Forwarded-* headers, so links the API builds (evidence downloads) point at this server.
     xfwd: true,
+    // The live-updates WebSocket (/api/live) goes through the same proxy.
+    ws: true,
   },
 }
 

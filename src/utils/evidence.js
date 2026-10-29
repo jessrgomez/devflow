@@ -36,10 +36,9 @@ export function describeLink(href) {
 
 /*
  * Evidence URLs come from users, so only these schemes are ever put in an
- * href (never javascript: or data:). blob: is how the mock database stores
- * files until the backend returns real download URLs.
+ * href (never javascript: or data:). Files are downloaded from the API.
  */
-const SAFE_PROTOCOLS = { link: ['http:', 'https:'], file: ['http:', 'https:', 'blob:'] }
+const SAFE_PROTOCOLS = { link: ['http:', 'https:'], file: ['http:', 'https:'] }
 
 export function isSafeEvidenceUrl(item) {
   try {

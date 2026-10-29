@@ -1,5 +1,6 @@
 <script setup>
 import AppIcon from '@/components/base/AppIcon.vue'
+import LiveStatus from './LiveStatus.vue'
 import NotificationMenu from './NotificationMenu.vue'
 import ProjectSelector from './ProjectSelector.vue'
 import UserMenu from './UserMenu.vue'
@@ -41,6 +42,7 @@ const emit = defineEmits(['open-nav'])
     </div>
 
     <div class="topbar__actions">
+      <LiveStatus />
       <NotificationMenu />
       <span class="topbar__divider" aria-hidden="true" />
       <UserMenu />

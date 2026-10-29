@@ -3,6 +3,7 @@ package com.devflow.notification;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.Ids;
 import com.devflow.common.TimeSource;
+import com.devflow.live.LiveUpdates;
 import com.devflow.user.User;
 import com.devflow.user.UserRepository;
 import com.devflow.user.UserResponse;
@@ -24,13 +25,15 @@ public class NotificationService {
     private final UserRepository users;
     private final CurrentUser currentUser;
     private final TimeSource time;
+    private final LiveUpdates live;
 
     public NotificationService(NotificationRepository notifications, UserRepository users, CurrentUser currentUser,
-            TimeSource time) {
+            TimeSource time, LiveUpdates live) {
         this.notifications = notifications;
         this.users = users;
         this.currentUser = currentUser;
         this.time = time;
+        this.live = live;
     }
 
     /**
@@ -43,8 +46,10 @@ public class NotificationService {
         if (recipientId == null || recipientId.equals(currentUser.id())) {
             return false;
         }
-        notifications.save(new Notification(Ids.newId("n"), recipientId, type, projectId, currentUser.id(), message,
-                target, Objects.requireNonNullElse(excerpt, ""), subject, time.now()));
+        Notification notification = notifications.save(new Notification(Ids.newId("n"), recipientId, type,
+                projectId, currentUser.id(), message, target, Objects.requireNonNullElse(excerpt, ""), subject,
+                time.now()));
+        live.notificationCreated(NotificationResponse.from(notification, UserResponse.from(currentUser.user())));
         return true;
     }
 
@@ -75,6 +80,7 @@ public class NotificationService {
         List<String> changed = notifications.findUnreadIds(currentUser.id(), ids);
         if (!changed.isEmpty()) {
             notifications.markRead(changed);
+            live.notificationsRead(currentUser.id(), changed);
         }
         return changed;
     }

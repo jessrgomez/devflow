@@ -5,7 +5,6 @@
  * deactivate, reset passwords.
  */
 import { computed, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
@@ -14,6 +13,7 @@ import StateMessage from '@/components/base/StateMessage.vue'
 import AccountFormDialog from '@/components/team/AccountFormDialog.vue'
 import ResetPasswordDialog from '@/components/team/ResetPasswordDialog.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
+import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { ROLES, getRoleMeta } from '@/constants/roles.js'
 import * as accountService from '@/services/accountService.js'
 import { useAuthStore } from '@/stores/authStore.js'
@@ -21,9 +21,8 @@ import { useToastStore } from '@/stores/toastStore.js'
 
 const auth = useAuthStore()
 const toast = useToastStore()
-const router = useRouter()
 
-const { data, status, error, reload } = useAsyncData('accounts', () => accountService.fetchAccounts())
+const { data, status, error, reload, refresh } = useAsyncData('accounts', () => accountService.fetchAccounts())
 const accounts = computed(() => data.value ?? [])
 const isLoading = computed(() => status.value === 'idle' || status.value === 'loading')
 const activeCount = computed(() => accounts.value.filter((account) => account.active).length)
@@ -31,9 +30,17 @@ const activeCount = computed(() => accounts.value.filter((account) => account.ac
 /** Account IDs with a change in flight, so their controls are disabled meanwhile. */
 const busyIds = ref(new Set())
 
+/** Adds or replaces an account, keeping the list in name order. */
 function putAccount(saved) {
-  data.value = accounts.value.map((account) => (account.id === saved.id ? saved : account))
+  const others = accounts.value.filter((account) => account.id !== saved.id)
+  data.value = [...others, saved].sort((a, b) => a.name.localeCompare(b.name))
 }
+
+// Another admin's changes (or this admin's, from another tab) appear right away.
+useLiveEvents((event) => {
+  if (event.type === 'user.saved' && status.value === 'success') putAccount(event.data)
+  else if (event.type === 'resync') refresh()
+})
 
 async function runFor(account, action) {
   busyIds.value = new Set(busyIds.value).add(account.id)
@@ -62,10 +69,8 @@ async function changeRole(account, event) {
     const saved = await runFor(account, () => accountService.updateAccount(account.id, { role }))
     putAccount(saved)
     toast.success(`${saved.name} is now ${role === 'admin' ? 'an' : 'a'} ${roleLabel}.`)
-    if (isSelf(saved)) {
-      await auth.refreshSession()
-      if (!auth.isAdmin) router.replace('/')
-    }
+    // New permissions for yourself; AppLayout leaves this page if you're no longer an admin.
+    if (isSelf(saved)) await auth.refreshSession()
   } catch (err) {
     event.target.value = account.role // the select shows the role that's actually saved
     toast.error(`Couldn't change ${account.name}'s role. ${err.message}`)
@@ -96,7 +101,7 @@ const resetDialog = reactive({ open: false, account: null })
 
 async function createAccount(input) {
   const created = await accountService.createAccount(input)
-  data.value = [...accounts.value, created].sort((a, b) => a.name.localeCompare(b.name))
+  putAccount(created)
   toast.success(`Added ${created.name}. Share their temporary password with them privately.`)
 }
 

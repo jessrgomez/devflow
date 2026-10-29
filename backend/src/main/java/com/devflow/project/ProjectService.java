@@ -5,6 +5,7 @@ import com.devflow.common.NotFoundException;
 import com.devflow.common.PatchBody;
 import com.devflow.common.Text;
 import com.devflow.common.ValidationException;
+import com.devflow.live.LiveUpdates;
 import com.devflow.task.TaskCounts;
 import com.devflow.task.TaskRepository;
 import com.devflow.user.User;
@@ -27,13 +28,15 @@ public class ProjectService {
     private final UserRepository users;
     private final TaskRepository tasks;
     private final AccessPolicy access;
+    private final LiveUpdates live;
 
     public ProjectService(ProjectRepository projects, UserRepository users, TaskRepository tasks,
-            AccessPolicy access) {
+            AccessPolicy access, LiveUpdates live) {
         this.projects = projects;
         this.users = users;
         this.tasks = tasks;
         this.access = access;
+        this.live = live;
     }
 
     /** The project, or a 404. For the services that work inside a project. */
@@ -90,7 +93,9 @@ public class ProjectService {
 
         Project project = new Project("p-" + values.key().toLowerCase(Locale.ROOT), values.key());
         apply(project, values);
-        return ProjectResponse.from(projects.save(project));
+        ProjectResponse saved = ProjectResponse.from(projects.save(project));
+        live.projectSaved(saved);
+        return saved;
     }
 
     /** Changes any of name, description, color, memberIds. The key can't change: every task key is built from it. */
@@ -111,7 +116,9 @@ public class ProjectService {
         validate(values, false, project.getId());
 
         apply(project, values);
-        return ProjectResponse.from(project);
+        ProjectResponse saved = ProjectResponse.from(project);
+        live.projectSaved(saved);
+        return saved;
     }
 
     private void validate(ProjectValidator.Values values, boolean isNew, String editingProjectId) {

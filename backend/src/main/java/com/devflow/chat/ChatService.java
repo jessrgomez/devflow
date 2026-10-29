@@ -15,6 +15,7 @@ import com.devflow.common.NotFoundException;
 import com.devflow.common.Text;
 import com.devflow.common.TimeSource;
 import com.devflow.common.ValidationException;
+import com.devflow.live.LiveUpdates;
 import com.devflow.notification.NotificationService;
 import com.devflow.notification.NotificationSubject;
 import com.devflow.project.Project;
@@ -69,10 +70,12 @@ public class ChatService {
     private final CurrentUser currentUser;
     private final TimeSource time;
     private final AccessPolicy access;
+    private final LiveUpdates live;
 
     public ChatService(ChannelRepository channels, MessageRepository messages, ReadMarkerRepository readMarkers,
             ProjectService projects, TaskService tasks, UserRepository users, ActivityService activity,
-            NotificationService notifications, CurrentUser currentUser, TimeSource time, AccessPolicy access) {
+            NotificationService notifications, CurrentUser currentUser, TimeSource time, AccessPolicy access,
+            LiveUpdates live) {
         this.channels = channels;
         this.messages = messages;
         this.readMarkers = readMarkers;
@@ -84,6 +87,7 @@ public class ChatService {
         this.currentUser = currentUser;
         this.time = time;
         this.access = access;
+        this.live = live;
     }
 
     /** The project's channels, oldest first, with your unread counts. */
@@ -148,6 +152,7 @@ public class ChatService {
         Message message = messages.save(new Message(Ids.newId("m"), info.projectId(), conversation, currentUser.id(),
                 body, mentionIds, time.now()));
         setReadMarker(conversation, message.getCreatedAt());
+        live.messagePosted(MessageResponse.from(message));
 
         String excerpt = Text.truncate(body, EXCERPT_LENGTH);
         NotificationSubject subject = info.subject(message.getId());
@@ -175,10 +180,11 @@ public class ChatService {
     /** Marks the conversation read up to now, and your notifications about it too. */
     @Transactional
     public ReadResponse markRead(Conversation conversation) {
-        find(conversation);
+        ConversationInfo info = find(conversation);
         Instant now = time.now();
         setReadMarker(conversation, now);
         notifications.markConversationRead(conversation.type(), conversation.id());
+        live.conversationRead(currentUser.id(), info.projectId(), conversation.type(), conversation.id(), now);
         return new ReadResponse(now);
     }
 
@@ -195,7 +201,9 @@ public class ChatService {
                 time.now()));
         setReadMarker(Conversation.channel(channel.getId()), channel.getCreatedAt());
         activity.record(projectId, "created", "created the channel", "#" + channel.getName(), null);
-        return ChannelResponse.from(channel);
+        ChannelResponse saved = ChannelResponse.from(channel);
+        live.channelCreated(saved);
+        return saved;
     }
 
     private ConversationInfo find(Conversation conversation) {

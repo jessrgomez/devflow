@@ -83,12 +83,6 @@ watch(
       </ul>
     </nav>
 
-    <div class="sidebar__footer">
-      <p class="demo-notice" title="Projects, tasks, QA and chat use demo data until Phase 8. Sign-in and accounts use the server.">
-        <span class="demo-notice__dot" aria-hidden="true" />
-        <span class="demo-notice__text">Demo data · sign-in is live</span>
-      </p>
-    </div>
   </aside>
 </template>
 
@@ -187,29 +181,6 @@ watch(
   padding-top: var(--space-4);
 }
 
-/* ---------- Footer ---------- */
-.sidebar__footer {
-  flex-shrink: 0;
-  padding: var(--space-4) var(--space-5);
-  border-top: 1px solid var(--sidebar-divider);
-}
-
-.demo-notice {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--sidebar-heading);
-  font-size: var(--text-xs);
-}
-
-.demo-notice__dot {
-  width: 8px;
-  height: 8px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: #f5b546;
-}
-
 /* ---------- Tablet and up: always visible ---------- */
 @media (min-width: 768px) {
   .sidebar {
@@ -235,8 +206,7 @@ watch(
     padding: 0;
   }
 
-  .brand__name,
-  .demo-notice__text {
+  .brand__name {
     /* visually hidden, still read by screen readers */
     position: absolute;
     width: 1px;
@@ -244,12 +214,6 @@ watch(
     overflow: hidden;
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
-  }
-
-  .sidebar__footer {
-    display: flex;
-    justify-content: center;
-    padding: var(--space-4) 0;
   }
 }
 </style>

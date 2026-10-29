@@ -1,32 +1,17 @@
 /*
- * Notifications for the signed-in user (across all projects).
- *
- * NOW: backed by the in-memory mock database (src/mocks), so read state lasts
- * until the page is reloaded. Notifications are created by the mock database
- * when someone is mentioned, a ticket discussion gets a reply or a task is assigned.
- * PHASE 8: replace each body with a REST call, keeping names and return shapes:
- *   fetchNotifications()          -> GET   /api/notifications
- *   markNotificationsRead(ids)    -> PATCH /api/notifications  { ids, read: true }
- * Real-time delivery of new notifications also arrives in Phase 8.
+ * Notifications for the signed-in user (across all projects). The API creates
+ * them when someone is mentioned, a ticket discussion gets a reply or a task is
+ * assigned, and pushes new ones live ("notification.created", see liveService.js).
+ *   fetchNotifications()        -> GET   /api/notifications   (newest first, actor embedded)
+ *   markNotificationsRead(ids)  -> PATCH /api/notifications   { ids, read: true }
  */
-import { mockResponse, mockWrite } from '@/mocks/mockHelpers.js'
-import { markNotificationsRead as markReadInDb, mockDb } from '@/mocks/mockDatabase.js'
-import { getMockCurrentUserId } from '@/mocks/users.js'
+import { api } from './http.js'
 
 export function fetchNotifications() {
-  return mockResponse(() =>
-    mockDb.notifications
-      .filter((notification) => notification.userId === getMockCurrentUserId())
-      .map((notification) => ({
-        ...notification,
-        // The planned API embeds the actor so the menu doesn't need a second lookup.
-        actor: mockDb.users.find((user) => user.id === notification.actorId) ?? null,
-      }))
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
-  )
+  return api.get('/notifications')
 }
 
 /** Resolves with { ids } of the notifications that changed. */
 export function markNotificationsRead(ids) {
-  return mockWrite(() => markReadInDb(ids))
+  return api.patch('/notifications', { body: { ids, read: true } })
 }
