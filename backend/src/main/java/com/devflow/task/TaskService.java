@@ -8,6 +8,7 @@ import com.devflow.common.NotFoundException;
 import com.devflow.common.PatchBody;
 import com.devflow.common.Text;
 import com.devflow.common.TimeSource;
+import com.devflow.live.LiveUpdates;
 import com.devflow.notification.NotificationService;
 import com.devflow.notification.NotificationSubject;
 import com.devflow.project.Project;
@@ -36,9 +37,11 @@ public class TaskService {
     private final CurrentUser currentUser;
     private final TimeSource time;
     private final AccessPolicy access;
+    private final LiveUpdates live;
 
     public TaskService(TaskRepository tasks, ProjectService projects, UserRepository users, ActivityService activity,
-            NotificationService notifications, CurrentUser currentUser, TimeSource time, AccessPolicy access) {
+            NotificationService notifications, CurrentUser currentUser, TimeSource time, AccessPolicy access,
+            LiveUpdates live) {
         this.tasks = tasks;
         this.projects = projects;
         this.users = users;
@@ -47,6 +50,7 @@ public class TaskService {
         this.currentUser = currentUser;
         this.time = time;
         this.access = access;
+        this.live = live;
     }
 
     /** The task, or a 404. */
@@ -93,6 +97,7 @@ public class TaskService {
 
         activity.record(projectId, "created", "created", task.getKey(), "“" + task.getTitle() + "”");
         notifyAssignee(task);
+        live.taskSaved(TaskResponse.from(task));
         return task;
     }
 
@@ -143,6 +148,7 @@ public class TaskService {
         if (assigneeChanged) {
             notifyAssignee(task);
         }
+        live.taskSaved(TaskResponse.from(task));
         return task;
     }
 

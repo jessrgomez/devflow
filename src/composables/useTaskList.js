@@ -1,5 +1,6 @@
 import { computed } from 'vue'
 import { useAsyncData } from './useAsyncData.js'
+import { useLiveEvents } from './useLiveEvents.js'
 import { createTask, updateTask } from '@/services/taskService.js'
 
 /**
@@ -14,9 +15,10 @@ import { createTask, updateTask } from '@/services/taskService.js'
  * `belongs` decides whether a saved task still appears in this list
  * (e.g. reassigning a task to someone else removes it from My Tasks).
  * Actions throw when the save fails, so the caller can show the error.
+ * Tasks other people save arrive live and are placed the same way.
  */
 export function useTaskList(source, fetcher, { belongs = () => true } = {}) {
-  const { data, status, error, reload } = useAsyncData(source, fetcher)
+  const { data, status, error, reload, refresh } = useAsyncData(source, fetcher)
   const tasks = computed(() => data.value ?? [])
 
   function putTask(savedTask) {
@@ -31,6 +33,24 @@ export function useTaskList(source, fetcher, { belongs = () => true } = {}) {
       data.value = [...tasks.value, savedTask]
     }
   }
+
+  /**
+   * A task someone saved (or this user, in another tab or just now). Updates
+   * can arrive out of order with this tab's own saves, so an older version
+   * never replaces a newer one.
+   */
+  function receiveTask(savedTask) {
+    if (status.value !== 'success') return // the load in progress will include it
+    const shown = tasks.value.find((task) => task.id === savedTask.id)
+    if (shown && shown.updatedAt > savedTask.updatedAt) return
+    if (!shown && !belongs(savedTask)) return
+    putTask(savedTask)
+  }
+
+  useLiveEvents((event) => {
+    if (event.type === 'task.saved') receiveTask(event.data)
+    else if (event.type === 'resync') refresh()
+  })
 
   async function addTask(projectId, input) {
     const created = await createTask(projectId, input)

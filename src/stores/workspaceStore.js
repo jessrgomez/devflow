@@ -2,13 +2,15 @@
  * Shared workspace state: the signed-in user, everyone in the workspace,
  * their projects, and which project is selected. The top bar, the dashboard,
  * the Projects page and the boards all read this, which is why it lives in
- * Pinia rather than in a single component.
+ * Pinia rather than in a single component. Projects and people that others
+ * add or change arrive live.
  */
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { createProject as apiCreateProject, updateProject as apiUpdateProject } from '@/services/projectService.js'
 import { fetchProjects, fetchUsers } from '@/services/workspaceService.js'
 import { useAuthStore } from './authStore.js'
+import { useLiveStore } from './liveStore.js'
 
 // Remembering the last project is a per-browser convenience, not saved data.
 const SELECTED_PROJECT_KEY = 'devflow.selectedProjectId'
@@ -19,6 +21,13 @@ function readSavedProjectId() {
   } catch {
     return null // storage can be unavailable (private mode, blocked cookies)
   }
+}
+
+/** Adds or replaces by id. */
+function upsertById(list, item) {
+  return list.some((existing) => existing.id === item.id)
+    ? list.map((existing) => (existing.id === item.id ? item : existing))
+    : [...list, item]
 }
 
 function saveProjectId(projectId) {
@@ -69,6 +78,27 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  /** Reloads without the loading state (after the live connection was down). */
+  async function refreshWorkspace() {
+    try {
+      const [userList, projectList] = await Promise.all([fetchUsers(), fetchProjects()])
+      users.value = userList
+      projects.value = projectList
+      if (!projectList.some((project) => project.id === currentProjectId.value)) {
+        currentProjectId.value = projectList[0]?.id ?? null
+      }
+    } catch {
+      // Keep what we have; the next update or page load tries again.
+    }
+  }
+
+  useLiveStore().subscribe((event) => {
+    if (status.value !== 'ready') return
+    if (event.type === 'project.saved') projects.value = upsertById(projects.value, event.data)
+    else if (event.type === 'user.saved') users.value = upsertById(users.value, event.data)
+    else if (event.type === 'resync') refreshWorkspace()
+  })
+
   function selectProject(projectId) {
     if (projects.value.some((project) => project.id === projectId)) {
       currentProjectId.value = projectId
@@ -83,13 +113,13 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   /** Throws if the save fails, so the form can show the error. */
   async function createProject(input) {
     const project = await apiCreateProject(input)
-    projects.value = [...projects.value, project]
+    projects.value = upsertById(projects.value, project) // the live update may have added it already
     return project
   }
 
   async function updateProject(projectId, changes) {
     const project = await apiUpdateProject(projectId, changes)
-    projects.value = projects.value.map((item) => (item.id === projectId ? project : item))
+    projects.value = upsertById(projects.value, project)
     return project
   }
 

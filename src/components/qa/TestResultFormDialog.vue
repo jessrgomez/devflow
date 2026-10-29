@@ -344,7 +344,7 @@ function cancel() {
           <legend class="field-legend">Evidence</legend>
           <p id="result-evidence-help" class="help-text">
             Screenshots, recordings, PDFs or logs up to {{ EVIDENCE_MAX_FILE_MB }} MB each, or links (CI run, video).
-            Up to {{ EVIDENCE_MAX_ITEMS }} items. Demo: files stay in this browser until the page is reloaded.
+            Up to {{ EVIDENCE_MAX_ITEMS }} items, saved with the result for the whole team.
           </p>
 
           <div class="evidence-actions">

@@ -7,7 +7,7 @@
  * Tablet and wider: conversations on the left, the open one on the right
  * (#general opens by default). Phones: the list, or the open conversation with a Back button.
  */
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
@@ -18,6 +18,7 @@ import MessageComposer from '@/components/chat/MessageComposer.vue'
 import MessageList from '@/components/chat/MessageList.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useConversation } from '@/composables/useConversation.js'
+import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { MEDIA_QUERIES, useMediaQuery } from '@/composables/useMediaQuery.js'
 import { createChannel, fetchProjectChat, markConversationRead } from '@/services/chatService.js'
 import { useAuthStore } from '@/stores/authStore.js'
@@ -72,6 +73,7 @@ const {
   status: chatStatus,
   error: chatError,
   reload: reloadChat,
+  refresh: refreshChat,
 } = useAsyncData(() => project.value?.id, (projectId) => fetchProjectChat(projectId))
 
 const isChatLoading = computed(
@@ -203,6 +205,102 @@ async function sendMessage(body) {
     ? { tone: 'success', message: `Sent. Notified ${formatNameList(names)}.` }
     : { tone: 'success', message: 'Sent.' }
 }
+
+// ---------- Live updates ----------
+function summaryOf(target) {
+  if (target.type === 'channel') return chat.value?.channels.find((channel) => channel.id === target.id)
+  return chat.value?.discussions.find((discussion) => discussion.taskId === target.id)
+}
+
+/** A message posted by anyone (you too, from another tab) in this project. */
+function receiveMessage(message) {
+  const target = { type: message.conversationType, id: message.conversationId }
+  const isMine = message.authorId === currentUserId.value
+  if (conversation.receive(message)) {
+    updateSummary(target, { lastMessageAt: message.createdAt })
+    if (!isMine) markReadWhenSeen()
+    return
+  }
+  if (conversationKey(target) === activeKey.value) return // already shown (your own message)
+
+  const summary = summaryOf(target)
+  const mentionsMe = !isMine && message.mentionIds.includes(currentUserId.value)
+  updateSummary(target, {
+    lastMessageAt: message.createdAt,
+    messageCount: (summary?.messageCount ?? 0) + 1,
+    unreadCount: (summary?.unreadCount ?? 0) + (isMine ? 0 : 1),
+    unreadMentionCount: (summary?.unreadMentionCount ?? 0) + (mentionsMe ? 1 : 0),
+  })
+}
+
+function receiveChannel(channel) {
+  if (!chat.value || chat.value.channels.some((existing) => existing.id === channel.id)) return
+  chat.value = {
+    ...chat.value,
+    channels: [...chat.value.channels, { ...channel, messageCount: 0, lastMessageAt: null, unreadCount: 0, unreadMentionCount: 0 }],
+  }
+}
+
+/** Ticket discussions show the task's key and title, so keep the tasks current. */
+function receiveTask(task) {
+  if (!chat.value) return
+  const exists = chat.value.tasks.some((existing) => existing.id === task.id)
+  chat.value = {
+    ...chat.value,
+    tasks: exists ? chat.value.tasks.map((existing) => (existing.id === task.id ? task : existing)) : [...chat.value.tasks, task],
+  }
+}
+
+/*
+ * New messages in the open conversation count as read once you can see them:
+ * right away (after a short pause, so a burst is one request), or when you
+ * come back to this tab.
+ */
+let readTimer = null
+let unreadWhileHidden = false
+
+function markReadWhenSeen() {
+  clearTimeout(readTimer)
+  if (document.visibilityState !== 'visible') {
+    unreadWhileHidden = true
+    return
+  }
+  readTimer = setTimeout(() => {
+    const opened = activeConversation.value
+    if (!opened) return
+    notifications.applyConversationRead(opened)
+    markConversationRead(opened).catch(() => {}) // as when opening: shows as unread next time at worst
+  }, 1000)
+}
+
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible' && unreadWhileHidden) {
+    unreadWhileHidden = false
+    markReadWhenSeen()
+  }
+}
+
+onMounted(() => document.addEventListener('visibilitychange', handleVisibilityChange))
+onBeforeUnmount(() => {
+  clearTimeout(readTimer)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+})
+
+useLiveEvents((event) => {
+  if (event.type === 'resync') {
+    refreshChat()
+    conversation.refresh()
+    return
+  }
+  if (!project.value || event.projectId !== project.value.id) return
+  if (event.type === 'message.created') receiveMessage(event.data)
+  else if (event.type === 'channel.created') receiveChannel(event.data)
+  else if (event.type === 'task.saved') receiveTask(event.data)
+  // You read it in another tab (a discussion with no messages yet isn't listed, so it's skipped).
+  else if (event.type === 'conversation.read' && summaryOf(event.data)) {
+    updateSummary(event.data, { unreadCount: 0, unreadMentionCount: 0 })
+  }
+})
 
 const composerPlaceholder = computed(() => {
   if (activeChannel.value) return `Message #${activeChannel.value.name}`

@@ -1,19 +1,27 @@
 <script setup>
 /*
  * Application shell: sidebar + top bar + routed page.
- * Owns the mobile navigation drawer and loads the shared workspace data.
+ * Owns the mobile navigation drawer, loads the shared workspace data and keeps
+ * the live-updates connection open while a signed-in page is shown.
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppTopbar from '@/components/layout/AppTopbar.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import ToastRegion from '@/components/base/ToastRegion.vue'
 import { MEDIA_QUERIES, useMediaQuery } from '@/composables/useMediaQuery.js'
+import { useAuthStore } from '@/stores/authStore.js'
+import { useLiveStore } from '@/stores/liveStore.js'
+import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 
 const workspace = useWorkspaceStore()
+const auth = useAuthStore()
+const live = useLiveStore()
+const toast = useToastStore()
 const route = useRoute()
+const router = useRouter()
 const isTabletUp = useMediaQuery(MEDIA_QUERIES.tabletUp)
 
 const isNavOpen = ref(false)
@@ -55,12 +63,25 @@ watch(isNavOpen, (open) => {
   document.documentElement.classList.toggle('is-scroll-locked', open)
 })
 
+// An admin can change your role while you're on a page only the old role could open.
+watch(
+  () => auth.permissions,
+  () => {
+    const permission = route.meta.permission
+    if (!permission || auth.can(permission)) return
+    toast.info(`Your role changed, so ${route.meta.title ?? 'this page'} is no longer available to you.`)
+    router.replace('/')
+  },
+)
+
 onMounted(() => {
   if (workspace.status === 'idle') workspace.loadWorkspace()
+  live.start()
   document.addEventListener('keydown', handleKeydown)
 })
 
 onBeforeUnmount(() => {
+  live.stop()
   document.removeEventListener('keydown', handleKeydown)
   document.documentElement.classList.remove('is-scroll-locked')
 })

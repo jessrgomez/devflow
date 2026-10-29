@@ -2,10 +2,12 @@
  * The signed-in user's notifications. Shared because the bell menu shows them
  * and Team Chat reads them when you open the conversation they point to.
  * Marking as read updates the list right away and is undone if saving fails.
+ * New notifications, and reading done in your other tabs, arrive live.
  */
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { fetchNotifications, markNotificationsRead } from '@/services/notificationService.js'
+import { useLiveStore } from './liveStore.js'
 import { useToastStore } from './toastStore.js'
 import { isAboutConversation } from '@/utils/notifications.js'
 
@@ -61,6 +63,30 @@ export const useNotificationStore = defineStore('notifications', () => {
       .map((notification) => notification.id)
     if (ids.length) setRead(ids, true)
   }
+
+  /** Reloads without the loading state, e.g. after the live connection was down. */
+  async function refresh() {
+    try {
+      notifications.value = await fetchNotifications()
+    } catch {
+      // Keep the list we have.
+    }
+  }
+
+  useLiveStore().subscribe((event) => {
+    if (status.value !== 'ready') return // not loaded yet: loading will include everything
+    if (event.type === 'notification.created') {
+      if (!notifications.value.some((notification) => notification.id === event.data.id)) {
+        notifications.value = [event.data, ...notifications.value]
+      }
+    } else if (event.type === 'notifications.read') {
+      setRead(event.data.ids, true)
+    } else if (event.type === 'conversation.read') {
+      applyConversationRead(event.data)
+    } else if (event.type === 'resync') {
+      refresh()
+    }
+  })
 
   return { notifications, status, unreadCount, load, markRead, markAllRead, applyConversationRead }
 })

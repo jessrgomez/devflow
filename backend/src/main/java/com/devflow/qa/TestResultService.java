@@ -8,6 +8,7 @@ import com.devflow.common.Ids;
 import com.devflow.common.NotFoundException;
 import com.devflow.common.Text;
 import com.devflow.common.TimeSource;
+import com.devflow.live.LiveUpdates;
 import com.devflow.project.Project;
 import com.devflow.project.ProjectService;
 import com.devflow.qa.TestResultResponse.EvidenceResponse;
@@ -67,10 +68,11 @@ public class TestResultService {
     private final CurrentUser currentUser;
     private final TimeSource time;
     private final AccessPolicy access;
+    private final LiveUpdates live;
 
     public TestResultService(TestCaseRepository testCases, TestResultRepository results, EvidenceRepository evidence,
             EvidenceFileRepository evidenceFiles, ProjectService projects, TaskService tasks,
-            ActivityService activity, CurrentUser currentUser, TimeSource time, AccessPolicy access) {
+            ActivityService activity, CurrentUser currentUser, TimeSource time, AccessPolicy access, LiveUpdates live) {
         this.testCases = testCases;
         this.results = results;
         this.evidence = evidence;
@@ -81,6 +83,7 @@ public class TestResultService {
         this.currentUser = currentUser;
         this.time = time;
         this.access = access;
+        this.live = live;
     }
 
     /** The project's results, oldest first, with their evidence. */
@@ -178,7 +181,9 @@ public class TestResultService {
         activity.record(project.getId(), "test_" + status, "marked", testCase.getKey(),
                 "as " + label + (isRetest ? " on retest" : "") + (bugTask == null ? "" : " (" + bugTask.getKey() + ")"));
 
-        return new RecordedResult(TestResultResponse.from(result, savedEvidence),
+        TestResultResponse saved = TestResultResponse.from(result, savedEvidence);
+        live.testResultSaved(saved);
+        return new RecordedResult(saved,
                 bugTask == null ? null : TaskResponse.from(bugTask));
     }
 

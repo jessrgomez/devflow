@@ -5,6 +5,7 @@ import com.devflow.common.FieldErrors;
 import com.devflow.common.Text;
 import com.devflow.common.TimeSource;
 import com.devflow.common.UnauthorizedException;
+import com.devflow.live.LiveUpdates;
 import com.devflow.user.User;
 import com.devflow.user.UserRepository;
 import java.util.Locale;
@@ -28,14 +29,16 @@ public class AuthService {
 
     /** Compared against when there is no real hash, so an unknown email takes as long as a wrong password. */
     private final String timingDummyHash;
+    private final LiveUpdates live;
 
     public AuthService(UserRepository users, PasswordEncoder passwordEncoder, LoginThrottle throttle,
-            CurrentUser currentUser, TimeSource time) {
+            CurrentUser currentUser, TimeSource time, LiveUpdates live) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.throttle = throttle;
         this.currentUser = currentUser;
         this.time = time;
+        this.live = live;
         this.timingDummyHash = passwordEncoder.encode("devflow-timing-dummy");
     }
 
@@ -99,6 +102,7 @@ public class AuthService {
 
         throttle.reset(throttleKey);
         user.setPassword(passwordEncoder.encode(next), time.now());
+        live.accountChanged(user.getId());
     }
 
     private boolean passwordMatches(User user, String password) {

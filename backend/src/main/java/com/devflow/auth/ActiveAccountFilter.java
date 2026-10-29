@@ -9,7 +9,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
-import java.time.Instant;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -39,7 +38,7 @@ class ActiveAccountFilter extends OncePerRequestFilter {
         if (authentication instanceof UsernamePasswordAuthenticationToken token && token.isAuthenticated()
                 && token.getPrincipal() instanceof String userId) {
             User account = users.findById(userId).orElse(null);
-            if (isStillValid(account, token)) {
+            if (SessionCheck.isStillValid(account, token)) {
                 request.setAttribute(CurrentUser.REQUEST_ATTRIBUTE, account);
             } else {
                 SecurityContextHolder.clearContext();
@@ -50,17 +49,5 @@ class ActiveAccountFilter extends OncePerRequestFilter {
             }
         }
         chain.doFilter(request, response);
-    }
-
-    static boolean isStillValid(User account, Authentication session) {
-        if (account == null || !account.isActive() || account.getPasswordHash() == null) {
-            return false;
-        }
-        Instant passwordChangedAt = account.getPasswordChangedAt();
-        if (passwordChangedAt == null) {
-            return true;
-        }
-        return session.getDetails() instanceof LoginDetails details
-                && !details.signedInAt().isBefore(passwordChangedAt);
     }
 }

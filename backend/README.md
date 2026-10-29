@@ -1,15 +1,15 @@
 # DevFlow backend
 
-Spring Boot REST API with MySQL persistence for DevFlow (Phases 6 and 7). It serves everything the frontend's
-mock database does today: users, projects, tasks, sprints, the QA Center (test cases, results, evidence
-files, bug handoff), Team Chat (channels, ticket discussions, mentions, read state), notifications and
-the activity feed, plus sign-in, roles and account management (Phase 7). The frontend already uses it for
-sign-in and accounts; the rest of its data switches over in Phase 8.
+Spring Boot REST API with MySQL persistence for DevFlow (Phases 6 to 8). It serves all of the frontend's
+data: users, projects, tasks, sprints, the QA Center (test cases, results, evidence files, bug handoff),
+Team Chat (channels, ticket discussions, mentions, read state), notifications and the activity feed, plus
+sign-in, roles and account management (Phase 7), and pushes every saved change to open browsers over a
+WebSocket (Phase 8).
 
 | Part        | Choice                                   |
 | ----------- | ---------------------------------------- |
 | Runtime     | Java 21 (LTS)                            |
-| Framework   | Spring Boot 4.1 (Spring MVC, Spring Data JPA / Hibernate 7, Spring Security 7, Jackson 3) |
+| Framework   | Spring Boot 4.1 (Spring MVC, Spring Data JPA / Hibernate 7, Spring Security 7, Spring WebSocket, Jackson 3) |
 | Database    | MySQL 8.4 (LTS) or newer                 |
 | Migrations  | Flyway (`src/main/resources/db/`)        |
 | Build       | Maven Wrapper (`mvnw`, Maven 3.9); no Maven install needed |
@@ -61,7 +61,9 @@ Set these environment variables to change the defaults:
 
 **Before opening the API to a network:** serve it over HTTPS (behind a reverse proxy is fine), set
 `DEVFLOW_SECURE_COOKIES=true`, set your own `DEVFLOW_DB_PASSWORD`, use the `prod` profile (the demo accounts'
-password is public), and only then change `DEVFLOW_ADDRESS`.
+password is public), and only then change `DEVFLOW_ADDRESS`. A reverse proxy must also pass WebSocket upgrades
+on `/api/live` (and keep idle connections open for at least a minute); serve the app and the API on one origin,
+or list the app's origin in `DEVFLOW_CORS_ORIGINS`, which the live endpoint also checks.
 
 ### Accounts and roles
 
@@ -149,6 +151,7 @@ endpoints it maps to.
 | PUT    | `/channels/{channelId}/read`, `/tasks/{taskId}/read` | Marks the conversation (and your notifications about it) read; returns `{ lastReadAt }` | `chatService.markConversationRead` |
 | GET    | `/notifications` | Your notifications, newest first, each with its `actor` | `notificationService.fetchNotifications` |
 | PATCH  | `/notifications` | `{ ids, read: true }`; returns `{ ids }` that changed | `notificationService.markNotificationsRead` |
+| GET    | `/live` | WebSocket: pushes every saved change (see Live updates) | `liveService.js` |
 
 ### Conventions
 
@@ -178,21 +181,51 @@ endpoints it maps to.
 - **Evidence downloads** are sent with `X-Content-Type-Options: nosniff` and a sandboxing
   `Content-Security-Policy`, so an uploaded file can never run as a page of the site.
 
-### Notes for Phase 8 (connecting the frontend)
+### Notes for clients
 
-- The current sprint and QA summary answer **204 No Content** when there is none: map that to `null`.
+- The current sprint and QA summary answer **204 No Content** when there is none (the frontend maps it to `null`).
 - A file's evidence `url` is an absolute download URL on the address the request came to. Behind a proxy it
   uses the proxy's address when the proxy sends `X-Forwarded-*` headers (for the Vite dev proxy: `xfwd: true`).
 - New tasks are validated with the due date "not before yesterday (UTC)", because the server doesn't know the
   user's time zone. The form already enforces "not before today" in the user's own time.
-- Server-side @mention detection follows the chat UI's highlighting: the longest name wins ("@Alex Rivera" doesn't
-  also mention a user called "Alex"), and an `@` right after a letter or digit (`mail@Hana Kim`) is not a mention.
-  The frontend's mock (`findMentionedUsers`) doesn't do either yet.
+- @mention detection follows the chat UI's highlighting: the longest name wins ("@Alex Rivera" doesn't also
+  mention a user called "Alex"), and an `@` right after a letter or digit (`mail@Hana Kim`) is not a mention.
 - A case's results never share an `executedAt`. A new result is always at least 1 ms after the previous one,
   so "the newest result" is never ambiguous.
-- Once every service calls the API, the role rules apply to all data; until then projects, tasks, QA and chat
-  changes happen in the browser's mock data, where only the UI applies them. The frontend's
-  `workspaceService.actAsSignedInUser` bridge (it tells the mock data who signed in) can then be removed.
+
+## Live updates
+
+`GET /api/live` opens a WebSocket. It needs a signed-in session like any other `/api` call, and only pages from
+the same origin (or `DEVFLOW_CORS_ORIGINS`) may open it, so another website can't read a user's data with their
+cookie. The server only pushes; changes are always made through the REST API.
+
+Each frame is JSON, `{ "type": "task.saved", "projectId": "p-web", "data": { ... } }`, where `data` has the same
+shape the REST API returns for that record. A change is sent **after its transaction commits**, so a client that
+reloads on an event reads the saved data, and a change that fails is never announced. Events about one
+connection arrive in the order they happened.
+
+| Type | Sent to | `data` |
+| ---- | ------- | ------ |
+| `task.saved` | everyone | the task (created or changed, including QA bug handoffs) |
+| `project.saved` | everyone | the project |
+| `testCase.saved` | everyone | the test case |
+| `testResult.saved` | everyone | the result, with its evidence |
+| `channel.created` | everyone | the channel |
+| `message.created` | everyone | the message (`conversationType`, `conversationId`, `mentionIds`, ...) |
+| `user.saved` | everyone | the person (added, or role / active changed); no `projectId` |
+| `notification.created` | the recipient | the notification, with its `actor` |
+| `notifications.read` | that user | `{ ids }` |
+| `conversation.read` | that user | `{ type, id, lastReadAt }` (for their other tabs) |
+| `session.changed` | that user | none: their role changed, read `GET /api/auth/session` again |
+| `ping` | everyone | none: every 25 seconds, so proxies keep the connection and clients can tell it's alive |
+
+The connection closes with code **4401** when its session ends: sign-out, timeout, deactivation, or a password
+change or reset (a client that is still signed in, like the tab that changed its own password, just reconnects).
+Missed events are not replayed: after reconnecting, a client reloads what it shows. A connection that falls more
+than 500 messages behind is closed the same way, so a slow client can't hold up the server.
+
+Open connections live in the API's memory, so all users must reach the same API instance (fine for one server;
+several instances would need a shared message broker, as would the sign-in throttle).
 
 ## Code layout
 
@@ -210,12 +243,14 @@ src/main/java/com/devflow/
   qa/            Test cases, results, evidence files, the bug handoff and its description, QA summary
   chat/          Channels, messages, read markers, mentions, channel rules
   notification/  Notifications and their read state
+  live/          Live updates: what the services announce (LiveUpdates), the /api/live WebSocket and its
+                 connections (LiveConnections, LiveHandshake, LiveConfig)
 src/main/resources/
   application.yml           Settings (see the table above)
   application-demo.yml      Adds the demo data migration
   db/migration/V1__create_schema.sql   Tables, keys and indexes
   db/migration/V2__accounts.sql        Roles, active flag and password hashes on users
-  db/demo/V1_1__demo_data.sql          Demo data (from the frontend's src/mocks)
+  db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
 ```
 
@@ -227,6 +262,7 @@ with the same limits and messages. Keep the two in step when a rule changes.
 Schema changes go in a new migration (`V2__....sql`); never edit one that has already run. Hibernate only
 checks that the entities match the tables (`ddl-auto: validate`) and never changes the schema itself.
 
-Not yet: connecting the rest of the frontend and real-time updates (Phase 8), "forgot password" emails,
-two-factor sign-in, per-project roles, deleting anything, sprint planning, Issues & Bugs (Phase 3). The
-sign-in throttle is kept in memory, so it resets on restart and isn't shared between several API instances.
+Not yet: "forgot password" emails, two-factor sign-in, per-project roles, deleting anything, sprint planning,
+Issues & Bugs (Phase 3), and detecting edit conflicts (the last save wins). The sign-in throttle, sessions and
+live connections are kept in memory, so they reset on restart (everyone signs in again) and aren't shared between
+several API instances.

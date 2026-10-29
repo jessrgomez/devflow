@@ -10,6 +10,7 @@ import com.devflow.common.NotFoundException;
 import com.devflow.common.PatchBody;
 import com.devflow.common.Text;
 import com.devflow.common.TimeSource;
+import com.devflow.live.LiveUpdates;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -44,14 +45,16 @@ public class AccountService {
     private final CurrentUser currentUser;
     private final PasswordEncoder passwordEncoder;
     private final TimeSource time;
+    private final LiveUpdates live;
 
     public AccountService(UserRepository users, AccessPolicy access, CurrentUser currentUser,
-            PasswordEncoder passwordEncoder, TimeSource time) {
+            PasswordEncoder passwordEncoder, TimeSource time, LiveUpdates live) {
         this.users = users;
         this.access = access;
         this.currentUser = currentUser;
         this.passwordEncoder = passwordEncoder;
         this.time = time;
+        this.live = live;
     }
 
     @Transactional
@@ -83,7 +86,9 @@ public class AccountService {
 
         User user = new User(Ids.newId("u"), name, initialsOf(name), email, title, avatarColorFor(email), role);
         user.setPassword(passwordEncoder.encode(password), time.now());
-        return UserResponse.from(users.save(user));
+        UserResponse saved = UserResponse.from(users.save(user));
+        live.userSaved(saved);
+        return saved;
     }
 
     /** Changes role and/or active. Fields left out of the body keep their value. */
@@ -110,7 +115,10 @@ public class AccountService {
 
         user.setRole(role);
         user.setActive(active);
-        return UserResponse.from(user);
+        UserResponse saved = UserResponse.from(user);
+        live.userSaved(saved);
+        live.accountChanged(user.getId());
+        return saved;
     }
 
     /** Sets a new temporary password. The person's open sessions are signed out. */
@@ -123,6 +131,7 @@ public class AccountService {
         PasswordRules.check(errors, "password", password, user.getEmail());
         errors.throwIfAny();
         user.setPassword(passwordEncoder.encode(password), time.now());
+        live.accountChanged(user.getId());
     }
 
     private User require(String userId) {

@@ -1,11 +1,11 @@
 <script setup>
 /*
  * Dashboard for the selected project.
- * Data flow: workspace store (selected project) -> dashboardService
- * (mock database for now) -> pure metric functions -> presentational panels.
+ * Data flow: workspace store (selected project) -> dashboardService (REST API)
+ * -> pure metric functions -> presentational panels. Changes anyone makes in
+ * the project arrive live and refresh it in the background.
  */
 import { computed } from 'vue'
-import BaseBadge from '@/components/base/BaseBadge.vue'
 import PageHeader from '@/components/base/PageHeader.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import ActivityFeed from '@/components/dashboard/ActivityFeed.vue'
@@ -14,6 +14,7 @@ import RecentTasksPanel from '@/components/dashboard/RecentTasksPanel.vue'
 import SprintPanel from '@/components/dashboard/SprintPanel.vue'
 import StatCard from '@/components/dashboard/StatCard.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
+import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { fetchProjectDashboard } from '@/services/dashboardService.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import {
@@ -25,10 +26,26 @@ import { formatLongDate } from '@/utils/dates.js'
 
 const workspace = useWorkspaceStore()
 
-const { data, status, error, reload } = useAsyncData(
+const { data, status, error, reload, refresh, refreshSoon } = useAsyncData(
   () => workspace.currentProjectId,
   (projectId) => fetchProjectDashboard(projectId),
 )
+
+// Everything that changes the stats, sprint, QA summary, activity feed or member list.
+const DASHBOARD_EVENTS = new Set([
+  'task.saved',
+  'testCase.saved',
+  'testResult.saved',
+  'message.created',
+  'channel.created',
+  'project.saved',
+])
+
+useLiveEvents((event) => {
+  if (event.type === 'resync') refresh()
+  else if (event.type === 'user.saved') refreshSoon() // a member's name, title or picture
+  else if (DASHBOARD_EVENTS.has(event.type) && event.projectId === workspace.currentProjectId) refreshSoon()
+})
 
 // 'idle' means the workspace (and so the project id) is still loading.
 const isLoading = computed(() => status.value === 'idle' || status.value === 'loading')
@@ -117,7 +134,6 @@ const todayLabel = formatLongDate()
         <span v-if="workspace.currentProject">
           Here's what's happening in <strong>{{ workspace.currentProject.name }}</strong>.
         </span>
-        <BaseBadge tone="amber" dot>Demo data</BaseBadge>
       </template>
     </PageHeader>
 

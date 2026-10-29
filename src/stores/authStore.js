@@ -7,7 +7,6 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { PERMISSIONS } from '@/constants/roles.js'
 import * as authService from '@/services/authService.js'
-import { actAsSignedInUser } from '@/services/workspaceService.js'
 import { canWorkInProject, hasPermission, readOnlyReason } from '@/utils/permissions.js'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -28,7 +27,6 @@ export const useAuthStore = defineStore('auth', () => {
       user.value = session.user
       permissions.value = session.permissions
       status.value = 'signed-in'
-      actAsSignedInUser(session.user, session.permissions)
     } else {
       user.value = null
       permissions.value = []
@@ -38,9 +36,11 @@ export const useAuthStore = defineStore('auth', () => {
 
   /**
    * Checks the session before the first page, and again on later navigations
-   * once the last check is older than `maxAgeMs`. Until Phase 8 most pages run on
-   * mock data and never call the API, so this re-check is what notices a
-   * session that ended (deactivated, password changed elsewhere, timed out).
+   * once the last check is older than `maxAgeMs`. A session that ended
+   * (deactivated, password changed elsewhere, timed out) is usually noticed
+   * first by an API call (401) or the live connection closing; this re-check
+   * covers the moments in between, e.g. while the live connection is down.
+   * `maxAgeMs: 0` always asks the server.
    */
   function ensureSessionChecked({ maxAgeMs = Infinity } = {}) {
     const isFresh = status.value !== 'unknown' && Date.now() - lastCheckedAt < maxAgeMs
@@ -83,7 +83,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   /**
    * Ends the session on the server, then reloads the app on the sign-in page so
-   * nothing from this person's session stays in memory (stores, mock data).
+   * nothing from this person's session stays in memory (stores, live connection).
    */
   async function signOut() {
     await authService.signOut()

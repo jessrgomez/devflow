@@ -1,0 +1,100 @@
+package com.devflow.live;
+
+import com.devflow.chat.ChatResponses.ChannelResponse;
+import com.devflow.chat.ChatResponses.MessageResponse;
+import com.devflow.notification.NotificationResponse;
+import com.devflow.project.ProjectResponse;
+import com.devflow.qa.TestCaseResponse;
+import com.devflow.qa.TestResultResponse;
+import com.devflow.task.TaskResponse;
+import com.devflow.user.UserResponse;
+import java.time.Instant;
+import java.util.List;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Component;
+
+/**
+ * The changes the services announce to open browsers. Each method is one event
+ * type; the frontend handles them in src/services/liveService.js and in the
+ * views that show the data.
+ *
+ * Everyone signed in may read every project, so project changes go to everyone.
+ * Notifications and read state go only to the user they belong to (their other tabs).
+ * Nothing is sent until the transaction commits, so a change that fails is never announced.
+ */
+@Component
+public class LiveUpdates {
+
+    /** data of "conversation.read": the conversation as the frontend names it ({ type, id }). */
+    public record ConversationRead(String type, String id, Instant lastReadAt) {
+    }
+
+    /** data of "notifications.read". */
+    public record NotificationsRead(List<String> ids) {
+    }
+
+    private final ApplicationEventPublisher events;
+
+    public LiveUpdates(ApplicationEventPublisher events) {
+        this.events = events;
+    }
+
+    public void taskSaved(TaskResponse task) {
+        toEveryone("task.saved", task.projectId(), task);
+    }
+
+    public void projectSaved(ProjectResponse project) {
+        toEveryone("project.saved", project.id(), project);
+    }
+
+    public void testCaseSaved(TestCaseResponse testCase) {
+        toEveryone("testCase.saved", testCase.projectId(), testCase);
+    }
+
+    public void testResultSaved(TestResultResponse result) {
+        toEveryone("testResult.saved", result.projectId(), result);
+    }
+
+    public void channelCreated(ChannelResponse channel) {
+        toEveryone("channel.created", channel.projectId(), channel);
+    }
+
+    public void messagePosted(MessageResponse message) {
+        toEveryone("message.created", message.projectId(), message);
+    }
+
+    /** The reader's other tabs clear the conversation's unread count. */
+    public void conversationRead(String userId, String projectId, String type, String id, Instant lastReadAt) {
+        toUser(userId, "conversation.read", projectId, new ConversationRead(type, id, lastReadAt));
+    }
+
+    public void notificationCreated(NotificationResponse notification) {
+        toUser(notification.userId(), "notification.created", notification.projectId(), notification);
+    }
+
+    public void notificationsRead(String userId, List<String> ids) {
+        toUser(userId, "notifications.read", null, new NotificationsRead(ids));
+    }
+
+    /** Someone was added or their profile, role or active state changed (the people list). */
+    public void userSaved(UserResponse user) {
+        toEveryone("user.saved", null, user);
+    }
+
+    /**
+     * The account was deactivated, its password changed or reset, or its role changed:
+     * its open connections are closed if their session is no longer valid, or told to
+     * re-read the session (new permissions) if it is.
+     */
+    public void accountChanged(String userId) {
+        events.publishEvent(new LiveEvent.AccountChanged(userId));
+    }
+
+    private void toEveryone(String type, String projectId, Object data) {
+        events.publishEvent(new LiveEvent(type, projectId, data, null));
+    }
+
+    private void toUser(String userId, String type, String projectId, Object data) {
+        events.publishEvent(new LiveEvent(type, projectId, data, userId));
+    }
+}

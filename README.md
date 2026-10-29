@@ -2,12 +2,10 @@
 
 One workspace for development and QA teams: tasks, issues, QA, team chat and releases in one place.
 
-> **Status: Phases 1, 2, 4, 5, 6 and 7 done (dashboard, projects, tasks, Kanban, QA Center, Team Chat,
-> Spring Boot + MySQL backend, sign-in and roles).** Phase 3 (Issues & Bugs) hasn't started.
-> **Sign-in and accounts use the real API** in [`backend/`](backend/), so the backend must be running.
-> Projects, tasks, QA and chat still come from an in-memory mock database in `src/mocks/` until Phase 8:
-> **those changes reset when you reload the page**. The sidebar footer and the dashboard's "Demo data"
-> badge say so in the UI too.
+> **Status: Phases 1, 2, 4, 5, 6, 7 and 8 done (dashboard, projects, tasks, Kanban, QA Center, Team Chat,
+> Spring Boot + MySQL backend, sign-in and roles, live updates).** Phase 3 (Issues & Bugs) hasn't started.
+> **Everything runs on the real API** in [`backend/`](backend/) and is saved in MySQL, so the backend must be
+> running. Changes your teammates make appear live, without reloading.
 
 ## Tech stack
 
@@ -15,7 +13,8 @@ One workspace for development and QA teams: tasks, issues, QA, team chat and rel
 | ------------- | --------------------------------------- | -------------------------------------------------------- |
 | UI framework  | Vue 3 (Composition API, `<script setup>`) | Project standard                                       |
 | Routing       | Vue Router 5                            | Official router; same `createRouter` API as v4           |
-| Shared state  | Pinia (workspace, notifications, toasts) | Selected project, current user and notifications are used app-wide |
+| Shared state  | Pinia (auth, workspace, notifications, live, toasts) | Session, selected project, notifications and the live connection are used app-wide |
+| Live updates  | Browser `WebSocket` + Spring WebSocket  | Server push without a client library; a plain JSON frame per change |
 | Build tool    | Vite 8 + `@vitejs/plugin-vue`           | Official Vue tooling, fast dev server                    |
 | Styling       | Plain CSS with design tokens            | No UI framework or CSS library needed                    |
 | Icons         | Inline SVG (`AppIcon.vue`)              | Paths adapted from Lucide (ISC), no icon package         |
@@ -44,6 +43,33 @@ all of them use the password `DevFlow-demo-2026`.
 There are no lint or test scripts yet; `npm run build` is the compile check. ESLint and
 Vitest are planned for Phase 9 (or earlier if you want them sooner).
 
+## What Phase 8 adds
+
+**Every module on the API, and live updates.**
+
+- **No more mock data.** Projects, tasks, the Kanban board, My Tasks, the dashboard, QA Center (results and
+  evidence files), Team Chat and notifications all read and save through the REST API, so changes are stored in
+  MySQL and everyone sees the same data. `src/mocks/` is gone; the demo data comes from the backend's `demo`
+  profile. Every role rule is now enforced by the API for everything, not only by the UI.
+- **Live updates** over one WebSocket per tab (`/api/live`, see `src/services/liveService.js`). When anyone
+  saves something, the API pushes it to everyone signed in, after it is committed:
+  - **Boards and My Tasks:** cards move, appear and leave as others change them.
+  - **Dashboard and Projects page:** they refresh in the background, without a loading flash.
+  - **QA Center:** new cases, results and the bugs they create or close show up.
+  - **Team Chat:** new messages appear in the open conversation, which counts as read once you can see it.
+    Other conversations get unread and @mention counts, and new channels appear.
+  - **Notifications:** the bell updates. Reading in one tab updates your other tabs.
+  - **People and roles:** the Team page updates when another admin changes someone. A role change applies to that
+    person's open pages at once: buttons appear or disappear, and a page they can no longer open sends them to
+    the dashboard. Deactivating someone, or signing out, ends their live connection and shows the sign-in page.
+- **Connection status** in the top bar: *Live*, or *Reconnecting…* while the connection is down. It reconnects
+  by itself (sooner when the browser comes back online) and then reloads what the page shows, so nothing missed
+  stays missing. Your own changes always save through the API, connected or not.
+
+Not in Phase 8: editing conflicts (when two people edit the same task at once, the last save wins; the board
+shows the newer version as soon as it arrives), "who's online" and typing indicators, and replaying missed
+events (a reconnect reloads the page's data instead).
+
 ## What Phase 7 adds
 
 **Sign-in, roles and protected pages**, enforced by the API and reflected in the UI.
@@ -64,11 +90,10 @@ Vitest are planned for Phase 9 (or earlier if you want them sooner).
   reactivate, reset passwords. There is always at least one active admin.
 - **Your account** (user menu): see your role, change your password, sign out.
 - **Sessions end at once** when someone is deactivated, has their password reset, or changes it on another
-  device; the app notices on the next navigation or API call and asks you to sign in again.
+  device; the app asks you to sign in again (since Phase 8 right away, through the live connection).
 
-Not in Phase 7: connecting projects, tasks, QA and chat to the API (Phase 8: until then their changes are
-made in the browser's mock data, where only the UI applies the role rules), "forgot password" emails,
-two-factor sign-in, and per-project roles (a role applies to the whole workspace).
+Not in Phase 7: "forgot password" emails, two-factor sign-in, and per-project roles (a role applies to the
+whole workspace).
 
 ## What Phase 6 adds
 
@@ -86,7 +111,8 @@ MySQL 8.4, with Flyway migrations. Setup, settings and the full API reference ar
 - **Evidence files are stored** in MySQL and downloaded from the API. Their type comes from the file
   extension, and downloads are served so an uploaded file can never run as a page of the site.
 - **The same validation as the forms**, with the same messages, returned as `{ fieldName: message }`.
-- **Demo data:** the same people, projects, tasks, test runs and chat as `src/mocks/`, loaded on the first start.
+- **Demo data:** the same people, projects, tasks, test runs and chat as the frontend's mock data had (removed
+  in Phase 8), loaded on the first start.
 - **Tests:** unit tests (`./mvnw test`) and integration tests on MySQL (`./mvnw verify`).
 
 Not in Phase 6: sign-in and permissions (added in Phase 7), connecting the frontend and real-time updates
@@ -202,18 +228,21 @@ src/
     useTaskFilters.js   filters read from and written to the URL query
     useTaskBoardActions.js  task details via ?task=, form state, status changes, feedback
     useProjectQa.js     a project's test cases, results and tasks + create / edit / record result
-    useConversation.js  one channel's or ticket discussion's messages + sending
+    useConversation.js  one channel's or ticket discussion's messages + sending + live messages
+    useLiveEvents.js    run a handler for each live update while a component is mounted
   constants/
     modules.js          The 8 modules: route, label, icon, roadmap phase. Drives sidebar and routes
     taskMeta.js         Labels and badge tones for task statuses, priorities and types
     qaMeta.js           Labels, tones and icons for test results; result filter options
-  layouts/AppLayout.vue Sidebar + top bar + routed page, mobile drawer behavior
-  mocks/                MOCK DATA ONLY. Seed files + mockDatabase.js (in-memory, resets on reload).
-                        Never imported by components
+  layouts/AppLayout.vue Sidebar + top bar + routed page, mobile drawer behavior, starts live updates
   router/index.js       Routes; unbuilt modules get an honest "planned" page
-  services/             The only layer that reads mocks. Becomes REST calls later
+  services/             The only layer that talks to the API. Each file lists its endpoints
+    http.js             fetch wrapper: same-origin /api, CSRF header, JSON or multipart, problem details
+    liveService.js      the /api/live WebSocket: reconnects, notices dead connections, asks to resync
   stores/
+    authStore.js        Who is signed in and what their role can do
     workspaceStore.js   Current user, users, projects (+ create/edit), selected project
+    liveStore.js        This tab's live connection: status for the top bar, subscribe() for updates
     toastStore.js       Confirmation and error toasts
     notificationStore.js  Your notifications and unread count (bell menu + Team Chat)
   utils/
@@ -237,7 +266,7 @@ src/
 workspaceStore (selected project)
       │
       ▼
-services/dashboardService.fetchProjectDashboard(projectId)   ← mock data today, REST later
+services/dashboardService.fetchProjectDashboard(projectId)   → GET /api/projects/{id}/...
       │  raw entities: tasks, sprint, qaSummary, activity, members
       ▼
 utils/dashboardMetrics.js  (pure functions, no Vue)
@@ -246,41 +275,35 @@ utils/dashboardMetrics.js  (pure functions, no Vue)
 components/dashboard/*     (presentational: props in, markup out)
 ```
 
-### Replacing mock data with the API (Phase 8)
+Changes always go through the REST API (`src/services/*`, all via `http.js`). The API decides keys
+(WEB-153, TC-343), timestamps, activity entries, mentions, notifications, read markers and the QA bug
+handoff, then announces what it saved over the live connection:
 
-Only the files in `src/services/` change. Each one documents the endpoint it maps to, for example:
-
-```js
-// src/services/dashboardService.js (today)
-export function fetchProjectDashboard(projectId) {
-  return mockResponse(() => buildProjectDashboard(projectId), { scenarioAware: true })
-}
+```
+someone saves (REST) ──► API commits ──► /api/live pushes { type, projectId, data } to every open tab
+                                                │
+liveService.js (WebSocket, reconnects) ──► liveStore.subscribe / useLiveEvents(handler)
+                                                │
+          boards, QA, chat: merge `data` into what they show (an older version never replaces a newer one)
+          dashboard, Projects page: refresh in the background (one request per burst of updates)
+          after a reconnect: { type: 'resync' }, every page reloads its data quietly
 ```
 
-Keep the function names and return shapes, swap the body for HTTP calls, then delete `src/mocks/`.
-The API that replaces them exists since Phase 6: see the endpoint table and the "Notes for Phase 8" in
-[`backend/README.md`](backend/README.md) (for example, "no sprint" is a 204 response to map to `null`).
-`mockDatabase.js` also does the jobs the backend now owns: generating IDs and task keys
-(WEB-153) and test case keys (TC-343), timestamps, activity entries, rejecting duplicate project keys,
-and the QA handoff (creating, reopening or closing the bug in the same step as saving a result, and
-writing the bug description). For Team Chat it works out who a message mentions, creates notifications
-(mentions, ticket discussion replies, task assignments) and keeps each user's read marker per conversation;
-reading a conversation also reads your notifications about it. Evidence files are kept as `blob:` URLs in browser memory; with the API,
-`recordTestResult` becomes a multipart POST and the backend returns a download URL in the same `url` field.
-Mock dates are generated relative to "now" so the demo never looks stale. Due dates use
-`YYYY-MM-DD` (what a Java `LocalDate` serializes to) and are parsed as **local** dates on purpose:
-`new Date('2026-10-28')` is midnight UTC, which shows the previous day west of UTC.
+The event types and who receives them are listed in [`backend/README.md`](backend/README.md#live-updates).
+Due dates use `YYYY-MM-DD` (what a Java `LocalDate` serializes to) and are parsed as **local** dates on
+purpose: `new Date('2026-10-28')` is midnight UTC, which shows the previous day west of UTC.
 
 ## Dev-only preview switches
 
-Add these to the URL while running `npm run dev` (ignored in production builds):
+Add these to the URL while running `npm run dev` (ignored in production builds). They act on the real API's
+responses in the browser, so nothing is changed on the server:
 
 | URL                         | Shows                                              |
 | --------------------------- | -------------------------------------------------- |
-| `/?mock=loading`            | Dashboard loading skeletons (request never resolves) |
-| `/?mock=error`              | Dashboard error state with a working "Try again"   |
-| `?mock=loading` / `?mock=error` on `/projects`, `/projects/WEB`, `/my-tasks`, `/qa/WEB`, `/chat/WEB/general` | Same for those pages |
-| `?mock=save-error`          | Every create/edit/move/result/message fails: form errors, cards snapping back, unsent text kept |
+| `/?simulate=loading`        | Dashboard loading skeletons (request never resolves) |
+| `/?simulate=error`          | Dashboard error state with a working "Try again"   |
+| `?simulate=loading` / `?simulate=error` on `/projects`, `/projects/WEB`, `/my-tasks`, `/qa/WEB`, `/chat/WEB/general` | Same for those pages |
+| `?simulate=save-error`      | Every create/edit/move/result/message fails: form errors, cards snapping back, unsent text kept |
 | Select **Field Service App** | Empty states (a project with no tasks, sprint or test cases) |
 
 QA demo data covers every state: `/qa/WEB` has a case ready for retest (TC-341), failures waiting for a fix
@@ -322,7 +345,7 @@ turns each row into a stacked card (explicit ARIA table roles keep it readable b
 | 5     | Chat, channels, mentions, notifications                       | Done        |
 | 6     | Spring Boot + MySQL backend, REST API                         | Done        |
 | 7     | Authentication, roles and permissions, protected routes       | Done        |
-| 8     | Connect frontend to backend, real-time updates                | Not started |
+| 8     | Connect frontend to backend, real-time updates                | Done        |
 | 9     | Releases, Git integrations, activity history, tests, deploy   | Not started |
 
 Settings is in the navigation but not yet assigned to a phase. The sprint workflow (shown as a

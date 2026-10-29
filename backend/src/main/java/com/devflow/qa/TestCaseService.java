@@ -9,6 +9,7 @@ import com.devflow.common.PatchBody;
 import com.devflow.common.Text;
 import com.devflow.common.TimeSource;
 import com.devflow.common.ValidationException;
+import com.devflow.live.LiveUpdates;
 import com.devflow.project.ProjectService;
 import com.devflow.task.Task;
 import com.devflow.task.TaskRepository;
@@ -28,9 +29,10 @@ public class TestCaseService {
     private final CurrentUser currentUser;
     private final TimeSource time;
     private final AccessPolicy access;
+    private final LiveUpdates live;
 
     public TestCaseService(TestCaseRepository testCases, TaskRepository tasks, ProjectService projects,
-            ActivityService activity, CurrentUser currentUser, TimeSource time, AccessPolicy access) {
+            ActivityService activity, CurrentUser currentUser, TimeSource time, AccessPolicy access, LiveUpdates live) {
         this.testCases = testCases;
         this.tasks = tasks;
         this.projects = projects;
@@ -38,6 +40,7 @@ public class TestCaseService {
         this.currentUser = currentUser;
         this.time = time;
         this.access = access;
+        this.live = live;
     }
 
     @Transactional(readOnly = true)
@@ -63,7 +66,9 @@ public class TestCaseService {
         testCases.save(testCase);
 
         activity.record(projectId, "created", "created", testCase.getKey(), "“" + testCase.getTitle() + "”");
-        return TestCaseResponse.from(testCase);
+        TestCaseResponse saved = TestCaseResponse.from(testCase);
+        live.testCaseSaved(saved);
+        return saved;
     }
 
     /** Changes any subset of the create fields. */
@@ -82,7 +87,9 @@ public class TestCaseService {
 
         testCase.apply(values, time.now());
         activity.record(testCase.getProjectId(), "updated", "updated", testCase.getKey(), null);
-        return TestCaseResponse.from(testCase);
+        TestCaseResponse saved = TestCaseResponse.from(testCase);
+        live.testCaseSaved(saved);
+        return saved;
     }
 
     TestCase require(String testCaseId) {

@@ -1,7 +1,7 @@
 /*
  * Pure functions that turn raw project data into dashboard numbers and lists.
- * No Vue, no API calls: easy to unit test, and they keep working unchanged
- * when the mock data is swapped for real API responses.
+ * No Vue, no API calls: easy to unit test, and the same for the first load
+ * and for live updates.
  */
 import { TASK_STATUSES, getPriorityMeta } from '@/constants/taskMeta.js'
 import { daysUntil, parseLocalDate } from './dates.js'

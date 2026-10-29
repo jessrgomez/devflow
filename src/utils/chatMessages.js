@@ -1,7 +1,7 @@
 /*
  * Team Chat helpers: conversation keys, @mentions, splitting a message into
  * text / mention / task-link pieces, and grouping messages for display.
- * Pure functions (no Vue), shared by the chat UI and the mock database.
+ * Pure functions (no Vue). Who a message mentions is worked out by the API when it is posted.
  *
  * A conversation is a channel or a ticket discussion (the conversation of one task):
  *   { type: 'channel', id: 'c-web-general' }   { type: 'ticket', id: 't-142' }
@@ -33,11 +33,6 @@ export function parseConversationKey(key) {
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // A mention ends where the name ends: "@Alex Rivera," mentions Alex, "@Alex Riveras" doesn't.
 const NAME_END = '(?![\\p{L}\\p{N}])'
-
-/** The users mentioned as "@Full Name" in a message (case-insensitive). */
-export function findMentionedUsers(body, users) {
-  return users.filter((user) => new RegExp(`@${escapeRegExp(user.name)}${NAME_END}`, 'iu').test(body))
-}
 
 /**
  * The "@query" typed just before the caret, or null. `start` is the index of

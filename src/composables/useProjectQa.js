@@ -1,6 +1,10 @@
 import { computed, toValue } from 'vue'
 import { useAsyncData } from './useAsyncData.js'
+import { useLiveEvents } from './useLiveEvents.js'
 import { createTestCase, fetchProjectQa, recordTestResult, updateTestCase } from '@/services/qaService.js'
+
+/** Which list each live update goes into. */
+const LIVE_LISTS = { 'testCase.saved': 'testCases', 'testResult.saved': 'results', 'task.saved': 'tasks' }
 
 /**
  * One project's QA data (test cases, results, tasks) plus the actions that change it.
@@ -9,9 +13,12 @@ import { createTestCase, fetchProjectQa, recordTestResult, updateTestCase } from
  *
  * Actions throw when the save fails, so the caller can show the error.
  * A save that finishes after the user switched projects doesn't touch the new project's data.
+ * What others save in this project (cases, results, bug tasks) arrives live.
  */
 export function useProjectQa(projectSource) {
-  const { data, status, error, reload } = useAsyncData(projectSource, (projectId) => fetchProjectQa(projectId))
+  const { data, status, error, reload, refresh } = useAsyncData(projectSource, (projectId) =>
+    fetchProjectQa(projectId),
+  )
 
   const testCases = computed(() => data.value?.testCases ?? [])
   const results = computed(() => data.value?.results ?? [])
@@ -22,11 +29,24 @@ export function useProjectQa(projectSource) {
     data.value = { ...data.value, ...changes }
   }
 
+  /** Adds or replaces by id. An older version (updatedAt) never replaces a newer one. */
   function upsert(list, item) {
-    return list.some((existing) => existing.id === item.id)
-      ? list.map((existing) => (existing.id === item.id ? item : existing))
-      : [...list, item]
+    const existing = list.find((other) => other.id === item.id)
+    if (!existing) return [...list, item]
+    if (existing.updatedAt && item.updatedAt && existing.updatedAt > item.updatedAt) return list
+    return list.map((other) => (other.id === item.id ? item : other))
   }
+
+  useLiveEvents((event) => {
+    if (event.type === 'resync') {
+      refresh()
+      return
+    }
+    const listName = LIVE_LISTS[event.type]
+    if (!listName || status.value !== 'success') return
+    const lists = { testCases: testCases.value, results: results.value, tasks: tasks.value }
+    update(event.projectId, { [listName]: upsert(lists[listName], event.data) })
+  })
 
   async function addTestCase(projectId, input) {
     const created = await createTestCase(projectId, input)
@@ -44,7 +64,7 @@ export function useProjectQa(projectSource) {
   async function recordResult(testCaseId, input) {
     const saved = await recordTestResult(testCaseId, input)
     update(saved.result.projectId, {
-      results: [...results.value, saved.result],
+      results: upsert(results.value, saved.result), // the live update may have added it already
       tasks: saved.bugTask ? upsert(tasks.value, saved.bugTask) : tasks.value,
     })
     return saved
