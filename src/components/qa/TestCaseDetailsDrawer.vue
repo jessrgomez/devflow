@@ -26,6 +26,8 @@ const props = defineProps({
   tasksById: { type: Object, default: () => ({}) },
   /** { tone: 'success' | 'error', message } after recording a result from this panel. */
   feedback: { type: Object, default: null },
+  /** Set when the person's role can't change test cases here: the reason to show. */
+  readOnlyReason: { type: String, default: '' },
 })
 
 const emit = defineEmits(['close', 'edit', 'record'])
@@ -137,14 +139,17 @@ const createdBy = computed(() => props.usersById[props.row?.createdById] ?? null
     />
 
     <template v-if="row" #footer>
-      <button type="button" class="btn btn--secondary" @click="emit('edit', row)">
-        <AppIcon name="pencil" :size="14" />
-        Edit test case
-      </button>
-      <button type="button" class="btn btn--primary" @click="emit('record', row)">
-        <AppIcon :name="row.status === 'failed' ? 'refresh' : 'play'" :size="14" />
-        {{ row.status === 'failed' ? 'Retest' : 'Record result' }}
-      </button>
+      <p v-if="readOnlyReason" class="details__read-only">{{ readOnlyReason }}</p>
+      <template v-else>
+        <button type="button" class="btn btn--secondary" @click="emit('edit', row)">
+          <AppIcon name="pencil" :size="14" />
+          Edit test case
+        </button>
+        <button type="button" class="btn btn--primary" @click="emit('record', row)">
+          <AppIcon :name="row.status === 'failed' ? 'refresh' : 'play'" :size="14" />
+          {{ row.status === 'failed' ? 'Retest' : 'Record result' }}
+        </button>
+      </template>
     </template>
   </BaseDialog>
 </template>
@@ -283,5 +288,11 @@ const createdBy = computed(() => props.usersById[props.row?.createdById] ?? null
 .steps__expected strong {
   color: var(--color-gray-700);
   font-weight: var(--weight-semibold);
+}
+
+.details__read-only {
+  margin-right: auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
 }
 </style>

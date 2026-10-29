@@ -20,6 +20,8 @@ defineProps({
   /** (row) => route location that opens the test case details */
   caseLink: { type: Function, required: true },
   loading: { type: Boolean, default: false },
+  /** False when the person's role can't record results in this project. */
+  canRun: { type: Boolean, default: true },
 })
 
 const emit = defineEmits(['run'])
@@ -87,6 +89,7 @@ const emit = defineEmits(['run'])
             <td role="cell" class="col-action">
               <!-- Running a failed case again is a retest; it's highlighted once the fix is ready. -->
               <button
+                v-if="canRun"
                 type="button"
                 class="btn btn--sm"
                 :class="row.readyForRetest ? 'btn--primary' : 'btn--secondary'"

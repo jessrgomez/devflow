@@ -106,6 +106,7 @@ class ChatIT extends ApiIntegrationTest {
 
     @Test
     void onlyProjectMembersCanPost() throws Exception {
+        actAs(MANAGER);
         postJson("/api/projects", """
                 {"name": "Data Platform", "key": "DATA", "color": "#344054", "memberIds": ["u-3"]}""")
                 .andExpect(status().isCreated());
@@ -113,6 +114,7 @@ class ChatIT extends ApiIntegrationTest {
                 .andReturn().getResponse().getContentAsString();
         String channelId = JsonPath.read(channel, "$.id");
 
+        actAs(MEMBER);
         postJson("/api/channels/" + channelId + "/messages", "{\"body\": \"hello\"}")
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.detail").value("Only members of this project can post here."));

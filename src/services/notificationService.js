@@ -11,12 +11,12 @@
  */
 import { mockResponse, mockWrite } from '@/mocks/mockHelpers.js'
 import { markNotificationsRead as markReadInDb, mockDb } from '@/mocks/mockDatabase.js'
-import { MOCK_CURRENT_USER_ID } from '@/mocks/users.js'
+import { getMockCurrentUserId } from '@/mocks/users.js'
 
 export function fetchNotifications() {
   return mockResponse(() =>
     mockDb.notifications
-      .filter((notification) => notification.userId === MOCK_CURRENT_USER_ID)
+      .filter((notification) => notification.userId === getMockCurrentUserId())
       .map((notification) => ({
         ...notification,
         // The planned API embeds the actor so the menu doesn't need a second lookup.

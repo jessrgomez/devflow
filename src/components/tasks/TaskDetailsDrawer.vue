@@ -27,6 +27,8 @@ const props = defineProps({
   savingStatus: { type: Boolean, default: false },
   /** { tone: 'success' | 'error', message } shown under the status field. */
   feedback: { type: Object, default: null },
+  /** Set when the person's role can't change this task: the reason to show. */
+  readOnlyReason: { type: String, default: '' },
 })
 
 const emit = defineEmits(['close', 'edit', 'change-status'])
@@ -70,7 +72,7 @@ const projectBoardLink = computed(() =>
           id="task-details-status"
           class="form-control"
           :value="task.status"
-          :disabled="savingStatus"
+          :disabled="savingStatus || Boolean(readOnlyReason)"
           aria-describedby="task-details-status-feedback"
           @change="emit('change-status', { task, status: $event.target.value })"
         >
@@ -86,6 +88,7 @@ const projectBoardLink = computed(() =>
         >
           <template v-if="savingStatus">Saving…</template>
           <template v-else-if="feedback">{{ feedback.message }}</template>
+          <template v-else-if="readOnlyReason">{{ readOnlyReason }}</template>
         </p>
       </div>
 
@@ -169,7 +172,7 @@ const projectBoardLink = computed(() =>
         <AppIcon name="external-link" :size="14" />
         Open in project
       </RouterLink>
-      <button type="button" class="btn btn--primary" @click="emit('edit', task)">
+      <button v-if="!readOnlyReason" type="button" class="btn btn--primary" @click="emit('edit', task)">
         <AppIcon name="pencil" :size="14" />
         Edit task
       </button>

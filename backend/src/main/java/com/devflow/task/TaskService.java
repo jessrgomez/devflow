@@ -1,6 +1,7 @@
 package com.devflow.task;
 
 import com.devflow.activity.ActivityService;
+import com.devflow.auth.AccessPolicy;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.Ids;
 import com.devflow.common.NotFoundException;
@@ -34,9 +35,10 @@ public class TaskService {
     private final NotificationService notifications;
     private final CurrentUser currentUser;
     private final TimeSource time;
+    private final AccessPolicy access;
 
     public TaskService(TaskRepository tasks, ProjectService projects, UserRepository users, ActivityService activity,
-            NotificationService notifications, CurrentUser currentUser, TimeSource time) {
+            NotificationService notifications, CurrentUser currentUser, TimeSource time, AccessPolicy access) {
         this.tasks = tasks;
         this.projects = projects;
         this.users = users;
@@ -44,6 +46,7 @@ public class TaskService {
         this.notifications = notifications;
         this.currentUser = currentUser;
         this.time = time;
+        this.access = access;
     }
 
     /** The task, or a 404. */
@@ -78,6 +81,7 @@ public class TaskService {
     @Transactional
     public Task createTask(String projectId, TaskRequest request) {
         Project project = projects.requireForUpdate(projectId);
+        access.requireWorkIn(project);
         TaskValidator.Values values = TaskValidator.Values.of(request);
         TaskValidator.validate(values, true, earliestDueDate(), project.getMemberIds(), null).throwIfAny();
 
@@ -96,6 +100,7 @@ public class TaskService {
     @Transactional
     public TaskResponse update(String taskId, PatchBody changes) {
         Task task = require(taskId);
+        access.requireWorkIn(projects.require(task.getProjectId()));
         TaskValidator.Values current = TaskValidator.Values.of(task);
         TaskValidator.Values values = new TaskValidator.Values(
                 Text.trim(changes.string("title", current.title())),

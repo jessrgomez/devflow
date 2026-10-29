@@ -1,6 +1,7 @@
 package com.devflow.qa;
 
 import com.devflow.activity.ActivityService;
+import com.devflow.auth.AccessPolicy;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.Ids;
 import com.devflow.common.NotFoundException;
@@ -26,15 +27,17 @@ public class TestCaseService {
     private final ActivityService activity;
     private final CurrentUser currentUser;
     private final TimeSource time;
+    private final AccessPolicy access;
 
     public TestCaseService(TestCaseRepository testCases, TaskRepository tasks, ProjectService projects,
-            ActivityService activity, CurrentUser currentUser, TimeSource time) {
+            ActivityService activity, CurrentUser currentUser, TimeSource time, AccessPolicy access) {
         this.testCases = testCases;
         this.tasks = tasks;
         this.projects = projects;
         this.activity = activity;
         this.currentUser = currentUser;
         this.time = time;
+        this.access = access;
     }
 
     @Transactional(readOnly = true)
@@ -45,7 +48,7 @@ public class TestCaseService {
 
     @Transactional
     public TestCaseResponse create(String projectId, TestCaseRequest request) {
-        projects.requireForUpdate(projectId);
+        access.requireWorkIn(projects.requireForUpdate(projectId));
         List<TestStep> steps = request.steps() == null ? List.of()
                 : request.steps().stream().map(step -> step == null ? new TestStep("", "")
                         : new TestStep(Text.trim(step.action()), Text.trim(step.expected()))).toList();
@@ -67,6 +70,7 @@ public class TestCaseService {
     @Transactional
     public TestCaseResponse update(String testCaseId, PatchBody changes) {
         TestCase testCase = require(testCaseId);
+        access.requireWorkIn(projects.require(testCase.getProjectId()));
         TestCaseValidator.Values values = new TestCaseValidator.Values(
                 Text.trim(changes.string("title", testCase.getTitle())),
                 Text.trim(changes.string("suite", testCase.getSuite())),

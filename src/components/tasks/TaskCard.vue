@@ -17,6 +17,8 @@ const props = defineProps({
   /** Route location that opens this task's details. */
   to: { type: [Object, String], required: true },
   dragging: { type: Boolean, default: false },
+  /** False when the person's role can't change this task (it still opens). */
+  movable: { type: Boolean, default: true },
 })
 
 const emit = defineEmits(['dragstart', 'dragend'])
@@ -31,8 +33,8 @@ function handleDragStart(event) {
 <template>
   <article
     class="task-card"
-    :class="{ 'is-dragging': dragging }"
-    draggable="true"
+    :class="{ 'is-dragging': dragging, 'is-movable': movable }"
+    :draggable="movable ? 'true' : 'false'"
     @dragstart="handleDragStart"
     @dragend="emit('dragend')"
   >
@@ -74,7 +76,6 @@ function handleDragStart(event) {
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-xs);
-  cursor: grab;
   transition:
     border-color var(--duration-fast) ease,
     box-shadow var(--duration-fast) ease,
@@ -86,7 +87,11 @@ function handleDragStart(event) {
   box-shadow: var(--shadow-sm);
 }
 
-.task-card:active {
+.task-card.is-movable {
+  cursor: grab;
+}
+
+.task-card.is-movable:active {
   cursor: grabbing;
 }
 

@@ -9,6 +9,8 @@ const props = defineProps({
   /** { totalCount, openCount, doneCount, openBugCount } or null while loading */
   stats: { type: Object, default: null },
   members: { type: Array, default: () => [] },
+  /** Shows the edit button (managers and admins). */
+  editable: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['edit'])
@@ -37,6 +39,7 @@ const percentDone = computed(() => {
         <span class="task-key">{{ project.key }}</span>
       </div>
       <button
+        v-if="editable"
         type="button"
         class="icon-btn"
         :aria-label="`Edit ${project.name}`"

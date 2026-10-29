@@ -1,6 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { MODULES } from '@/constants/modules.js'
+import { PERMISSIONS } from '@/constants/roles.js'
 import AppLayout from '@/layouts/AppLayout.vue'
+import { useAuthStore } from '@/stores/authStore.js'
 import DashboardView from '@/views/DashboardView.vue'
 
 // Modules that aren't built yet get an honest "planned" page instead of a dead link.
@@ -11,7 +13,17 @@ const plannedModuleRoutes = MODULES.filter((module) => !module.available).map((m
   meta: { title: module.label, moduleName: module.name },
 }))
 
+/*
+ * Every page needs a signed-in session except those marked `public`.
+ * `permission` limits a page to roles that have it (the API checks the same).
+ */
 const routes = [
+  {
+    path: '/login',
+    name: 'login',
+    component: () => import('@/views/LoginView.vue'),
+    meta: { title: 'Sign in', public: true },
+  },
   {
     path: '/',
     component: AppLayout,
@@ -54,6 +66,18 @@ const routes = [
         name: 'chat-ticket',
         component: () => import('@/views/TeamChatView.vue'),
       },
+      {
+        path: 'team',
+        name: 'team',
+        component: () => import('@/views/TeamView.vue'),
+        meta: { title: 'Team & roles', permission: PERMISSIONS.MANAGE_USERS },
+      },
+      {
+        path: 'forbidden',
+        name: 'forbidden',
+        component: () => import('@/views/ForbiddenView.vue'),
+        meta: { title: 'No access' },
+      },
       ...plannedModuleRoutes,
       {
         path: ':pathMatch(.*)*',
@@ -73,6 +97,39 @@ const router = createRouter({
     if (to.path === from.path) return false // filter or ?task= change: stay where you are
     return { top: 0 }
   },
+})
+
+/**
+ * Only follow "?redirect=" to a page of this app: a path starting with a single
+ * slash. Anything else ("//evil.example", "https://...") goes to the dashboard,
+ * so a crafted sign-in link can't send someone to another site.
+ */
+export function safeRedirect(target) {
+  return typeof target === 'string' && /^\/(?![/\\])/.test(target) ? target : '/'
+}
+
+/** How old the last session check may be before a navigation checks again. */
+const SESSION_RECHECK_MS = 30_000
+
+router.beforeEach(async (to, from) => {
+  const auth = useAuthStore()
+  const wasSignedIn = auth.isSignedIn
+  await auth.ensureSessionChecked({ maxAgeMs: SESSION_RECHECK_MS })
+
+  if (to.meta.public) {
+    // Already signed in: the sign-in page has nothing to do.
+    return auth.isSignedIn && to.name === 'login' ? safeRedirect(to.query.redirect) : true
+  }
+  if (!auth.isSignedIn) {
+    const query = to.fullPath === '/' ? {} : { redirect: to.fullPath }
+    // Signed in a moment ago: the session ended on the server, so say so.
+    if (wasSignedIn && from.name) query.reason = 'expired'
+    return { name: 'login', query }
+  }
+  if (to.meta.permission && !auth.can(to.meta.permission)) {
+    return { name: 'forbidden', query: { from: to.fullPath } }
+  }
+  return true
 })
 
 router.afterEach((to) => {

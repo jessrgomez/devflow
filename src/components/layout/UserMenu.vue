@@ -2,19 +2,43 @@
 import { computed, ref } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
+import BaseBadge from '@/components/base/BaseBadge.vue'
+import ChangePasswordDialog from './ChangePasswordDialog.vue'
 import { useDismissable } from '@/composables/useDismissable.js'
-import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+import { getRoleMeta } from '@/constants/roles.js'
+import { useAuthStore } from '@/stores/authStore.js'
+import { useToastStore } from '@/stores/toastStore.js'
 
-const workspace = useWorkspaceStore()
-const user = computed(() => workspace.currentUser)
+const auth = useAuthStore()
+const toast = useToastStore()
+const user = computed(() => auth.user)
+const role = computed(() => getRoleMeta(auth.user?.role))
 
 const isOpen = ref(false)
 const rootRef = ref(null)
 const triggerRef = ref(null)
 useDismissable(rootRef, isOpen, { returnFocusTo: triggerRef })
 
+const passwordDialogOpen = ref(false)
+const signingOut = ref(false)
+
 function close() {
   isOpen.value = false
+}
+
+function openPasswordDialog() {
+  close()
+  passwordDialogOpen.value = true
+}
+
+async function signOut() {
+  signingOut.value = true
+  try {
+    await auth.signOut() // reloads the app on the sign-in page
+  } catch (err) {
+    signingOut.value = false
+    toast.error(`Couldn't sign out. ${err.message}`)
+  }
 }
 </script>
 
@@ -47,25 +71,30 @@ function close() {
         <div class="user-menu__identity">
           <p class="user-menu__name">{{ user.name }}</p>
           <p class="user-menu__email">{{ user.email }}</p>
+          <BaseBadge :tone="role.tone" class="user-menu__badge">{{ role.label }}</BaseBadge>
         </div>
       </div>
 
       <hr class="menu-divider" />
 
-      <RouterLink to="/settings" class="menu-item" @click="close">
+      <button type="button" class="menu-item" @click="openPasswordDialog">
         <AppIcon name="settings" :size="16" />
-        Profile &amp; settings
+        Change password
+      </button>
+      <RouterLink v-if="auth.isAdmin" to="/team" class="menu-item" @click="close">
+        <AppIcon name="shield" :size="16" />
+        Team &amp; roles
       </RouterLink>
 
       <hr class="menu-divider" />
 
-      <!-- Authentication arrives in Phase 7; until then there is no session to end. -->
-      <button type="button" class="menu-item" disabled aria-describedby="sign-out-note">
+      <button type="button" class="menu-item" :disabled="signingOut" @click="signOut">
         <AppIcon name="logout" :size="16" />
-        Sign out
-        <span id="sign-out-note" class="user-menu__note">Phase 7</span>
+        {{ signingOut ? 'Signing out…' : 'Sign out' }}
       </button>
     </div>
+
+    <ChangePasswordDialog :open="passwordDialogOpen" @close="passwordDialogOpen = false" />
   </div>
 </template>
 
@@ -144,14 +173,8 @@ function close() {
   white-space: nowrap;
 }
 
-.user-menu__note {
-  margin-left: auto;
-  padding: 1px 6px;
-  border-radius: var(--radius-full);
-  background: var(--color-gray-100);
-  color: var(--color-text-secondary);
-  font-size: 11px;
-  font-weight: var(--weight-medium);
+.user-menu__badge {
+  margin-top: var(--space-1);
 }
 
 @media (min-width: 1100px) {

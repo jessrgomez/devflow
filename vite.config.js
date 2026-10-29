@@ -2,6 +2,18 @@ import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
+// The Spring Boot API (backend/). Requests to /api are passed through to it, so the
+// browser sees one origin: the session cookie and CSRF token work without CORS.
+const API_TARGET = process.env.DEVFLOW_API_URL || 'http://127.0.0.1:8080'
+
+const apiProxy = {
+  '/api': {
+    target: API_TARGET,
+    // X-Forwarded-* headers, so links the API builds (evidence downloads) point at this server.
+    xfwd: true,
+  },
+}
+
 export default defineConfig({
   plugins: [vue()],
   resolve: {
@@ -10,4 +22,6 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  server: { proxy: apiProxy },
+  preview: { proxy: apiProxy },
 })

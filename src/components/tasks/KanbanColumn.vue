@@ -12,6 +12,8 @@ const props = defineProps({
   taskLink: { type: Function, required: true },
   /** The task currently being dragged anywhere on the board, or null. */
   draggingTask: { type: Object, default: null },
+  /** (task) => boolean: may this card be dragged to another column? */
+  canMove: { type: Function, default: () => true },
 })
 
 const emit = defineEmits(['drop', 'dragstart', 'dragend'])
@@ -74,6 +76,7 @@ watch(
           :project="projectsById ? (projectsById[task.projectId] ?? null) : null"
           :to="taskLink(task)"
           :dragging="draggingTask?.id === task.id"
+          :movable="canMove(task)"
           @dragstart="emit('dragstart', $event)"
           @dragend="emit('dragend')"
         />

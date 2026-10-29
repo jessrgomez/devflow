@@ -7,7 +7,8 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { createProject as apiCreateProject, updateProject as apiUpdateProject } from '@/services/projectService.js'
-import { fetchCurrentUser, fetchProjects, fetchUsers } from '@/services/workspaceService.js'
+import { fetchProjects, fetchUsers } from '@/services/workspaceService.js'
+import { useAuthStore } from './authStore.js'
 
 // Remembering the last project is a per-browser convenience, not saved data.
 const SELECTED_PROJECT_KEY = 'devflow.selectedProjectId'
@@ -29,7 +30,9 @@ function saveProjectId(projectId) {
 }
 
 export const useWorkspaceStore = defineStore('workspace', () => {
-  const currentUser = ref(null)
+  // The signed-in person comes from the session (authStore); the rest is workspace data.
+  const auth = useAuthStore()
+  const currentUser = computed(() => auth.user)
   const users = ref([])
   const projects = ref([])
   const currentProjectId = ref(null)
@@ -50,12 +53,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     error.value = null
 
     try {
-      const [user, userList, projectList] = await Promise.all([
-        fetchCurrentUser(),
-        fetchUsers(),
-        fetchProjects(),
-      ])
-      currentUser.value = user
+      const [userList, projectList] = await Promise.all([fetchUsers(), fetchProjects()])
       users.value = userList
       projects.value = projectList
 

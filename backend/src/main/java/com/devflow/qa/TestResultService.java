@@ -1,6 +1,7 @@
 package com.devflow.qa;
 
 import com.devflow.activity.ActivityService;
+import com.devflow.auth.AccessPolicy;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.FieldErrors;
 import com.devflow.common.Ids;
@@ -65,10 +66,11 @@ public class TestResultService {
     private final ActivityService activity;
     private final CurrentUser currentUser;
     private final TimeSource time;
+    private final AccessPolicy access;
 
     public TestResultService(TestCaseRepository testCases, TestResultRepository results, EvidenceRepository evidence,
             EvidenceFileRepository evidenceFiles, ProjectService projects, TaskService tasks,
-            ActivityService activity, CurrentUser currentUser, TimeSource time) {
+            ActivityService activity, CurrentUser currentUser, TimeSource time, AccessPolicy access) {
         this.testCases = testCases;
         this.results = results;
         this.evidence = evidence;
@@ -78,6 +80,7 @@ public class TestResultService {
         this.activity = activity;
         this.currentUser = currentUser;
         this.time = time;
+        this.access = access;
     }
 
     /** The project's results, oldest first, with their evidence. */
@@ -129,6 +132,7 @@ public class TestResultService {
         TestCase testCase = testCases.findByIdForUpdate(testCaseId)
                 .orElseThrow(() -> new NotFoundException("This test case no longer exists."));
         Project project = projects.require(testCase.getProjectId());
+        access.requireWorkIn(project);
 
         String status = request.status();
         String notes = Text.trim(request.notes());

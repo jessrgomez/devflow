@@ -14,6 +14,7 @@ import { getStatusMeta } from '@/constants/taskMeta.js'
 import { validateChannelForm } from '@/utils/channelValidation.js'
 import { MESSAGE_MAX, conversationKey, findMentionedUsers } from '@/utils/chatMessages.js'
 import { isAboutConversation } from '@/utils/notifications.js'
+import { canWorkInProject } from '@/utils/permissions.js'
 import { resultsForCase } from '@/utils/qaMetrics.js'
 import { TASK_DESCRIPTION_MAX } from '@/utils/taskValidation.js'
 import { EVIDENCE_MAX_ITEMS } from '@/utils/testResultValidation.js'
@@ -27,7 +28,7 @@ import { mockSprints } from './sprints.js'
 import { mockTasks } from './tasks.js'
 import { mockTestCases } from './testCases.js'
 import { mockTestResults } from './testResults.js'
-import { MOCK_CURRENT_USER_ID, mockUsers } from './users.js'
+import { getMockCurrentPermissions, getMockCurrentUserId, mockUsers } from './users.js'
 
 export const mockDb = {
   users: structuredClone(mockUsers),
@@ -87,7 +88,7 @@ function nextTaskKey(project) {
 function recordActivity(entry) {
   mockDb.activity.push({
     id: newId('a'),
-    actorId: MOCK_CURRENT_USER_ID,
+    actorId: getMockCurrentUserId(),
     createdAt: nowIso(),
     ...entry,
   })
@@ -99,11 +100,11 @@ function recordActivity(entry) {
  * (Only the signed-in user's notifications are visible until there is real sign-in.)
  */
 function notify(recipientId, fields) {
-  if (!recipientId || recipientId === MOCK_CURRENT_USER_ID) return null
+  if (!recipientId || recipientId === getMockCurrentUserId()) return null
   const notification = {
     id: newId('n'),
     userId: recipientId,
-    actorId: MOCK_CURRENT_USER_ID,
+    actorId: getMockCurrentUserId(),
     excerpt: '',
     subject: null,
     createdAt: nowIso(),
@@ -143,7 +144,7 @@ export function insertTask(projectId, input) {
     assigneeId: input.assigneeId ?? null,
     dueDate: input.dueDate ?? null,
     storyPoints: input.storyPoints ?? null,
-    reporterId: MOCK_CURRENT_USER_ID,
+    reporterId: getMockCurrentUserId(),
     createdAt: timestamp,
     updatedAt: timestamp,
   }
@@ -257,7 +258,7 @@ export function insertTestCase(projectId, input) {
     taskId: input.taskId ?? null,
     preconditions: input.preconditions ?? '',
     steps: input.steps.map(({ action, expected }) => ({ action, expected })),
-    createdById: MOCK_CURRENT_USER_ID,
+    createdById: getMockCurrentUserId(),
     createdAt: timestamp,
     updatedAt: timestamp,
   }
@@ -379,7 +380,7 @@ export function insertTestResult(testCaseId, input) {
     evidence,
     bugTaskId: bugTask?.id ?? null,
     retestOfResultId: isRetest ? previous.id : null,
-    executedById: MOCK_CURRENT_USER_ID,
+    executedById: getMockCurrentUserId(),
     executedAt: nowIso(),
   }
   mockDb.testResults.push(result)
@@ -428,11 +429,11 @@ function findConversation(conversation) {
   throw new Error('This conversation doesn’t exist.')
 }
 
-export function readMarkerFor(conversation, userId = MOCK_CURRENT_USER_ID) {
+export function readMarkerFor(conversation, userId = getMockCurrentUserId()) {
   return mockDb.readMarkers[userId]?.[conversationKey(conversation)] ?? null
 }
 
-function setReadMarker(conversation, lastReadAt, userId = MOCK_CURRENT_USER_ID) {
+function setReadMarker(conversation, lastReadAt, userId = getMockCurrentUserId()) {
   mockDb.readMarkers[userId] ??= {}
   mockDb.readMarkers[userId][conversationKey(conversation)] = lastReadAt
 }
@@ -449,7 +450,7 @@ export function insertChannel(projectId, input) {
     projectId: project.id,
     name: input.name.trim(),
     description: (input.description ?? '').trim(),
-    createdById: MOCK_CURRENT_USER_ID,
+    createdById: getMockCurrentUserId(),
     createdAt: nowIso(),
   }
   mockDb.channels.push(channel)
@@ -470,7 +471,7 @@ export function insertMessage(conversation, input) {
   const project = findProject(projectId)
   const body = (input.body ?? '').trim()
 
-  if (!project.memberIds.includes(MOCK_CURRENT_USER_ID)) {
+  if (!canWorkInProject(getMockCurrentPermissions(), getMockCurrentUserId(), project)) {
     throw new Error('Only members of this project can post here.')
   }
   if (!body) throw new Error('Write a message first.')
@@ -482,7 +483,7 @@ export function insertMessage(conversation, input) {
     projectId,
     conversationType: conversation.type,
     conversationId: conversation.id,
-    authorId: MOCK_CURRENT_USER_ID,
+    authorId: getMockCurrentUserId(),
     body,
     mentionIds: findMentionedUsers(body, members).map((user) => user.id),
     createdAt: nowIso(),
@@ -528,7 +529,7 @@ export function markConversationRead(conversation) {
   const lastReadAt = nowIso()
   setReadMarker(conversation, lastReadAt)
   for (const notification of mockDb.notifications) {
-    if (notification.userId === MOCK_CURRENT_USER_ID && isAboutConversation(notification, conversation)) {
+    if (notification.userId === getMockCurrentUserId() && isAboutConversation(notification, conversation)) {
       notification.read = true
     }
   }
@@ -541,7 +542,7 @@ export function markConversationRead(conversation) {
 export function markNotificationsRead(ids) {
   const changed = []
   for (const notification of mockDb.notifications) {
-    if (notification.userId === MOCK_CURRENT_USER_ID && ids.includes(notification.id) && !notification.read) {
+    if (notification.userId === getMockCurrentUserId() && ids.includes(notification.id) && !notification.read) {
       notification.read = true
       changed.push(notification.id)
     }

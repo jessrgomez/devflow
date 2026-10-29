@@ -5,11 +5,12 @@
  *   tablet   icon rail (labels become tooltips)
  *   desktop  full sidebar
  */
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import SidebarNavItem from './SidebarNavItem.vue'
 import { getModulesBySection } from '@/constants/modules.js'
 import { MEDIA_QUERIES, useMediaQuery } from '@/composables/useMediaQuery.js'
+import { useAuthStore } from '@/stores/authStore.js'
 
 const props = defineProps({
   /** Drawer state; only has an effect on mobile widths. */
@@ -18,8 +19,12 @@ const props = defineProps({
 
 const emit = defineEmits(['close'])
 
-const mainLinks = getModulesBySection('main')
-const footerLinks = getModulesBySection('footer')
+const auth = useAuthStore()
+
+// Links to pages the person's role can't open are left out (the router blocks them too).
+const allowed = (module) => !module.permission || auth.can(module.permission)
+const mainLinks = computed(() => getModulesBySection('main').filter(allowed))
+const footerLinks = computed(() => getModulesBySection('footer').filter(allowed))
 
 const isRail = useMediaQuery(MEDIA_QUERIES.railOnly)
 const closeButtonRef = ref(null)
@@ -79,9 +84,9 @@ watch(
     </nav>
 
     <div class="sidebar__footer">
-      <p class="demo-notice" title="Demo data: no backend connected">
+      <p class="demo-notice" title="Projects, tasks, QA and chat use demo data until Phase 8. Sign-in and accounts use the server.">
         <span class="demo-notice__dot" aria-hidden="true" />
-        <span class="demo-notice__text">Demo data · no backend connected</span>
+        <span class="demo-notice__text">Demo data · sign-in is live</span>
       </p>
     </div>
   </aside>
