@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -44,6 +45,12 @@ public class ProjectService {
     public Project require(String projectId) {
         return projects.findById(projectId)
                 .orElseThrow(() -> new NotFoundException("Project \"" + projectId + "\" was not found."));
+    }
+
+    /** The project with this key (WEB), if there is one. */
+    @Transactional(readOnly = true)
+    public Optional<Project> findByKey(String key) {
+        return projects.findByKey(key);
     }
 
     /** Like {@link #require} but locks the project row until the transaction ends (see ProjectRepository). */
@@ -89,7 +96,7 @@ public class ProjectService {
         ProjectValidator.Values values = new ProjectValidator.Values(Text.trim(request.name()),
                 Objects.requireNonNullElse(request.key(), ""), Text.trim(request.description()), request.color(),
                 distinct(request.memberIds()));
-        validate(values, true, null);
+        validate(values, true, List.of(), null);
 
         Project project = new Project("p-" + values.key().toLowerCase(Locale.ROOT), values.key());
         apply(project, values);
@@ -113,7 +120,7 @@ public class ProjectService {
                 Text.trim(changes.string("description", project.getDescription())),
                 changes.string("color", project.getColor()),
                 distinct(changes.stringList("memberIds", project.getMemberIds())));
-        validate(values, false, project.getId());
+        validate(values, false, project.getMemberIds(), project.getId());
 
         apply(project, values);
         ProjectResponse saved = ProjectResponse.from(project);
@@ -121,11 +128,19 @@ public class ProjectService {
         return saved;
     }
 
-    private void validate(ProjectValidator.Values values, boolean isNew, String editingProjectId) {
+    /**
+     * @param currentMemberIds  the project's members before this change: removed people can't join a
+     *                          project, but ones already on it may stay until someone takes them off
+     */
+    private void validate(ProjectValidator.Values values, boolean isNew, List<String> currentMemberIds,
+            String editingProjectId) {
         List<Project> others = projects.findAll().stream()
                 .filter(project -> !project.getId().equals(editingProjectId))
                 .toList();
-        Set<String> knownUserIds = users.findAllByIdAsMap(values.memberIds()).keySet();
+        Set<String> knownUserIds = users.findAllByIdAsMap(values.memberIds()).values().stream()
+                .filter(user -> !user.isRemoved() || currentMemberIds.contains(user.getId()))
+                .map(User::getId)
+                .collect(Collectors.toSet());
         ProjectValidator.validate(values, isNew, others, knownUserIds).throwIfAny();
     }
 

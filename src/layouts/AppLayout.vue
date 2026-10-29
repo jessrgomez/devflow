@@ -9,6 +9,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppTopbar from '@/components/layout/AppTopbar.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
+import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import ToastRegion from '@/components/base/ToastRegion.vue'
 import { MEDIA_QUERIES, useMediaQuery } from '@/composables/useMediaQuery.js'
 import { useAuthStore } from '@/stores/authStore.js'
@@ -114,6 +115,7 @@ onBeforeUnmount(() => {
     </div>
 
     <ToastRegion />
+    <ConfirmDialog />
   </div>
 </template>
 

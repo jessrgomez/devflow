@@ -3,6 +3,7 @@ package com.devflow;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -108,6 +109,14 @@ public abstract class ApiIntegrationTest {
 
     protected ResultActions putEmpty(String url) throws Exception {
         return mvc.perform(put(url).with(signedIn()).with(csrf()));
+    }
+
+    protected ResultActions deleteRequest(String url) throws Exception {
+        return mvc.perform(delete(url).with(signedIn()).with(csrf()));
+    }
+
+    protected ResultActions postEmpty(String url) throws Exception {
+        return mvc.perform(post(url).with(signedIn()).with(csrf()));
     }
 
     /** Signs in for real (POST /api/auth/login) and returns the new session. */

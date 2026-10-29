@@ -62,9 +62,7 @@ watch(project, (current) => {
   if (current) workspace.selectProject(current.id)
 }, { immediate: true })
 
-const members = computed(() =>
-  (project.value?.memberIds ?? []).map((id) => workspace.usersById[id]).filter(Boolean),
-)
+const members = computed(() => workspace.membersOf(project.value))
 const mentionableMembers = computed(() => members.value.filter((user) => user.id !== currentUserId.value))
 
 // ---------- Channels, discussions and tasks ----------

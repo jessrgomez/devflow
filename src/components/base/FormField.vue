@@ -39,6 +39,7 @@ const describedBy = computed(
       <span v-if="required" class="field__required" aria-hidden="true">*</span>
     </label>
 
+    <!-- eslint-disable-next-line vue/attribute-hyphenation -- slot props are read as { describedBy } -->
     <slot :describedBy="describedBy" :invalid="error ? 'true' : undefined" />
 
     <p v-if="error" :id="errorId" class="field__error">

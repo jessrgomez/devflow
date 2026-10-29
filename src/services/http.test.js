@@ -1,0 +1,85 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError, api, onUnauthorized } from './http.js'
+
+function jsonResponse(status, body) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/problem+json' } })
+}
+
+describe('http', () => {
+  let fetchMock
+
+  beforeEach(() => {
+    fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('window', { location: { search: '' } })
+    vi.stubGlobal('document', { cookie: 'other=1; XSRF-TOKEN=abc%3D123' })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    onUnauthorized(null)
+  })
+
+  it('sends JSON with the CSRF token on changes, same-origin', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { id: 't-1' }))
+    await expect(api.patch('/tasks/t-1', { body: { status: 'done' } })).resolves.toEqual({ id: 't-1' })
+
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/tasks/t-1')
+    expect(init.method).toBe('PATCH')
+    expect(init.credentials).toBe('same-origin')
+    expect(init.headers['X-XSRF-TOKEN']).toBe('abc=123')
+    expect(init.headers['Content-Type']).toBe('application/json')
+    expect(init.body).toBe('{"status":"done"}')
+  })
+
+  it('sends no CSRF header on reads', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, []))
+    await api.get('/projects')
+    expect(fetchMock.mock.calls[0][1].headers['X-XSRF-TOKEN']).toBeUndefined()
+  })
+
+  it('sends a FormData as multipart, letting the browser set the boundary', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(201, {}))
+    const form = new FormData()
+    form.append('result', '{}')
+    await api.post('/test-cases/tc-1/results', { body: form })
+    const init = fetchMock.mock.calls[0][1]
+    expect(init.body).toBe(form)
+    expect(init.headers['Content-Type']).toBeUndefined()
+  })
+
+  it('turns problem details into an ApiError with the field errors', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(400, { detail: 'Enter a title.', errors: { title: 'Enter a title.' } }),
+    )
+    const error = await api.post('/projects/p-web/tasks', { body: {} }).catch((err) => err)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error.message).toBe('Enter a title.')
+    expect(error.status).toBe(400)
+    expect(error.errors).toEqual({ title: 'Enter a title.' })
+  })
+
+  it('reports a 401 to the session handler, unless asked not to', async () => {
+    const handler = vi.fn()
+    onUnauthorized(handler)
+    fetchMock.mockResolvedValue(jsonResponse(401, { detail: 'Sign in to continue.' }))
+
+    await api.get('/projects').catch(() => {})
+    expect(handler).toHaveBeenCalledTimes(1)
+    await api.post('/auth/login', { body: {}, quietUnauthorized: true }).catch(() => {})
+    expect(handler).toHaveBeenCalledTimes(1)
+  })
+
+  it('explains when the server can’t be reached', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+    const error = await api.get('/projects').catch((err) => err)
+    expect(error.status).toBe(0)
+    expect(error.message).toMatch(/didn't answer/)
+  })
+
+  it('returns null for 204 No Content (e.g. no sprint running)', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+    await expect(api.get('/projects/p-fld/sprints/current')).resolves.toBeNull()
+  })
+})

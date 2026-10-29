@@ -24,6 +24,10 @@ import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
+import org.springframework.security.web.header.writers.ContentSecurityPolicyHeaderWriter;
+import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
 
 /**
  * How the API is protected:
@@ -34,12 +38,20 @@ import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
  *   XSRF-TOKEN cookie, echoed back in the X-XSRF-TOKEN header. Other sites
  *   can't read the cookie, so they can't forge requests with the session.
  * - Everything under /api needs a signed-in session, except checking the
- *   session and signing in. What each role may do is checked in the services
- *   (AccessPolicy), next to the rest of the business rules.
+ *   session, signing in and the health check. What each role may do is checked
+ *   in the services (AccessPolicy), next to the rest of the business rules.
+ * - /api/integrations/** is called by GitHub and CI, not browsers: no session
+ *   and no CSRF token, but a signature or token checked by each endpoint.
+ * - The app's own pages (when the API serves the built frontend) get a strict
+ *   Content-Security-Policy: scripts, styles and connections from this origin only.
  */
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
+
+    static final String APP_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            + "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; "
+            + "base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
     @Bean
     PasswordEncoder passwordEncoder() {
@@ -77,7 +89,8 @@ public class SecurityConfig {
         http
                 .securityContext(context -> context.securityContextRepository(securityContextRepository))
                 .csrf(csrf -> csrf.csrfTokenRepository(csrfTokenRepository)
-                        .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler()))
+                        .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())
+                        .ignoringRequestMatchers("/api/integrations/**"))
                 .cors(Customizer.withDefaults())
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
@@ -85,11 +98,16 @@ public class SecurityConfig {
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.GET, "/api/auth/session").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/integrations/**").permitAll()
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().permitAll())
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint(ProblemResponses::unauthorized)
                         .accessDeniedHandler(ProblemResponses::forbidden))
+                .headers(headers -> headers.addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
+                        new NegatedRequestMatcher(PathPatternRequestMatcher.pathPattern("/api/**")),
+                        new ContentSecurityPolicyHeaderWriter(APP_CSP))))
                 .logout(logout -> logout
                         .logoutUrl("/api/auth/logout")
                         .deleteCookies("JSESSIONID")

@@ -13,6 +13,8 @@ public interface ProjectRepository extends JpaRepository<Project, String> {
 
     boolean existsByKey(String key);
 
+    Optional<Project> findByKey(String key);
+
     /**
      * Locks the project row until the transaction ends. Used while numbering a
      * new task or test case, so two saves at once can't both take WEB-153.

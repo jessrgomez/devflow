@@ -8,11 +8,14 @@ import com.devflow.common.NotFoundException;
 import com.devflow.common.PatchBody;
 import com.devflow.common.Text;
 import com.devflow.common.TimeSource;
+import com.devflow.common.ValidationException;
 import com.devflow.live.LiveUpdates;
 import com.devflow.notification.NotificationService;
 import com.devflow.notification.NotificationSubject;
 import com.devflow.project.Project;
 import com.devflow.project.ProjectService;
+import com.devflow.release.Release;
+import com.devflow.release.ReleaseRepository;
 import com.devflow.user.User;
 import com.devflow.user.UserRepository;
 import java.time.LocalDate;
@@ -38,10 +41,11 @@ public class TaskService {
     private final TimeSource time;
     private final AccessPolicy access;
     private final LiveUpdates live;
+    private final ReleaseRepository releases;
 
     public TaskService(TaskRepository tasks, ProjectService projects, UserRepository users, ActivityService activity,
             NotificationService notifications, CurrentUser currentUser, TimeSource time, AccessPolicy access,
-            LiveUpdates live) {
+            LiveUpdates live, ReleaseRepository releases) {
         this.tasks = tasks;
         this.projects = projects;
         this.users = users;
@@ -51,6 +55,7 @@ public class TaskService {
         this.time = time;
         this.access = access;
         this.live = live;
+        this.releases = releases;
     }
 
     /** The task, or a 404. */
@@ -88,6 +93,7 @@ public class TaskService {
         access.requireWorkIn(project);
         TaskValidator.Values values = TaskValidator.Values.of(request);
         TaskValidator.validate(values, true, earliestDueDate(), project.getMemberIds(), null).throwIfAny();
+        checkAssignee(values.assigneeId(), null);
 
         int number = tasks.findMaxNumber(projectId) + 1;
         Task task = new Task(Ids.newId("t"), projectId, number, project.getKey() + "-" + number, currentUser.id(),
@@ -101,7 +107,10 @@ public class TaskService {
         return task;
     }
 
-    /** Changes any subset of the create fields. Fields left out of the body keep their value. */
+    /**
+     * Changes any subset of the create fields, plus releaseId (the release the task
+     * ships in, or null). Fields left out of the body keep their value.
+     */
     @Transactional
     public TaskResponse update(String taskId, PatchBody changes) {
         Task task = require(taskId);
@@ -116,6 +125,11 @@ public class TaskService {
                 Text.trimToNull(changes.string("assigneeId", current.assigneeId())),
                 Text.trimToNull(changes.string("dueDate", current.dueDate())),
                 changes.integer("storyPoints", current.storyPoints()));
+        String releaseId = Text.trimToNull(changes.string("releaseId", task.getReleaseId()));
+        if (!Objects.equals(releaseId, task.getReleaseId())) {
+            checkReleaseChange(task, releaseId);
+            task.setReleaseId(releaseId, time.now());
+        }
         return TaskResponse.from(save(task, values));
     }
 
@@ -129,6 +143,7 @@ public class TaskService {
         Project project = projects.require(task.getProjectId());
         TaskValidator.validate(values, false, earliestDueDate(), project.getMemberIds(), task.getAssigneeId())
                 .throwIfAny();
+        checkAssignee(values.assigneeId(), task.getAssigneeId());
 
         String statusBefore = task.getStatus();
         String assigneeBefore = task.getAssigneeId();
@@ -150,6 +165,35 @@ public class TaskService {
         }
         live.taskSaved(TaskResponse.from(task));
         return task;
+    }
+
+    /** Removed people can't be given tasks; a task they already have keeps its assignee (history). */
+    private void checkAssignee(String assigneeId, String currentAssigneeId) {
+        if (assigneeId == null || assigneeId.equals(currentAssigneeId)) {
+            return;
+        }
+        if (users.findById(assigneeId).map(User::isRemoved).orElse(false)) {
+            throw ValidationException.of("assigneeId", "Choose someone on this project.");
+        }
+    }
+
+    /** Tasks move between the project's planned releases; a release that shipped keeps its tasks. */
+    private void checkReleaseChange(Task task, String releaseId) {
+        boolean inShippedRelease = task.getReleaseId() != null
+                && releases.findById(task.getReleaseId()).map(Release::isReleased).orElse(false);
+        if (inShippedRelease) {
+            throw ValidationException.of("releaseId", task.getKey() + " shipped in a release, so it stays in it.");
+        }
+        if (releaseId == null) {
+            return;
+        }
+        Release release = releases.findById(releaseId)
+                .filter(candidate -> candidate.getProjectId().equals(task.getProjectId()))
+                .orElseThrow(() -> ValidationException.of("releaseId", "Choose a release of this project."));
+        if (release.isReleased()) {
+            throw ValidationException.of("releaseId",
+                    "Release " + release.getVersion() + " has shipped. Choose a planned release.");
+        }
     }
 
     private void notifyAssignee(Task task) {

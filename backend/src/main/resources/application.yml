@@ -62,3 +62,11 @@ devflow:
     email: ${DEVFLOW_ADMIN_EMAIL:}
     password: ${DEVFLOW_ADMIN_PASSWORD:}
     name: ${DEVFLOW_ADMIN_NAME:Administrator}
+  # The built frontend (the dist/ folder of "npm run build") to serve on the same origin
+  # as the API, for a one-server deployment. Empty: the API only (development uses Vite).
+  static-dir: ${DEVFLOW_STATIC_DIR:}
+  integrations:
+    # GitHub webhook secret (Settings > Webhooks). Empty: /api/integrations/github is off.
+    github-webhook-secret: ${DEVFLOW_GITHUB_WEBHOOK_SECRET:}
+    # Bearer token CI sends to report deployments. Empty: /api/integrations/deployments is off.
+    deploy-token: ${DEVFLOW_DEPLOY_TOKEN:}

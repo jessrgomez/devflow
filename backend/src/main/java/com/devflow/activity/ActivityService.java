@@ -34,6 +34,11 @@ public class ActivityService {
         record(projectId, type, action, target, detail, null);
     }
 
+    /** Records something CI or an integration did: there is no DevFlow user (the feed shows "CI"). */
+    public void recordAutomated(String projectId, String type, String action, String target, String detail) {
+        activity.save(new Activity(Ids.newId("a"), projectId, type, null, action, target, detail, null, time.now()));
+    }
+
     /** The project's newest entries first. {@code limit} is clamped to 1..100. */
     @Transactional(readOnly = true)
     public List<ActivityResponse> latest(String projectId, int limit) {

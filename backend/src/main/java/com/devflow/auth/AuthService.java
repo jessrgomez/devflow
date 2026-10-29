@@ -1,5 +1,6 @@
 package com.devflow.auth;
 
+import com.devflow.audit.AuditService;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.FieldErrors;
 import com.devflow.common.Text;
@@ -30,15 +31,17 @@ public class AuthService {
     /** Compared against when there is no real hash, so an unknown email takes as long as a wrong password. */
     private final String timingDummyHash;
     private final LiveUpdates live;
+    private final AuditService audit;
 
     public AuthService(UserRepository users, PasswordEncoder passwordEncoder, LoginThrottle throttle,
-            CurrentUser currentUser, TimeSource time, LiveUpdates live) {
+            CurrentUser currentUser, TimeSource time, LiveUpdates live, AuditService audit) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.throttle = throttle;
         this.currentUser = currentUser;
         this.time = time;
         this.live = live;
+        this.audit = audit;
         this.timingDummyHash = passwordEncoder.encode("devflow-timing-dummy");
     }
 
@@ -70,7 +73,7 @@ public class AuthService {
         String throttleKey = "login:" + email.toLowerCase(Locale.ROOT);
         throttle.check(throttleKey);
         User user = users.findByEmailIgnoreCase(email).orElse(null);
-        if (!passwordMatches(user, password) || !user.isActive()) {
+        if (!passwordMatches(user, password) || !user.isActive() || user.isRemoved()) {
             throttle.recordFailure(throttleKey);
             throw new UnauthorizedException(WRONG_CREDENTIALS);
         }
@@ -102,6 +105,7 @@ public class AuthService {
 
         throttle.reset(throttleKey);
         user.setPassword(passwordEncoder.encode(next), time.now());
+        audit.accountEvent("account.password_changed", user.getId(), user.getName() + " changed their password");
         live.accountChanged(user.getId());
     }
 

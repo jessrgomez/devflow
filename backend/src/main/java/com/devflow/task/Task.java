@@ -27,6 +27,10 @@ public class Task {
     @Column(name = "sprint_id")
     private String sprintId;
 
+    /** The release this task ships in, or null. */
+    @Column(name = "release_id")
+    private String releaseId;
+
     private String title;
 
     private String description;
@@ -81,6 +85,11 @@ public class Task {
         updatedAt = now;
     }
 
+    void setReleaseId(String releaseId, Instant now) {
+        this.releaseId = releaseId;
+        updatedAt = now;
+    }
+
     public String getId() {
         return id;
     }
@@ -99,6 +108,10 @@ public class Task {
 
     public String getSprintId() {
         return sprintId;
+    }
+
+    public String getReleaseId() {
+        return releaseId;
     }
 
     public String getTitle() {

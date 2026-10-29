@@ -2,10 +2,11 @@
 
 One workspace for development and QA teams: tasks, issues, QA, team chat and releases in one place.
 
-> **Status: Phases 1, 2, 4, 5, 6, 7 and 8 done (dashboard, projects, tasks, Kanban, QA Center, Team Chat,
-> Spring Boot + MySQL backend, sign-in and roles, live updates).** Phase 3 (Issues & Bugs) hasn't started.
-> **Everything runs on the real API** in [`backend/`](backend/) and is saved in MySQL, so the backend must be
-> running. Changes your teammates make appear live, without reloading.
+> **Status: Phases 1, 2 and 4 to 9 done (dashboard, projects, tasks, Kanban, QA Center, Team Chat,
+> Spring Boot + MySQL backend, sign-in and roles, live updates, releases and deployment).** Phase 3 (Issues &
+> Bugs) hasn't started. **Everything runs on the real API** in [`backend/`](backend/) and is saved in MySQL, so
+> the backend must be running. Changes your teammates make appear live, without reloading.
+> To put DevFlow on a server, see [DEPLOY.md](DEPLOY.md).
 
 ## Tech stack
 
@@ -20,9 +21,13 @@ One workspace for development and QA teams: tasks, issues, QA, team chat and rel
 | Icons         | Inline SVG (`AppIcon.vue`)              | Paths adapted from Lucide (ISC), no icon package         |
 | Backend       | Spring Boot 4.1 on Java 21 (`backend/`) | Project standard; REST API with Spring MVC and Spring Data JPA |
 | Database      | MySQL 8.4 + Flyway migrations           | Project standard; versioned schema in `backend/src/main/resources/db/` |
+| Tests         | Vitest (unit), JUnit + MockMvc (API)    | Vitest reuses the Vite config; no browser needed for the logic tests |
+| Linting       | ESLint with `eslint-plugin-vue`         | The official Vue rules; catches mistakes, not formatting |
+| Deployment    | One Docker image (app + API), Compose with MySQL | One origin: no CORS or WebSocket proxy rules ([DEPLOY.md](DEPLOY.md)) |
+| CI            | GitHub Actions (`.github/workflows/ci.yml`) | Lint, unit tests, build, API tests on MySQL, image build |
 
-Frontend runtime dependencies: `vue`, `vue-router`, `pinia`. Dev dependencies: `vite`, `@vitejs/plugin-vue`.
-The backend's dependencies are in `backend/pom.xml`.
+Frontend runtime dependencies: `vue`, `vue-router`, `pinia`. Dev dependencies: `vite`, `@vitejs/plugin-vue`,
+`vitest`, `eslint`, `@eslint/js`, `eslint-plugin-vue`, `globals`. The backend's dependencies are in `backend/pom.xml`.
 
 ## Getting started
 
@@ -33,6 +38,8 @@ npm install
 npm run dev       # http://localhost:5173
 npm run build     # production build into dist/
 npm run preview   # serve the production build locally
+npm run lint      # ESLint
+npm test          # unit tests (Vitest); npm run test:watch while working
 ```
 
 Since Phase 7 you sign in, so **start the backend first** (MySQL, then `mvnw spring-boot:run` in `backend/`,
@@ -40,8 +47,65 @@ see [`backend/README.md`](backend/README.md)). The dev server passes every `/api
 (`http://127.0.0.1:8080`, or set `DEVFLOW_API_URL`). In development the sign-in page lists the demo accounts;
 all of them use the password `DevFlow-demo-2026`.
 
-There are no lint or test scripts yet; `npm run build` is the compile check. ESLint and
-Vitest are planned for Phase 9 (or earlier if you want them sooner).
+The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
+on every push to `main` and every pull request.
+
+## What Phase 9 adds
+
+**Releases, Git integration, tests and deployment.**
+
+- **Releases page** (`/releases/WEB`, `?release=2.14.0` opens one). For each project:
+  - **Releases:** a version, an optional name, target date and notes. The list shows upcoming releases first,
+    with progress bars.
+  - **Readiness checklist:** all tasks done, no open bugs, the test cases linked to its tasks passing, and the
+    latest staging deployment succeeded. Each line says what is left ("still open: WEB-131, WEB-147").
+  - **Tasks:** added from the page ("Add tasks"; a task in another planned release moves) or removed. A release
+    that has shipped keeps its tasks.
+  - **Deployments:** staging and production, recorded on the page or reported by CI. A successful production
+    deployment marks the release as **released**.
+  - **Release notes:** generated in Markdown from the finished tasks (New, Fixes, Improvements), with a Copy
+    button.
+  - **Who can do what:** managers and admins create releases and record deployments. Anyone who can work in the
+    project plans tasks into planned releases. Viewers read.
+- **Git integration (GitHub webhook):** commits and pull requests that mention a task key (in the message, PR
+  title, description or branch name) are linked to the task. They show in the task's details ("Release &
+  development") and on the Releases page, and update as pull requests are merged or closed. Deliveries must be
+  signed with the webhook secret.
+- **Deployment reporting from CI:** a token-protected endpoint your pipeline calls after deploying
+  ([DEPLOY.md](DEPLOY.md#reporting-deployments-from-ci)).
+- **Live:** releases, deployments and Git links reach everyone's open pages like the rest of the app. The
+  dashboard's activity feed shows releases and deployments; CI's are attributed to "CI".
+- **Tests:**
+  - Vitest unit tests for releases, validation, boards, permissions, QA, chat mentions, the HTTP client and
+    the live connection's reconnect logic.
+  - ESLint with the Vue rules.
+  - New API tests for releases, the webhooks and serving the app.
+- **Deployment:**
+  - **One server:** with `DEVFLOW_STATIC_DIR` the API serves the built app on the same origin. Deep links work
+    after a reload, hashed assets are cached for a year, and the app's pages get a strict Content-Security-Policy.
+  - **Docker:** a `Dockerfile` (app and API in one image, non-root) and `docker-compose.yml` with MySQL.
+  - **Health check:** `/api/health` for uptime checks.
+  - **CI:** GitHub Actions.
+  - **Guide:** [DEPLOY.md](DEPLOY.md) covers the reverse proxy, upgrades, backups and a production checklist.
+
+### Account removal policy (Team & roles)
+
+- **Tabs:** **Active**, **Deactivated** and **Removed**, with counts. You can search by name or email, filter
+  by role, and on the Deactivated tab show only accounts that can be removed. The list shows 20 per page, and
+  the tab, filters and page are kept in the URL.
+- **Eligibility:** an account deactivated for at least 30 days, without interruption, shows "This account has
+  been deactivated for over 30 days and is now eligible for removal." and its **Remove** button turns on. Before
+  that, it shows the date it becomes removable. Reactivating restarts the 30 days.
+- **Removing** asks first and is a soft deletion. The account moves to **Removed** and disappears from team
+  lists and pickers (members, assignees, @mentions), but its tasks, comments, test runs and history stay.
+  **Restore** brings it back as deactivated.
+- **Enforced by the API:** removing yourself, removing too soon and non-admin access are all refused. Nothing
+  is ever deleted automatically. Every account operation is in the audit log; the clock button on each row
+  shows that person's history.
+
+Not in Phase 9: GitLab or Bitbucket (only GitHub), changing task status automatically from Git (for example,
+moving a task to Done when its pull request merges), deleting releases, a separate activity history page,
+and running DevFlow on several servers (sessions and live connections are in memory).
 
 ## What Phase 8 adds
 
@@ -213,13 +277,15 @@ src/
                         BaseDialog (native <dialog>), FormField, PageHeader, ProgressBar, StateMessage, ToastRegion
     layout/             App shell: AppSidebar, SidebarNavItem, AppTopbar, ProjectSelector, NotificationMenu, UserMenu
     tasks/              Task pieces: status/priority/type/due date, TaskCard, KanbanBoard, KanbanColumn,
-                        TaskFilters, TaskDetailsDrawer, TaskFormDialog, TaskKeyLink
+                        TaskFilters, TaskDetailsDrawer, TaskFormDialog, TaskKeyLink, TaskDevelopment (release + Git links)
     projects/           ProjectCard, ProjectFormDialog
     qa/                 QA Center: TestCaseTable, TestCaseFilters, TestCaseDetailsDrawer, TestResultHistory,
                         EvidenceList, TestResultBadge, BugHandoffNote, TestCaseFormDialog, TestResultFormDialog
     chat/               Team Chat: ChatSidebar, ConversationHeader, MessageList, MessageBody, MessageComposer,
                         ChannelFormDialog
     dashboard/          Dashboard panels: StatCard, MyTasksPanel, RecentTasksPanel, SprintPanel, ActivityFeed
+    releases/           Releases: ReleaseList, ReleaseReadiness, ReleaseTaskList, DeploymentHistory, ReleaseNotes,
+                        ReleaseFormDialog, DeploymentFormDialog, AddTasksDialog
   composables/
     useAsyncData.js     loading / success / error state for a request, ignores stale responses
     useDismissable.js   closes menus on outside click and Escape
@@ -230,15 +296,18 @@ src/
     useProjectQa.js     a project's test cases, results and tasks + create / edit / record result
     useConversation.js  one channel's or ticket discussion's messages + sending + live messages
     useLiveEvents.js    run a handler for each live update while a component is mounted
+    useProjectReleases.js  a project's releases, deployments, Git links, tasks and tests, live + actions
   constants/
     modules.js          The 8 modules: route, label, icon, roadmap phase. Drives sidebar and routes
     taskMeta.js         Labels and badge tones for task statuses, priorities and types
     qaMeta.js           Labels, tones and icons for test results; result filter options
+    releaseMeta.js      Labels and tones for release statuses, environments, deployments, pull requests
   layouts/AppLayout.vue Sidebar + top bar + routed page, mobile drawer behavior, starts live updates
   router/index.js       Routes; unbuilt modules get an honest "planned" page
   services/             The only layer that talks to the API. Each file lists its endpoints
     http.js             fetch wrapper: same-origin /api, CSRF header, JSON or multipart, problem details
     liveService.js      the /api/live WebSocket: reconnects, notices dead connections, asks to resync
+    *.test.js           unit tests (Vitest), next to the code they test
   stores/
     authStore.js        Who is signed in and what their role can do
     workspaceStore.js   Current user, users, projects (+ create/edit), selected project
@@ -257,6 +326,8 @@ src/
     notifications.js    Where a notification leads (route), which conversation it is about
     testCaseValidation.js / testResultValidation.js  QA form rules, evidence file and link checks
     evidence.js         File sizes, link labels, which evidence URLs are safe to render
+    releaseMetrics.js   Pure functions: version order, progress, readiness checklist, release notes
+    releaseValidation.js  Release and deployment form rules (mirrored by the backend)
   views/                Route-level pages
 ```
 
@@ -346,7 +417,7 @@ turns each row into a stacked card (explicit ARIA table roles keep it readable b
 | 6     | Spring Boot + MySQL backend, REST API                         | Done        |
 | 7     | Authentication, roles and permissions, protected routes       | Done        |
 | 8     | Connect frontend to backend, real-time updates                | Done        |
-| 9     | Releases, Git integrations, activity history, tests, deploy   | Not started |
+| 9     | Releases, Git integration, tests, deployment (activity history: dashboard feed only) | Done |
 
 Settings is in the navigation but not yet assigned to a phase. The sprint workflow (shown as a
 dashboard panel) also has no phase yet; Phase 2 or 3 would be a natural fit.

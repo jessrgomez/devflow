@@ -7,7 +7,13 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 
-/** Someone in the workspace, with their account: role, active flag and password hash. */
+/**
+ * Someone in the workspace, with their account: role, active flag and password hash.
+ *
+ * Lifecycle: active -> deactivated (can't sign in) -> removed (soft-deleted, hidden from team
+ * lists, restorable). Removal is allowed 30 days after deactivation (AccountLifecycle). The row
+ * is never deleted, so the tasks, messages and history that refer to this person keep their name.
+ */
 @Entity
 @Table(name = "users")
 public class User {
@@ -31,6 +37,14 @@ public class User {
 
     /** Deactivated people can't sign in, but stay on the tasks and messages they're part of. */
     private boolean active;
+
+    /** When the account was last deactivated; null while active. Reactivating restarts the 30 days. */
+    @Column(name = "deactivated_at")
+    private Instant deactivatedAt;
+
+    /** When an admin removed the account (soft deletion); null otherwise. */
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
 
     /** Salted BCrypt hash ("{bcrypt}$2a$10$..."), or null if this person can't sign in. Never sent to clients. */
     @Column(name = "password_hash")
@@ -91,8 +105,35 @@ public class User {
         return active;
     }
 
-    public void setActive(boolean active) {
+    /** Activates or deactivates, recording when it was deactivated. Setting the same state changes nothing. */
+    public void setActive(boolean active, Instant now) {
+        if (active == this.active) {
+            return;
+        }
         this.active = active;
+        this.deactivatedAt = active ? null : now;
+    }
+
+    public Instant getDeactivatedAt() {
+        return deactivatedAt;
+    }
+
+    public Instant getDeletedAt() {
+        return deletedAt;
+    }
+
+    public boolean isRemoved() {
+        return deletedAt != null;
+    }
+
+    /** Soft removal (AccountService checks who may do it, and when). */
+    public void markRemoved(Instant now) {
+        deletedAt = now;
+    }
+
+    /** Back from the Removed tab, still deactivated (with its original deactivation date). */
+    public void restore() {
+        deletedAt = null;
     }
 
     public String getPasswordHash() {

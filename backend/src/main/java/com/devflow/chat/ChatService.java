@@ -29,7 +29,6 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -146,8 +145,9 @@ public class ChatService {
         }
 
         Map<String, User> membersById = users.findAllByIdAsMap(project.getMemberIds());
+        // Removed people stay on old messages but can't be mentioned (or notified) any more.
         List<User> members = project.getMemberIds().stream().map(membersById::get)
-                .filter(Objects::nonNull).toList();
+                .filter(member -> member != null && !member.isRemoved()).toList();
         List<String> mentionIds = Mentions.find(body, members, User::getName).stream().map(User::getId).toList();
         Message message = messages.save(new Message(Ids.newId("m"), info.projectId(), conversation, currentUser.id(),
                 body, mentionIds, time.now()));

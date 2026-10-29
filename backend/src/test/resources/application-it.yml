@@ -5,3 +5,8 @@ spring:
     url: jdbc:mysql://${DEVFLOW_DB_HOST:localhost}:${DEVFLOW_DB_PORT:3306}/${DEVFLOW_TEST_DB_NAME:devflow_test}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8
   flyway:
     clean-disabled: false
+devflow:
+  # Test-only secrets for the GitHub webhook and CI deployment endpoints (IntegrationsIT).
+  integrations:
+    github-webhook-secret: it-github-webhook-secret-0123456789
+    deploy-token: it-deploy-token-0123456789abcdef

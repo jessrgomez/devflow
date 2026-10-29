@@ -2,10 +2,13 @@ package com.devflow.live;
 
 import com.devflow.chat.ChatResponses.ChannelResponse;
 import com.devflow.chat.ChatResponses.MessageResponse;
+import com.devflow.integration.GitLinkResponse;
 import com.devflow.notification.NotificationResponse;
 import com.devflow.project.ProjectResponse;
 import com.devflow.qa.TestCaseResponse;
 import com.devflow.qa.TestResultResponse;
+import com.devflow.release.DeploymentResponse;
+import com.devflow.release.ReleaseResponse;
 import com.devflow.task.TaskResponse;
 import com.devflow.user.UserResponse;
 import java.time.Instant;
@@ -53,6 +56,19 @@ public class LiveUpdates {
 
     public void testResultSaved(TestResultResponse result) {
         toEveryone("testResult.saved", result.projectId(), result);
+    }
+
+    public void releaseSaved(ReleaseResponse release) {
+        toEveryone("release.saved", release.projectId(), release);
+    }
+
+    public void deploymentRecorded(DeploymentResponse deployment) {
+        toEveryone("deployment.created", deployment.projectId(), deployment);
+    }
+
+    /** A commit or pull request that mentions a task was linked to it (GitHub webhook). */
+    public void gitLinked(GitLinkResponse link) {
+        toEveryone("git.linked", link.projectId(), link);
     }
 
     public void channelCreated(ChannelResponse channel) {
