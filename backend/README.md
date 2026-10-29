@@ -1,10 +1,11 @@
 # DevFlow backend
 
-Spring Boot REST API with MySQL persistence for DevFlow (Phases 6 to 8). It serves all of the frontend's
+Spring Boot REST API with MySQL persistence for DevFlow (Phases 6 to 9). It serves all of the frontend's
 data: users, projects, tasks, sprints, the QA Center (test cases, results, evidence files, bug handoff),
 Team Chat (channels, ticket discussions, mentions, read state), notifications and the activity feed, plus
 sign-in, roles and account management (Phase 7), and pushes every saved change to open browsers over a
-WebSocket (Phase 8).
+WebSocket (Phase 8). Phase 9 adds releases and deployments, the GitHub webhook and CI deployment reports, a
+health check, and serving the built app itself for a one-server deployment ([../DEPLOY.md](../DEPLOY.md)).
 
 | Part        | Choice                                   |
 | ----------- | ---------------------------------------- |
@@ -33,8 +34,8 @@ You need a JDK 21 (for example Eclipse Temurin) and a MySQL server.
    ```
 
    It listens on http://localhost:8080. On the first start Flyway creates the tables and loads the demo
-   data. Everything except http://localhost:8080/api/auth/session needs a signed-in session: use the app's
-   sign-in page (demo accounts below), or see "Signing in" under API.
+   data. Everything under /api except the session check, the health check and the integrations needs a
+   signed-in session: use the app's sign-in page (demo accounts below), or see "Signing in" under API.
 
 3. Build a runnable jar instead: `./mvnw package`, then `java -jar target/devflow-backend-0.1.0.jar`.
 
@@ -57,6 +58,9 @@ Set these environment variables to change the defaults:
 | `DEVFLOW_ADMIN_EMAIL`     | (none)                  | First admin of an empty database (see below)      |
 | `DEVFLOW_ADMIN_PASSWORD`  | (none)                  | That admin's password (10 to 64 characters)       |
 | `DEVFLOW_ADMIN_NAME`      | `Administrator`         | That admin's name                                 |
+| `DEVFLOW_STATIC_DIR`      | (none)                  | The built frontend (`dist/`) to serve on the same origin; none: the API only |
+| `DEVFLOW_GITHUB_WEBHOOK_SECRET` | (none)            | GitHub webhook secret (20+ characters); none: `/api/integrations/github` is off |
+| `DEVFLOW_DEPLOY_TOKEN`    | (none)                  | Token CI sends to report deployments (20+ characters); none: that endpoint is off |
 | `DEVFLOW_TEST_DB_NAME`    | `devflow_test`          | Database the integration tests use (and wipe)     |
 
 **Before opening the API to a network:** serve it over HTTPS (behind a reverse proxy is fine), set
@@ -78,6 +82,22 @@ Everyone signs in with their email and password. Passwords are stored only as sa
 
 Everyone signed in can read the whole workspace. The rules are in `auth/Role.java` and `auth/AccessPolicy.java`,
 checked by the services before every change. There is always at least one active admin.
+
+**Removing accounts** (`user/AccountLifecycle.java`, `user/AccountService.java`):
+
+- **Deactivating** records `deactivated_at`. Reactivating clears it, so the 30 days start over.
+- **Removal:** an account deactivated, without interruption, for at least 30 days can be removed by an admin.
+  Removal is a soft deletion (`deleted_at`): the row stays, so tasks, comments, test runs and history keep the
+  person's name. Removed accounts are hidden from the Team page's normal tabs and from every list of people you
+  pick from. You can't add, assign or @mention them, but projects and tasks that already have them keep them.
+- **Restore:** brings an account back as deactivated, with its original deactivation date.
+- **What's refused:** removing yourself, removing an active account, removing before the 30 days, changing a
+  removed account, and signing in to one. The last active admin can never be removed, because they can't be
+  deactivated in the first place.
+- **No automatic deletion:** nothing is ever deleted automatically, and nothing is ever deleted permanently.
+- **Audit log:** every account operation is written in the same transaction to the admin-only audit log
+  (`audit/`): created, role changed, deactivated, reactivated, password reset or changed, removed, restored,
+  and the first admin's setup.
 
 **Demo accounts** (`demo` profile only; every one uses the password `DevFlow-demo-2026`): Daniel Okafor
 (admin), Sofia Alvarez (manager), Alex Rivera, Priya Natarajan and Marcus Chen (members), Hana Kim (viewer).
@@ -106,7 +126,8 @@ To start over with fresh demo data, drop and recreate the database, then start t
 
 The integration tests (`*IT.java`) run the whole API against the `devflow_test` database: create it and grant
 the `devflow` user access, like `devflow` above. **Each test deletes and recreates every table in it**, and the
-tests refuse to run on a database whose name doesn't end in `_test`.
+tests refuse to run on a database whose name doesn't end in `_test`. CI runs the same against a MySQL service
+(`.github/workflows/ci.yml`).
 
 ## API
 
@@ -123,8 +144,12 @@ endpoints it maps to.
 | POST   | `/admin/users` | Admins: creates an account `{ name, email, title, role, password }` | `accountService.createAccount` |
 | PATCH  | `/admin/users/{userId}` | Admins: `{ role?, active? }` | `accountService.updateAccount` |
 | PUT    | `/admin/users/{userId}/password` | Admins: `{ password }`; **204**, signs that person out | `accountService.resetPassword` |
+| GET    | `/admin/users?status=&q=&role=&eligibleOnly=&page=&size=` | Admins: one page of a Team tab (`active`, `deactivated`, `removed`), by name, with `counts` per tab. Each account has `deactivatedAt`, `removedAt`, `removableFrom`, `eligibleForRemoval` | `accountService.fetchAccounts` |
+| DELETE | `/admin/users/{userId}` | Admins: soft-removes an account deactivated 30+ days ago; **409** otherwise | `accountService.removeAccount` |
+| POST   | `/admin/users/{userId}/restore` | Admins: back from removed, as deactivated | `accountService.restoreAccount` |
+| GET    | `/admin/audit-log?userId=&page=&size=` | Admins: account operations, newest first | `accountService.fetchAccountHistory` |
 | GET    | `/me` | The signed-in user | (the session answer has it too) |
-| GET    | `/users` | Everyone in the workspace, by name, with `role` and `active` | `workspaceService.fetchUsers`, `accountService.fetchAccounts` |
+| GET    | `/users` | Everyone in the workspace, by name, with `role`, `active` and `removed` (removed people stay, for history) | `workspaceService.fetchUsers` |
 | GET    | `/projects` | All projects, by name | `workspaceService.fetchProjects` |
 | POST   | `/projects` | Creates a project (`{ name, key, description, color, memberIds }`), id `p-<key>` | `projectService.createProject` |
 | PATCH  | `/projects/{projectId}` | Changes name, description, color or memberIds (the key can't change) | `projectService.updateProject` |
@@ -152,6 +177,16 @@ endpoints it maps to.
 | GET    | `/notifications` | Your notifications, newest first, each with its `actor` | `notificationService.fetchNotifications` |
 | PATCH  | `/notifications` | `{ ids, read: true }`; returns `{ ids }` that changed | `notificationService.markNotificationsRead` |
 | GET    | `/live` | WebSocket: pushes every saved change (see Live updates) | `liveService.js` |
+| GET    | `/projects/{projectId}/releases` | The project's releases, newest first | `releaseService.fetchProjectReleases` |
+| POST   | `/projects/{projectId}/releases` | Managers and admins: `{ version, name, description, targetDate }` | `releaseService.createRelease` |
+| PATCH  | `/releases/{releaseId}` | Managers and admins: any of those fields | `releaseService.updateRelease` |
+| GET    | `/projects/{projectId}/deployments` | The project's deployments, newest first | `releaseService.fetchProjectReleases` |
+| POST   | `/releases/{releaseId}/deployments` | Managers and admins: `{ environment, status, commitSha, url, notes }`; a successful production one ships the release | `releaseService.recordDeployment` |
+| PATCH  | `/tasks/{taskId}` | Also takes `releaseId` (a planned release of the task's project, or `null`) | `taskService.updateTask` |
+| GET    | `/projects/{projectId}/git-links`, `/tasks/{taskId}/git-links` | Commits and pull requests linked to tasks | `releaseService` |
+| GET    | `/health` | `{ status: "up" }`, or 503 when the database can't be reached. **No sign-in** | uptime checks |
+| POST   | `/integrations/github` | GitHub webhook (push, pull_request). **No session**: signed with the webhook secret | GitHub |
+| POST   | `/integrations/deployments` | CI: `{ project, version, environment, status, commitSha, url, notes }`. **No session**: `Authorization: Bearer <deploy token>` | your pipeline |
 
 ### Conventions
 
@@ -168,8 +203,9 @@ endpoints it maps to.
   ```
 
   Other statuses: 401 (not signed in, or the session ended), 403 (your role can't do this, or the CSRF token is
-  missing), 404 (no such project, task, ...), 409 (two saves collided at the same moment), 413 (upload too
-  large), 429 (too many sign-in attempts; `Retry-After` says when to try again).
+  missing), 404 (no such project, task, ...), 409 (two saves collided at the same moment, or the record isn't in
+  a state that allows it, e.g. removing an account too soon), 413 (upload too large), 429 (too many sign-in
+  attempts; `Retry-After` says when to try again).
 - **Signing in** (for scripts and tools; the app does this for you): `GET /api/auth/session` to get the
   `XSRF-TOKEN` cookie, then `POST /api/auth/login` with `{ email, password }` and the cookie's value in an
   `X-XSRF-TOKEN` header. Keep the cookies it returns (`JSESSIONID`, a new `XSRF-TOKEN`) and send the newest
@@ -213,6 +249,9 @@ connection arrive in the order they happened.
 | `channel.created` | everyone | the channel |
 | `message.created` | everyone | the message (`conversationType`, `conversationId`, `mentionIds`, ...) |
 | `user.saved` | everyone | the person (added, or role / active changed); no `projectId` |
+| `release.saved` | everyone | the release (created, changed, or shipped) |
+| `deployment.created` | everyone | the deployment |
+| `git.linked` | everyone | the commit or pull request link (added or updated) |
 | `notification.created` | the recipient | the notification, with its `actor` |
 | `notifications.read` | that user | `{ ids }` |
 | `conversation.read` | that user | `{ type, id, lastReadAt }` (for their other tabs) |
@@ -245,13 +284,20 @@ src/main/java/com/devflow/
   notification/  Notifications and their read state
   live/          Live updates: what the services announce (LiveUpdates), the /api/live WebSocket and its
                  connections (LiveConnections, LiveHandshake, LiveConfig)
+  release/       Releases, deployments, their form rules; shipping a release
+  audit/         The audit log of account operations (admins can read it)
+  integration/   Git links, the GitHub webhook (signature check, task keys), CI deployment reports
 src/main/resources/
   application.yml           Settings (see the table above)
   application-demo.yml      Adds the demo data migration
   db/migration/V1__create_schema.sql   Tables, keys and indexes
   db/migration/V2__accounts.sql        Roles, active flag and password hashes on users
+  db/migration/V3__releases.sql        Releases, deployments, Git links; tasks.release_id
+  db/migration/V4__account_lifecycle.sql  deactivated_at, deleted_at (soft removal) on users; audit_log
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
+  db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links
+  db/demo/V4_1__demo_former_staff.sql  Two deactivated demo people: one eligible for removal, one not yet
 ```
 
 Each feature has an entity per table, a Spring Data repository, a service holding the rules (transactions,
@@ -263,6 +309,6 @@ Schema changes go in a new migration (`V2__....sql`); never edit one that has al
 checks that the entities match the tables (`ddl-auto: validate`) and never changes the schema itself.
 
 Not yet: "forgot password" emails, two-factor sign-in, per-project roles, deleting anything, sprint planning,
-Issues & Bugs (Phase 3), and detecting edit conflicts (the last save wins). The sign-in throttle, sessions and
+Issues & Bugs (Phase 3), detecting edit conflicts (the last save wins), and Git providers other than GitHub. The sign-in throttle, sessions and
 live connections are kept in memory, so they reset on restart (everyone signs in again) and aren't shared between
 several API instances.

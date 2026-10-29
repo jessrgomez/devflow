@@ -14,7 +14,7 @@ const props = defineProps({
   open: { type: Boolean, default: false },
   title: { type: String, required: true },
   variant: { type: String, default: 'modal' },
-  /** md | lg (modal width) */
+  /** sm | md | lg (modal width). sm is for short questions and stays a centered card on phones. */
   size: { type: String, default: 'md' },
   /** Return false to keep the dialog open, e.g. to protect unsaved changes. */
   beforeClose: { type: Function, default: null },
@@ -59,8 +59,10 @@ function handleClick(event) {
 }
 
 // The browser can still close the dialog itself (e.g. a second Escape in Chrome).
+// The "close" event arrives a moment after closing, so when the dialog was
+// opened again in between (a quick second question), it is stale: ignore it.
 function handleNativeClose() {
-  if (props.open) emit('close')
+  if (props.open && !dialogRef.value?.open) emit('close')
 }
 </script>
 
@@ -176,6 +178,10 @@ function handleNativeClose() {
   width: min(720px, calc(100vw - 32px));
 }
 
+.dialog--modal.dialog--sm {
+  width: min(440px, calc(100vw - 32px));
+}
+
 /* ---------- Side sheet ---------- */
 .dialog--sheet {
   width: min(520px, 100vw);
@@ -200,16 +206,15 @@ function handleNativeClose() {
   }
 }
 
-/* ---------- Phones: dialogs take the whole screen ---------- */
+/* ---------- Phones: dialogs take the whole screen (short questions stay a card) ---------- */
 @media (max-width: 559px) {
-  .dialog--modal,
-  .dialog--modal.dialog--lg {
+  .dialog--modal:not(.dialog--sm) {
     width: 100vw;
     height: 100dvh;
     margin: 0;
   }
 
-  .dialog--modal .dialog__surface {
+  .dialog--modal:not(.dialog--sm) .dialog__surface {
     height: 100%;
     max-height: none;
     border-radius: 0;

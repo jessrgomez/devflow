@@ -70,9 +70,7 @@ const visibleTasks = computed(() =>
   filterTasks(board.tasks.value, filters.value, { currentUserId: currentUserId.value }),
 )
 
-const members = computed(() =>
-  (project.value?.memberIds ?? []).map((id) => workspace.usersById[id]).filter(Boolean),
-)
+const members = computed(() => workspace.membersOf(project.value))
 const assigneeOptions = computed(() => [
   { value: 'me', label: 'Assigned to me' },
   { value: 'unassigned', label: 'Unassigned' },
@@ -240,7 +238,7 @@ async function saveProject(values) {
         :open="projectDialog.open"
         :project="project"
         :existing-projects="workspace.projects"
-        :users="workspace.users"
+        :users="workspace.people"
         :current-user-id="currentUserId"
         :submit="saveProject"
         @close="projectDialog.open = false"

@@ -26,4 +26,9 @@ export default defineConfig({
   },
   server: { proxy: apiProxy },
   preview: { proxy: apiProxy },
+  // Unit tests ("npm test"): the pure logic and the services, in Node (no browser needed).
+  test: {
+    environment: 'node',
+    include: ['src/**/*.test.js'],
+  },
 })

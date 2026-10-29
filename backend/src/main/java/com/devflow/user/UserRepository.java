@@ -1,11 +1,14 @@
 package com.devflow.user;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
@@ -26,6 +29,38 @@ public interface UserRepository extends JpaRepository<User, String> {
     /** Active admins who can sign in, apart from one person (pass "" to count everyone). */
     @Query("""
             select count(u) from User u
-            where u.role = 'admin' and u.active = true and u.passwordHash is not null and u.id <> :exceptUserId""")
+            where u.role = 'admin' and u.active = true and u.passwordHash is not null and u.deletedAt is null
+              and u.id <> :exceptUserId""")
     long countUsableAdminsExcept(String exceptUserId);
+
+    /**
+     * One tab of the Team page.
+     *   status        active | deactivated | removed
+     *   pattern       "%text%" (lower case, % and _ escaped with !) matched against name and email, or null
+     *   role          a role value, or null for every role
+     *   eligibleOnly  only accounts deactivated at or before removableBefore (eligible for removal)
+     */
+    @Query("""
+            select u from User u
+            where ((:status = 'active' and u.active = true and u.deletedAt is null)
+                or (:status = 'deactivated' and u.active = false and u.deletedAt is null)
+                or (:status = 'removed' and u.deletedAt is not null))
+              and (:pattern is null
+                or lower(u.name) like :pattern escape '!' or lower(u.email) like :pattern escape '!')
+              and (:role is null or u.role = :role)
+              and (:eligibleOnly = false or u.deactivatedAt <= :removableBefore)""")
+    Page<User> search(String status, String pattern, String role, boolean eligibleOnly, Instant removableBefore,
+            Pageable pageable);
+
+    /** How many accounts each tab has, with the same search and role filter. */
+    @Query("""
+            select new com.devflow.user.AccountCounts(
+                coalesce(sum(case when u.active = true and u.deletedAt is null then 1 else 0 end), 0),
+                coalesce(sum(case when u.active = false and u.deletedAt is null then 1 else 0 end), 0),
+                coalesce(sum(case when u.deletedAt is not null then 1 else 0 end), 0))
+            from User u
+            where (:pattern is null
+                or lower(u.name) like :pattern escape '!' or lower(u.email) like :pattern escape '!')
+              and (:role is null or u.role = :role)""")
+    AccountCounts countByStatus(String pattern, String role);
 }

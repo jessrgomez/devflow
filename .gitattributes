@@ -1,0 +1,2 @@
+# The Maven wrapper runs on Linux (CI, Docker): keep it LF even in Windows checkouts.
+backend/mvnw text eol=lf

@@ -52,7 +52,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const currentProject = computed(
     () => projects.value.find((project) => project.id === currentProjectId.value) ?? null,
   )
+  // usersById keeps everyone, so old tasks and messages still show a removed person's name.
+  // Lists and pickers of people use `people` and membersOf(), which leave removed accounts out.
   const usersById = computed(() => Object.fromEntries(users.value.map((user) => [user.id, user])))
+  const people = computed(() => users.value.filter((user) => !user.removed))
+
+  /** The project's members who haven't been removed, in the project's order. */
+  function membersOf(project) {
+    return (project?.memberIds ?? []).map((id) => usersById.value[id]).filter((user) => user && !user.removed)
+  }
   const projectsById = computed(() =>
     Object.fromEntries(projects.value.map((project) => [project.id, project])),
   )
@@ -131,6 +139,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     currentUser,
     users,
     usersById,
+    people,
+    membersOf,
     projects,
     projectsById,
     currentProjectId,

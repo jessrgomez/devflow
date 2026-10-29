@@ -1,8 +1,10 @@
 package com.devflow.user;
 
+import com.devflow.audit.AuditService;
 import com.devflow.auth.AccessPolicy;
 import com.devflow.auth.PasswordRules;
 import com.devflow.auth.Role;
+import com.devflow.common.ConflictException;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.FieldErrors;
 import com.devflow.common.Ids;
@@ -10,22 +12,33 @@ import com.devflow.common.NotFoundException;
 import com.devflow.common.PatchBody;
 import com.devflow.common.Text;
 import com.devflow.common.TimeSource;
+import com.devflow.common.ValidationException;
 import com.devflow.live.LiveUpdates;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Admins managing people: new accounts, roles, deactivation and password
- * resets. Mirrored by the frontend's src/utils/accountValidation.js.
+ * Admins managing people: new accounts, roles, deactivation, password resets,
+ * and the removal policy (removal 30 days after deactivation, restore from
+ * Removed). Mirrored by the frontend's src/utils/accountValidation.js and
+ * src/utils/accountLifecycle.js. Every operation is written to the audit log.
  *
  * There must always be at least one active admin who can sign in, so the
- * workspace can never lock itself out.
+ * workspace can never lock itself out. Removal is soft (deleted_at) and never
+ * happens automatically.
  */
 @Service
 public class AccountService {
@@ -34,6 +47,8 @@ public class AccountService {
     static final int NAME_MAX = 80;
     static final int EMAIL_MAX = 160;
     static final int TITLE_MAX = 80;
+    static final int PAGE_SIZE_MAX = 100;
+    static final Set<String> STATUSES = Set.of("active", "deactivated", "removed");
     private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
 
     /** Avatar backgrounds (white initials stay above 4.5:1 contrast on all of them). */
@@ -46,19 +61,49 @@ public class AccountService {
     private final PasswordEncoder passwordEncoder;
     private final TimeSource time;
     private final LiveUpdates live;
+    private final AuditService audit;
 
     public AccountService(UserRepository users, AccessPolicy access, CurrentUser currentUser,
-            PasswordEncoder passwordEncoder, TimeSource time, LiveUpdates live) {
+            PasswordEncoder passwordEncoder, TimeSource time, LiveUpdates live, AuditService audit) {
         this.users = users;
         this.access = access;
         this.currentUser = currentUser;
         this.passwordEncoder = passwordEncoder;
         this.time = time;
         this.live = live;
+        this.audit = audit;
+    }
+
+    /**
+     * One page of one Team page tab, by name.
+     *
+     * @param status        active | deactivated | removed
+     * @param query         matched against name and email (case-insensitive), or blank
+     * @param role          a role value, or blank for every role
+     * @param eligibleOnly  deactivated tab: only accounts that can be removed now
+     */
+    @Transactional(readOnly = true)
+    public AccountPage list(String status, String query, String role, boolean eligibleOnly, int page, int size) {
+        access.requireManageUsers();
+        if (!STATUSES.contains(status)) {
+            throw ValidationException.of("status", "Choose active, deactivated or removed.");
+        }
+        String roleFilter = Text.trimToNull(role);
+        if (roleFilter != null && Role.fromValue(roleFilter).isEmpty()) {
+            throw ValidationException.of("role", "Choose a role.");
+        }
+        String pattern = likePattern(query);
+        Instant now = time.now();
+        Page<User> found = users.search(status, pattern, roleFilter, eligibleOnly,
+                now.minus(AccountLifecycle.REMOVAL_AFTER),
+                PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, PAGE_SIZE_MAX), Sort.by("name", "email")));
+        return new AccountPage(found.map(user -> AccountResponse.from(user, now)).getContent(), found.getNumber(),
+                found.getSize(), found.getTotalElements(), found.getTotalPages(),
+                users.countByStatus(pattern, roleFilter));
     }
 
     @Transactional
-    public UserResponse create(AccountRequests.Create request) {
+    public AccountResponse create(AccountRequests.Create request) {
         access.requireManageUsers();
         String name = Text.trim(request.name());
         String email = Text.trim(request.email()).toLowerCase(Locale.ROOT);
@@ -72,8 +117,10 @@ public class AccountService {
             errors.add("email", "Enter an email address.");
         } else if (email.length() > EMAIL_MAX || !EMAIL.matcher(email).matches()) {
             errors.add("email", "Enter a valid email address, like name@company.com.");
-        } else if (users.existsByEmailIgnoreCase(email)) {
-            errors.add("email", "Someone in this workspace already uses this email.");
+        } else {
+            users.findByEmailIgnoreCase(email).ifPresent(existing -> errors.add("email", existing.isRemoved()
+                    ? "A removed account uses this email. Restore it from the Removed tab instead."
+                    : "Someone in this workspace already uses this email."));
         }
         if (title.length() > TITLE_MAX) {
             errors.add("title", "Keep the job title under " + TITLE_MAX + " characters.");
@@ -86,16 +133,17 @@ public class AccountService {
 
         User user = new User(Ids.newId("u"), name, initialsOf(name), email, title, avatarColorFor(email), role);
         user.setPassword(passwordEncoder.encode(password), time.now());
-        UserResponse saved = UserResponse.from(users.save(user));
-        live.userSaved(saved);
-        return saved;
+        users.save(user);
+        audit.accountEvent("account.created", user.getId(), "Added " + name + " as " + role.value());
+        return announce(user);
     }
 
     /** Changes role and/or active. Fields left out of the body keep their value. */
     @Transactional
-    public UserResponse update(String userId, PatchBody changes) {
+    public AccountResponse update(String userId, PatchBody changes) {
         access.requireManageUsers();
         User user = require(userId);
+        requireNotRemoved(user);
         Role role = Role.fromValue(changes.string("role", user.getRole().value())).orElse(null);
         boolean active = changes.bool("active", user.isActive());
 
@@ -108,15 +156,26 @@ public class AccountService {
         }
         boolean staysUsableAdmin = role == Role.ADMIN && active;
         boolean isUsableAdmin = user.getRole() == Role.ADMIN && user.isActive() && user.getPasswordHash() != null;
-        if (errors.isEmpty() && isUsableAdmin && !staysUsableAdmin && users.countUsableAdminsExcept(user.getId()) == 0) {
-            errors.add(active ? "role" : "active", "Keep at least one active admin, so someone can manage the workspace.");
+        if (errors.isEmpty() && isUsableAdmin && !staysUsableAdmin
+                && users.countUsableAdminsExcept(user.getId()) == 0) {
+            errors.add(active ? "role" : "active",
+                    "Keep at least one active admin, so someone can manage the workspace.");
         }
         errors.throwIfAny();
 
+        Role roleBefore = user.getRole();
+        boolean activeBefore = user.isActive();
         user.setRole(role);
-        user.setActive(active);
-        UserResponse saved = UserResponse.from(user);
-        live.userSaved(saved);
+        user.setActive(active, time.now());
+        if (roleBefore != role) {
+            audit.accountEvent("account.role_changed", user.getId(),
+                    "Changed " + user.getName() + "'s role from " + roleBefore.value() + " to " + role.value());
+        }
+        if (activeBefore != active) {
+            audit.accountEvent(active ? "account.reactivated" : "account.deactivated", user.getId(),
+                    (active ? "Reactivated " : "Deactivated ") + user.getName());
+        }
+        AccountResponse saved = announce(user); // user.saved first, then the account's sessions are checked
         live.accountChanged(user.getId());
         return saved;
     }
@@ -126,16 +185,95 @@ public class AccountService {
     public void resetPassword(String userId, AccountRequests.PasswordReset request) {
         access.requireManageUsers();
         User user = require(userId);
+        requireNotRemoved(user);
         String password = Objects.requireNonNullElse(request.password(), "");
         FieldErrors errors = new FieldErrors();
         PasswordRules.check(errors, "password", password, user.getEmail());
         errors.throwIfAny();
         user.setPassword(passwordEncoder.encode(password), time.now());
+        audit.accountEvent("account.password_reset", user.getId(), "Reset " + user.getName() + "'s password");
         live.accountChanged(user.getId());
+    }
+
+    /**
+     * Soft-removes an account that has been deactivated for at least 30 days. It disappears
+     * from team lists and pickers; its tasks, messages, test runs and history stay.
+     */
+    @Transactional
+    public AccountResponse remove(String userId) {
+        access.requireManageUsers();
+        User user = require(userId);
+        Instant now = time.now();
+        if (user.getId().equals(currentUser.id())) {
+            throw new ConflictException("You can't remove your own account.");
+        }
+        if (user.isRemoved()) {
+            throw new ConflictException(user.getName() + " is already removed.");
+        }
+        if (user.isActive()) {
+            throw new ConflictException("Deactivate " + user.getName() + " first. Accounts can be removed "
+                    + days() + " days after they're deactivated.");
+        }
+        if (!AccountLifecycle.isEligibleForRemoval(user, now)) {
+            throw new ConflictException(user.getName() + " was deactivated on " + day(user.getDeactivatedAt())
+                    + ". Accounts can be removed " + days() + " days after they're deactivated, so from "
+                    + day(AccountLifecycle.removableFrom(user)) + ".");
+        }
+        // Only deactivated accounts get here, and update() never deactivates the last active admin,
+        // so removal can't take away the last admin either.
+
+        user.markRemoved(now);
+        audit.accountEvent("account.removed", user.getId(), "Removed " + user.getName());
+        AccountResponse saved = announce(user); // user.saved first, then the account's sessions are checked
+        live.accountChanged(user.getId());
+        return saved;
+    }
+
+    /** Brings a removed account back as deactivated; an admin can then reactivate it. */
+    @Transactional
+    public AccountResponse restore(String userId) {
+        access.requireManageUsers();
+        User user = require(userId);
+        if (!user.isRemoved()) {
+            throw new ConflictException(user.getName() + " isn't removed.");
+        }
+        user.restore();
+        audit.accountEvent("account.restored", user.getId(), "Restored " + user.getName() + " (deactivated)");
+        return announce(user);
     }
 
     private User require(String userId) {
         return users.findById(userId).orElseThrow(() -> new NotFoundException("This person was not found."));
+    }
+
+    private static void requireNotRemoved(User user) {
+        if (user.isRemoved()) {
+            throw new ConflictException(user.getName() + " is removed. Restore the account first.");
+        }
+    }
+
+    /** Tells every open page (user.saved) and returns the admin view. */
+    private AccountResponse announce(User user) {
+        live.userSaved(UserResponse.from(user));
+        return AccountResponse.from(user, time.now());
+    }
+
+    /** "%text%" for a LIKE with ! as escape character, or null for no search. */
+    static String likePattern(String query) {
+        String text = Text.trimToNull(query);
+        if (text == null) {
+            return null;
+        }
+        String escaped = text.toLowerCase(Locale.ROOT).replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        return "%" + escaped + "%";
+    }
+
+    private static long days() {
+        return AccountLifecycle.REMOVAL_AFTER.toDays();
+    }
+
+    private static LocalDate day(Instant instant) {
+        return LocalDate.ofInstant(instant, ZoneOffset.UTC);
     }
 
     private static void checkName(FieldErrors errors, String name) {

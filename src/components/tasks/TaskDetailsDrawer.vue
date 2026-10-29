@@ -9,6 +9,7 @@ import AppIcon from '@/components/base/AppIcon.vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
+import TaskDevelopment from './TaskDevelopment.vue'
 import TaskDueDate from './TaskDueDate.vue'
 import TaskPriority from './TaskPriority.vue'
 import TaskTypeIcon from './TaskTypeIcon.vue'
@@ -141,6 +142,8 @@ const projectBoardLink = computed(() =>
         <p v-if="task.description" class="details__description">{{ task.description }}</p>
         <p v-else class="details__muted">No description yet.</p>
       </section>
+
+      <TaskDevelopment v-if="project" :task="task" :project-key="project.key" class="details__section" />
 
       <section class="details__section" aria-labelledby="task-details-discussion">
         <h3 id="task-details-discussion" class="details__section-title">Discussion</h3>

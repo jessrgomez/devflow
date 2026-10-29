@@ -69,16 +69,20 @@ const selectedProject = computed(() => props.projects.find((project) => project.
 const memberIds = computed(() => selectedProject.value?.memberIds ?? [])
 
 // Members of the chosen project, plus the current assignee if they've since left it.
+// Removed accounts can't be picked (the API refuses them), except as the task's current assignee.
 const assigneeOptions = computed(() => {
+  const currentAssigneeId = props.task?.assigneeId
   const ids = [...memberIds.value]
-  if (props.task?.assigneeId && !ids.includes(props.task.assigneeId)) ids.push(props.task.assigneeId)
+  if (currentAssigneeId && !ids.includes(currentAssigneeId)) ids.push(currentAssigneeId)
   return ids
     .map((id) => props.usersById[id])
-    .filter(Boolean)
-    .map((user) => ({
-      value: user.id,
-      label: memberIds.value.includes(user.id) ? user.name : `${user.name} (not on this project)`,
-    }))
+    .filter((user) => user && (!user.removed || user.id === currentAssigneeId))
+    .map((user) => {
+      let label = user.name
+      if (user.removed) label = `${user.name} (removed)`
+      else if (!memberIds.value.includes(user.id)) label = `${user.name} (not on this project)`
+      return { value: user.id, label }
+    })
 })
 
 function today() {

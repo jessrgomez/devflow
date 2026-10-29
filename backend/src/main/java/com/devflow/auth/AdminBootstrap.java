@@ -1,5 +1,6 @@
 package com.devflow.auth;
 
+import com.devflow.audit.AuditService;
 import com.devflow.common.DevflowProperties;
 import com.devflow.common.FieldErrors;
 import com.devflow.common.Ids;
@@ -32,13 +33,15 @@ public class AdminBootstrap implements ApplicationRunner {
     private final UserRepository users;
     private final PasswordEncoder passwordEncoder;
     private final TimeSource time;
+    private final AuditService audit;
 
     public AdminBootstrap(DevflowProperties properties, UserRepository users, PasswordEncoder passwordEncoder,
-            TimeSource time) {
+            TimeSource time, AuditService audit) {
         this.properties = properties;
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.time = time;
+        this.audit = audit;
     }
 
     @Override
@@ -69,9 +72,12 @@ public class AdminBootstrap implements ApplicationRunner {
             String name = Text.trim(admin.name()).isEmpty() ? "Administrator" : Text.trim(admin.name());
             return users.save(new User(Ids.newId("u"), name, "AD", email, "Administrator", "#344054", Role.ADMIN));
         });
+        user.restore(); // an account removed earlier comes back: it is the one being made admin
         user.setRole(Role.ADMIN);
-        user.setActive(true);
+        user.setActive(true, time.now());
         user.setPassword(passwordEncoder.encode(admin.password()), time.now());
+        audit.systemAccountEvent("account.bootstrap_admin", user.getId(),
+                "Made " + user.getName() + " the first admin (DEVFLOW_ADMIN_EMAIL)");
         log.info("Created the first admin account for {}.", email);
     }
 }

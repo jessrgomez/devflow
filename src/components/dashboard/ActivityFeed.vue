@@ -54,7 +54,7 @@ const styleFor = (type) => TYPE_STYLES[type] ?? { icon: 'activity', tone: 'neutr
         </span>
         <div class="feed__body">
           <p class="feed__text">
-            <strong>{{ usersById[item.actorId]?.name ?? 'Someone' }}</strong>
+            <strong>{{ item.actorId ? (usersById[item.actorId]?.name ?? 'Someone') : 'CI' }}</strong>
             {{ item.action }}
             <span class="feed__target">{{ item.target }}</span>
             {{ item.detail }}

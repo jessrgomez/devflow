@@ -90,6 +90,7 @@ export const MODULES = [
     icon: 'rocket',
     section: 'main',
     phase: 9,
+    available: true,
     summary: 'Release readiness, deployment tracking and Git provider integrations.',
     planned: ['Release checklists', 'Deployment history', 'Git provider integration'],
   },

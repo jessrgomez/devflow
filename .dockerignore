@@ -1,0 +1,13 @@
+# Only sources go into the image build; never local secrets or build output.
+.git
+.github
+.claude
+.vscode
+.idea
+node_modules
+dist
+backend/target
+**/*.log
+.env
+.env.*
+!.env.example

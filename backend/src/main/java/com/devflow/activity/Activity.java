@@ -10,6 +10,7 @@ import java.time.Instant;
  * One line in a project's activity feed: "<actor> <action> <target> <detail>",
  * with an optional quoted excerpt. Types: status_change, comment, test_failed,
  * test_passed, test_blocked, deploy, created, assigned, completed, updated.
+ * The actor is null for what CI or an integration did.
  */
 @Entity
 @Table(name = "activity")

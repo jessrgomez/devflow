@@ -37,9 +37,7 @@ const statsByProjectId = computed(() =>
   Object.fromEntries((stats.value ?? []).map((item) => [item.projectId, item])),
 )
 
-function membersOf(project) {
-  return project.memberIds.map((id) => workspace.usersById[id]).filter(Boolean)
-}
+const membersOf = (project) => workspace.membersOf(project)
 
 const projectDialog = reactive({ open: false, project: null })
 
@@ -124,7 +122,7 @@ async function saveProject(values) {
       :open="projectDialog.open"
       :project="projectDialog.project"
       :existing-projects="workspace.projects"
-      :users="workspace.users"
+      :users="workspace.people"
       :current-user-id="workspace.currentUser?.id"
       :submit="saveProject"
       @close="projectDialog.open = false"

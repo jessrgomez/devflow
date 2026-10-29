@@ -54,6 +54,13 @@ const routes = [
         component: () => import('@/views/QaCenterView.vue'),
         meta: { title: 'QA Center' },
       },
+      {
+        // /releases opens the selected project (the view adds its key); ?release=2.14.0 opens a release.
+        // No meta.title: the view sets the title, which would otherwise be overwritten on every ?release change.
+        path: 'releases/:projectKey?',
+        name: 'releases',
+        component: () => import('@/views/ReleasesView.vue'),
+      },
       // Team Chat: both routes use the same view, which sets the title itself.
       // "tickets" can't be a channel name, so /chat/WEB/tickets/... is never a channel.
       {

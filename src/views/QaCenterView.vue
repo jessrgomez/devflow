@@ -83,9 +83,7 @@ const isLoading = computed(
 const tasksById = computed(() => Object.fromEntries(qa.tasks.value.map((task) => [task.id, task])))
 const rows = computed(() => buildTestCaseRows(qa.testCases.value, qa.results.value, tasksById.value))
 const suites = computed(() => listSuites(qa.testCases.value))
-const members = computed(() =>
-  (project.value?.memberIds ?? []).map((id) => workspace.usersById[id]).filter(Boolean),
-)
+const members = computed(() => workspace.membersOf(project.value))
 
 // ---------- Filters ----------
 const { filters: urlFilters, setFilter, clearFilters } = useTaskFilters(['q', 'suite', 'result'])
