@@ -31,11 +31,12 @@ const NOTICES = {
 const notice = computed(() => NOTICES[route.query.reason] ?? null)
 
 /*
- * DEMO DATA, development builds only: the demo accounts from the backend's
- * "demo" profile (backend/src/main/resources/db/demo). Never shown in a
- * production build, where import.meta.env.DEV is false.
+ * DEMO DATA: the demo accounts from the backend's "demo" profile
+ * (backend/src/main/resources/db/demo). Hidden unless you ask for them in
+ * development (VITE_SHOW_DEMO_ACCOUNTS=true, e.g. in .env.local), and never
+ * shown in a production build, where import.meta.env.DEV is false.
  */
-const showDemoAccounts = import.meta.env.DEV
+const showDemoAccounts = import.meta.env.DEV && import.meta.env.VITE_SHOW_DEMO_ACCOUNTS === 'true'
 const DEMO_PASSWORD = 'DevFlow-demo-2026'
 const DEMO_ACCOUNTS = [
   { name: 'Daniel Okafor', email: 'daniel.okafor@devflow.example', role: 'admin' },
