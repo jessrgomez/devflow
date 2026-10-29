@@ -44,8 +44,9 @@ npm test          # unit tests (Vitest); npm run test:watch while working
 
 Since Phase 7 you sign in, so **start the backend first** (MySQL, then `mvnw spring-boot:run` in `backend/`,
 see [`backend/README.md`](backend/README.md)). The dev server passes every `/api` request to it
-(`http://127.0.0.1:8080`, or set `DEVFLOW_API_URL`). In development the sign-in page lists the demo accounts;
-all of them use the password `DevFlow-demo-2026`.
+(`http://127.0.0.1:8080`, or set `DEVFLOW_API_URL`). The demo accounts (`firstname.lastname@devflow.example`)
+all use the password `DevFlow-demo-2026`. To list them on the sign-in page while developing, create `.env.local`
+with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show in a production build).
 
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
