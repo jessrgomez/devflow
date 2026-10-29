@@ -1,0 +1,336 @@
+package com.devflow.qa;
+
+import com.devflow.activity.ActivityService;
+import com.devflow.common.CurrentUser;
+import com.devflow.common.FieldErrors;
+import com.devflow.common.Ids;
+import com.devflow.common.NotFoundException;
+import com.devflow.common.Text;
+import com.devflow.common.TimeSource;
+import com.devflow.project.Project;
+import com.devflow.project.ProjectService;
+import com.devflow.qa.TestResultResponse.EvidenceResponse;
+import com.devflow.task.Task;
+import com.devflow.task.TaskMeta;
+import com.devflow.task.TaskRequest;
+import com.devflow.task.TaskResponse;
+import com.devflow.task.TaskService;
+import com.devflow.task.TaskValidator;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+
+/**
+ * Test results with their evidence, and the bug handoff done in the same step:
+ *   failed + handoff 'create'  creates a bug task from the test case
+ *   failed + handoff 'link'    links an existing bug (and can reopen it if it was In QA or Done)
+ *   passed after a failure     a retest: keeps the bug reference and can close the bug
+ * All of it is saved in one transaction, so a failure leaves nothing half done.
+ */
+@Service
+public class TestResultService {
+
+    /** { result, bugTask }; bugTask is the created, linked or updated bug, or null. */
+    public record RecordedResult(TestResultResponse result, TaskResponse bugTask) {
+    }
+
+    /** Counts by each case's newest result (dashboard QA panel). */
+    public record QaSummary(int passed, int failed, int blocked, int notRun, Instant lastRunAt) {
+    }
+
+    /** An evidence file's bytes with what the download needs to send them. */
+    public record EvidenceDownload(String name, String contentType, byte[] content) {
+    }
+
+    private static final String NOTES_FIELD = "notes";
+    private static final int NOTES_MAX = 2000;
+
+    private final TestCaseRepository testCases;
+    private final TestResultRepository results;
+    private final EvidenceRepository evidence;
+    private final EvidenceFileRepository evidenceFiles;
+    private final ProjectService projects;
+    private final TaskService tasks;
+    private final ActivityService activity;
+    private final CurrentUser currentUser;
+    private final TimeSource time;
+
+    public TestResultService(TestCaseRepository testCases, TestResultRepository results, EvidenceRepository evidence,
+            EvidenceFileRepository evidenceFiles, ProjectService projects, TaskService tasks,
+            ActivityService activity, CurrentUser currentUser, TimeSource time) {
+        this.testCases = testCases;
+        this.results = results;
+        this.evidence = evidence;
+        this.evidenceFiles = evidenceFiles;
+        this.projects = projects;
+        this.tasks = tasks;
+        this.activity = activity;
+        this.currentUser = currentUser;
+        this.time = time;
+    }
+
+    /** The project's results, oldest first, with their evidence. */
+    @Transactional(readOnly = true)
+    public List<TestResultResponse> listForProject(String projectId) {
+        projects.require(projectId);
+        List<TestResult> projectResults = results.findByProjectIdOrderByExecutedAtAsc(projectId);
+        Map<String, List<EvidenceResponse>> evidenceByResult = evidenceFor(
+                projectResults.stream().map(TestResult::getId).toList());
+        return projectResults.stream()
+                .map(result -> TestResultResponse.from(result,
+                        evidenceByResult.getOrDefault(result.getId(), List.of())))
+                .toList();
+    }
+
+    /** Null when nothing has been run yet. */
+    @Transactional(readOnly = true)
+    public QaSummary summarize(String projectId) {
+        projects.require(projectId);
+        List<TestResultRepository.ResultState> states = results.findStatesByProjectId(projectId);
+        if (states.isEmpty()) {
+            return null;
+        }
+        Map<String, TestResultRepository.ResultState> newest = new HashMap<>();
+        for (TestResultRepository.ResultState state : states) {
+            newest.merge(state.testCaseId(), state,
+                    (a, b) -> b.executedAt().isAfter(a.executedAt()) ? b : a);
+        }
+        int passed = 0;
+        int failed = 0;
+        int blocked = 0;
+        int notRun = 0;
+        for (TestCase testCase : testCases.findByProjectIdOrderByNumberAsc(projectId)) {
+            TestResultRepository.ResultState state = newest.get(testCase.getId());
+            switch (state == null ? "" : state.status()) {
+                case QaMeta.PASSED -> passed++;
+                case QaMeta.FAILED -> failed++;
+                case QaMeta.BLOCKED -> blocked++;
+                default -> notRun++;
+            }
+        }
+        Instant lastRunAt = states.stream().map(TestResultRepository.ResultState::executedAt)
+                .max(Instant::compareTo).orElseThrow();
+        return new QaSummary(passed, failed, blocked, notRun, lastRunAt);
+    }
+
+    @Transactional
+    public RecordedResult record(String testCaseId, TestResultRequest request, List<MultipartFile> files) {
+        TestCase testCase = testCases.findByIdForUpdate(testCaseId)
+                .orElseThrow(() -> new NotFoundException("This test case no longer exists."));
+        Project project = projects.require(testCase.getProjectId());
+
+        String status = request.status();
+        String notes = Text.trim(request.notes());
+        List<MultipartFile> uploads = files == null ? List.of()
+                : files.stream().filter(file -> !file.isEmpty() || hasName(file)).toList();
+        List<TestResultRequest.Link> links = request.links() == null ? List.of()
+                : request.links().stream().filter(Objects::nonNull).toList();
+        TestResultRequest.Handoff handoff = QaMeta.FAILED.equals(status) ? request.handoff() : null;
+
+        FieldErrors errors = new FieldErrors();
+        validateResult(errors, status, notes);
+        List<String> linkUrls = validateEvidence(errors, uploads, links);
+        Task linkedBug = validateHandoff(errors, handoff, project);
+        errors.throwIfAny();
+
+        TestResult previous = results.findFirstByTestCaseIdOrderByExecutedAtDesc(testCase.getId()).orElse(null);
+        boolean isRetest = previous != null && QaMeta.FAILED.equals(previous.getStatus());
+        Task bugTask = null;
+
+        if (handoff != null && "create".equals(handoff.type())) {
+            bugTask = tasks.createTask(project.getId(), new TaskRequest(handoff.title(),
+                    BugReport.describe(testCase, notes, linkUrls, uploads.size()), TaskMeta.BUG, TaskMeta.TODO,
+                    handoff.priority(), handoff.assigneeId(), null, null));
+        } else if (handoff != null) {
+            bugTask = linkedBug;
+            if (Boolean.TRUE.equals(handoff.reopen()) && QaMeta.FIX_READY_STATUSES.contains(bugTask.getStatus())) {
+                bugTask = tasks.changeStatus(bugTask, TaskMeta.TODO);
+            }
+        } else if (QaMeta.PASSED.equals(status) && isRetest && previous.getBugTaskId() != null) {
+            bugTask = tasks.require(previous.getBugTaskId());
+            if (Boolean.TRUE.equals(request.closeBug()) && !TaskMeta.DONE.equals(bugTask.getStatus())) {
+                bugTask = tasks.changeStatus(bugTask, TaskMeta.DONE);
+            }
+        }
+
+        TestResult result = new TestResult(Ids.newId("r"), testCase, status, notes,
+                bugTask == null ? null : bugTask.getId(), isRetest ? previous.getId() : null, currentUser.id(),
+                executedAfter(previous));
+        results.save(result);
+        List<EvidenceResponse> savedEvidence = saveEvidence(result.getId(), uploads, links, linkUrls);
+
+        String label = QaMeta.RESULT_LABELS.get(status).toLowerCase(Locale.ROOT);
+        activity.record(project.getId(), "test_" + status, "marked", testCase.getKey(),
+                "as " + label + (isRetest ? " on retest" : "") + (bugTask == null ? "" : " (" + bugTask.getKey() + ")"));
+
+        return new RecordedResult(TestResultResponse.from(result, savedEvidence),
+                bugTask == null ? null : TaskResponse.from(bugTask));
+    }
+
+    @Transactional(readOnly = true)
+    public EvidenceDownload download(String evidenceId) {
+        Evidence item = evidence.findById(evidenceId)
+                .filter(found -> Evidence.FILE.equals(found.getType()))
+                .orElseThrow(() -> new NotFoundException("This file no longer exists."));
+        EvidenceFile file = evidenceFiles.findById(evidenceId)
+                .orElseThrow(() -> new NotFoundException("This file no longer exists."));
+        return new EvidenceDownload(item.getName(), item.getContentType(), file.getContent());
+    }
+
+    private static void validateResult(FieldErrors errors, String status, String notes) {
+        if (status == null || !QaMeta.RESULT_LABELS.containsKey(status)) {
+            errors.add("status", "Choose a result.");
+        }
+        if (QaMeta.FAILED.equals(status) && notes.isEmpty()) {
+            errors.add(NOTES_FIELD, "Describe what happened instead of the expected result.");
+        } else if (QaMeta.BLOCKED.equals(status) && notes.isEmpty()) {
+            errors.add(NOTES_FIELD, "Describe what is blocking this test.");
+        } else if (notes.length() > NOTES_MAX) {
+            errors.add(NOTES_FIELD, "Keep this under " + NOTES_MAX + " characters (now " + notes.length() + ").");
+        }
+    }
+
+    /** Checks the files and links; returns the links' URLs as they will be stored. */
+    private static List<String> validateEvidence(FieldErrors errors, List<MultipartFile> uploads,
+            List<TestResultRequest.Link> links) {
+        if (uploads.size() + links.size() > EvidenceRules.MAX_ITEMS) {
+            errors.add("evidence", "A result can have up to " + EvidenceRules.MAX_ITEMS + " evidence items.");
+        }
+        for (int i = 0; i < uploads.size(); i++) {
+            String problem = EvidenceRules.checkFile(fileName(uploads.get(i)), uploads.get(i).getSize());
+            if (problem != null) {
+                errors.add("files." + i, problem);
+            }
+        }
+        List<String> urls = new ArrayList<>();
+        for (int i = 0; i < links.size(); i++) {
+            EvidenceRules.ParsedLink link = EvidenceRules.parseLink(Text.trim(links.get(i).url()));
+            if (link.error() != null) {
+                errors.add("links." + i + ".url", link.error());
+            }
+            urls.add(link.url());
+        }
+        return urls;
+    }
+
+    /** Checks the bug handoff of a failed result; returns the bug to link, if that is the handoff. */
+    private Task validateHandoff(FieldErrors errors, TestResultRequest.Handoff handoff, Project project) {
+        if (handoff == null) {
+            return null;
+        }
+        if ("create".equals(handoff.type())) {
+            String title = Text.trim(handoff.title());
+            if (title.isEmpty()) {
+                errors.add("handoff.title", "Enter a title for the bug.");
+            } else if (title.length() < TaskValidator.TITLE_MIN) {
+                errors.add("handoff.title", "Use at least " + TaskValidator.TITLE_MIN + " characters.");
+            } else if (title.length() > TaskValidator.TITLE_MAX) {
+                errors.add("handoff.title", "Keep the title under " + TaskValidator.TITLE_MAX + " characters (now "
+                        + title.length() + ").");
+            }
+            if (handoff.priority() == null || !TaskMeta.PRIORITIES.contains(handoff.priority())) {
+                errors.add("handoff.priority", "Choose a priority.");
+            }
+            String assigneeId = Text.trimToNull(handoff.assigneeId());
+            if (assigneeId != null && !project.hasMember(assigneeId)) {
+                errors.add("handoff.assigneeId", "Choose someone on this project.");
+            }
+            return null;
+        }
+        if ("link".equals(handoff.type())) {
+            String taskId = Text.trimToNull(handoff.taskId());
+            if (taskId == null) {
+                errors.add("handoff.taskId", "Choose the bug to link.");
+                return null;
+            }
+            Task bug = tasks.find(taskId)
+                    .filter(task -> task.getProjectId().equals(project.getId()) && TaskMeta.BUG.equals(task.getType()))
+                    .orElse(null);
+            if (bug == null) {
+                errors.add("handoff.taskId", "Choose a bug in this project.");
+            }
+            return bug;
+        }
+        errors.add("handoff.type", "Choose how to hand the failure to developers.");
+        return null;
+    }
+
+    /** Now, or just after the previous run, so a case's newest result is never ambiguous. */
+    private Instant executedAfter(TestResult previous) {
+        Instant now = time.now();
+        if (previous != null && !now.isAfter(previous.getExecutedAt())) {
+            return previous.getExecutedAt().plusMillis(1);
+        }
+        return now;
+    }
+
+    /** Files first, then links, in the order they were added. */
+    private List<EvidenceResponse> saveEvidence(String resultId, List<MultipartFile> uploads,
+            List<TestResultRequest.Link> links, List<String> linkUrls) {
+        List<Evidence> saved = new ArrayList<>();
+        int position = 0;
+        for (MultipartFile upload : uploads) {
+            String name = fileName(upload);
+            Evidence item = Evidence.file(Ids.newId("ev"), resultId, position++, name,
+                    EvidenceRules.CONTENT_TYPES.get(EvidenceRules.extension(name)), upload.getSize());
+            saved.add(evidence.save(item));
+            evidenceFiles.save(new EvidenceFile(item.getId(), bytesOf(upload)));
+        }
+        for (int i = 0; i < links.size(); i++) {
+            String url = linkUrls.get(i);
+            String name = Text.trimToNull(links.get(i).name());
+            Evidence item = Evidence.link(Ids.newId("ev"), resultId, position++,
+                    name == null ? EvidenceRules.describeLink(url) : Text.truncate(name, EvidenceRules.NAME_MAX), url);
+            saved.add(evidence.save(item));
+        }
+        return saved.stream().map(TestResultService::toResponse).toList();
+    }
+
+    private Map<String, List<EvidenceResponse>> evidenceFor(List<String> resultIds) {
+        if (resultIds.isEmpty()) {
+            return Map.of();
+        }
+        return evidence.findByResultIdInOrderByPositionAsc(resultIds).stream()
+                .collect(Collectors.groupingBy(Evidence::getResultId,
+                        Collectors.mapping(TestResultService::toResponse, Collectors.toList())));
+    }
+
+    /** A file's url is where it can be downloaded, on the address the client called. */
+    private static EvidenceResponse toResponse(Evidence item) {
+        String url = Evidence.FILE.equals(item.getType())
+                ? ServletUriComponentsBuilder.fromCurrentContextPath()
+                        .path("/api/evidence/{id}/content").buildAndExpand(item.getId()).toUriString()
+                : item.getUrl();
+        return new EvidenceResponse(item.getId(), item.getType(), item.getName(), url, item.getContentType(),
+                item.getSize());
+    }
+
+    /** The file's name without any folder some browsers include. */
+    private static String fileName(MultipartFile file) {
+        String name = Objects.requireNonNullElse(file.getOriginalFilename(), "");
+        return name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1);
+    }
+
+    private static boolean hasName(MultipartFile file) {
+        return !fileName(file).isEmpty();
+    }
+
+    private static byte[] bytesOf(MultipartFile file) {
+        try {
+            return file.getBytes();
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Could not read the uploaded file " + fileName(file), ex);
+        }
+    }
+}

@@ -2,11 +2,12 @@
 
 One workspace for development and QA teams: tasks, issues, QA, team chat and releases in one place.
 
-> **Status: Phases 1, 2, 4 and 5 done (dashboard, projects, tasks, Kanban, QA Center, Team Chat).**
-> Phase 3 (Issues & Bugs) hasn't started. There is no backend yet. Data comes from an in-memory mock
-> database in `src/mocks/`: you can create and edit projects, tasks and test cases, record test results
-> and chat, but **changes (including attached evidence files and messages) reset when you reload the
-> page**. The sidebar footer and the dashboard's "Demo data" badge say so in the UI too.
+> **Status: Phases 1, 2, 4, 5 and 6 done (dashboard, projects, tasks, Kanban, QA Center, Team Chat,
+> Spring Boot + MySQL backend).** Phase 3 (Issues & Bugs) hasn't started. The backend in [`backend/`](backend/)
+> works on its own, but **the frontend doesn't use it yet (Phase 8)**. Until then the UI's data comes from an
+> in-memory mock database in `src/mocks/`: you can create and edit projects, tasks and test cases, record
+> test results and chat, but **changes (including attached evidence files and messages) reset when you
+> reload the page**. The sidebar footer and the dashboard's "Demo data" badge say so in the UI too.
 
 ## Tech stack
 
@@ -18,8 +19,11 @@ One workspace for development and QA teams: tasks, issues, QA, team chat and rel
 | Build tool    | Vite 8 + `@vitejs/plugin-vue`           | Official Vue tooling, fast dev server                    |
 | Styling       | Plain CSS with design tokens            | No UI framework or CSS library needed                    |
 | Icons         | Inline SVG (`AppIcon.vue`)              | Paths adapted from Lucide (ISC), no icon package         |
+| Backend       | Spring Boot 4.1 on Java 21 (`backend/`) | Project standard; REST API with Spring MVC and Spring Data JPA |
+| Database      | MySQL 8.4 + Flyway migrations           | Project standard; versioned schema in `backend/src/main/resources/db/` |
 
-Runtime dependencies: `vue`, `vue-router`, `pinia`. Dev dependencies: `vite`, `@vitejs/plugin-vue`.
+Frontend runtime dependencies: `vue`, `vue-router`, `pinia`. Dev dependencies: `vite`, `@vitejs/plugin-vue`.
+The backend's dependencies are in `backend/pom.xml`.
 
 ## Getting started
 
@@ -34,6 +38,28 @@ npm run preview   # serve the production build locally
 
 There are no lint or test scripts yet; `npm run build` is the compile check. ESLint and
 Vitest are planned for Phase 9 (or earlier if you want them sooner).
+
+## What Phase 6 adds
+
+The **backend** in [`backend/`](backend/): a Spring Boot 4.1 REST API (Java 21) that stores everything in
+MySQL 8.4, with Flyway migrations. Setup, settings and the full API reference are in
+[`backend/README.md`](backend/README.md). In short: create a `devflow` database, then run
+`./mvnw spring-boot:run` in `backend/` (only a JDK 21 is needed; the Maven Wrapper downloads Maven).
+
+- **Every endpoint the frontend services list** (projects, tasks, the current sprint, activity, QA summary,
+  test cases, results, Team Chat, notifications), returning the same JSON shapes as `src/services/` do today.
+  A check script compared all of them field by field against the mock services on the same data.
+- **The mock database's jobs, done on the server and saved:** task and test case keys (WEB-153, TC-343),
+  timestamps, activity entries, the QA bug handoff (create, link, reopen or close the bug in the same
+  transaction as the result), @mention detection, notifications and per-user read markers.
+- **Evidence files are stored** in MySQL and downloaded from the API. Their type comes from the file
+  extension, and downloads are served so an uploaded file can never run as a page of the site.
+- **The same validation as the forms**, with the same messages, returned as `{ fieldName: message }`.
+- **Demo data:** the same people, projects, tasks, test runs and chat as `src/mocks/`, loaded on the first start.
+- **Tests:** unit tests (`./mvnw test`) and integration tests on MySQL (`./mvnw verify`).
+
+Not in Phase 6: sign-in and permissions (Phase 7: until then every request acts as Alex Rivera, so the API
+only listens on 127.0.0.1), connecting the frontend and real-time updates (Phase 8), deleting records.
 
 ## What Phase 5 adds
 
@@ -83,7 +109,8 @@ archiving channels, notification preferences, @channel/@here.
 
 Not in Phase 4: deleting or reordering test cases or steps, test runs/cycles (a case's state is its newest
 result), handing off an existing failed result without running the test again, editing or deleting results,
-QA roles and permissions (Phase 7), storing evidence files (they live in browser memory until Phase 6).
+QA roles and permissions (Phase 7), storing evidence files (they live in browser memory until the UI uses
+the backend in Phase 8; the backend stores them since Phase 6).
 
 ## What Phase 2 adds
 
@@ -115,6 +142,9 @@ backlog), manual ordering inside a column, moving tasks between projects, saving
   status); current sprint; project activity feed; loading, empty and error states.
 
 ## Folder structure
+
+The frontend is below. The backend lives in `backend/` (Maven project; its layout is in
+[`backend/README.md`](backend/README.md#code-layout)).
 
 ```
 src/
@@ -159,7 +189,7 @@ src/
     dates.js            Date parsing/formatting with Intl (no date library)
     dashboardMetrics.js Pure functions: counts, pass rate, sprint progress, task lists
     taskFilters.js      Pure functions: filter tasks, group them into board columns
-    taskValidation.js   Task form rules (mirrored by the backend later)
+    taskValidation.js   Task form rules (mirrored by the backend's TaskValidator)
     projectValidation.js Project form rules, key suggestion, color palette
     qaMetrics.js        Pure functions: a test case's state, retest readiness, QA summary, filters, suites
     chatMessages.js     Conversation keys, @mention detection and suggestions, message pieces, day grouping
@@ -197,7 +227,9 @@ export function fetchProjectDashboard(projectId) {
 ```
 
 Keep the function names and return shapes, swap the body for HTTP calls, then delete `src/mocks/`.
-`mockDatabase.js` also does the jobs the backend will own: generating IDs and task keys
+The API that replaces them exists since Phase 6: see the endpoint table and the "Notes for Phase 8" in
+[`backend/README.md`](backend/README.md) (for example, "no sprint" is a 204 response to map to `null`).
+`mockDatabase.js` also does the jobs the backend now owns: generating IDs and task keys
 (WEB-153) and test case keys (TC-343), timestamps, activity entries, rejecting duplicate project keys,
 and the QA handoff (creating, reopening or closing the bug in the same step as saving a result, and
 writing the bug description). For Team Chat it works out who a message mentions, creates notifications
@@ -257,7 +289,7 @@ turns each row into a stacked card (explicit ARIA table roles keep it readable b
 | 3     | Issues and bug tracking                                       | Not started |
 | 4     | QA center: test cases, results, failed-test handoff, retests  | Done        |
 | 5     | Chat, channels, mentions, notifications                       | Done        |
-| 6     | Spring Boot + MySQL backend, REST API                         | Not started |
+| 6     | Spring Boot + MySQL backend, REST API                         | Done        |
 | 7     | Authentication, roles and permissions, protected routes       | Not started |
 | 8     | Connect frontend to backend, real-time updates                | Not started |
 | 9     | Releases, Git integrations, activity history, tests, deploy   | Not started |

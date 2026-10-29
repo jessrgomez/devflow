@@ -1,0 +1,39 @@
+package com.devflow.notification;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.persistence.Column;
+import jakarta.persistence.Embeddable;
+
+/**
+ * What a notification opens (see src/utils/notifications.js):
+ *   { type: 'message', conversationType: 'channel', conversationId, channelName, messageId }
+ *   { type: 'message', conversationType: 'ticket', conversationId, taskKey, messageId }
+ *   { type: 'task', taskKey }
+ *   { type: 'test_case', caseKey }
+ * Fields that don't apply are left out of the JSON.
+ */
+@Embeddable
+@JsonInclude(JsonInclude.Include.NON_NULL)
+public record NotificationSubject(
+        @Column(name = "subject_type") String type,
+        @Column(name = "subject_conversation_type") String conversationType,
+        @Column(name = "subject_conversation_id") String conversationId,
+        @Column(name = "subject_channel_name") String channelName,
+        @Column(name = "subject_task_key") String taskKey,
+        @Column(name = "subject_message_id") String messageId,
+        @Column(name = "subject_case_key") String caseKey) {
+
+    public static final String MESSAGE = "message";
+
+    public static NotificationSubject channelMessage(String channelId, String channelName, String messageId) {
+        return new NotificationSubject(MESSAGE, "channel", channelId, channelName, null, messageId, null);
+    }
+
+    public static NotificationSubject ticketMessage(String taskId, String taskKey, String messageId) {
+        return new NotificationSubject(MESSAGE, "ticket", taskId, null, taskKey, messageId, null);
+    }
+
+    public static NotificationSubject task(String taskKey) {
+        return new NotificationSubject("task", null, null, null, taskKey, null, null);
+    }
+}
