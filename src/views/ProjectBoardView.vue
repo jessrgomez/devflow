@@ -8,6 +8,7 @@ import { useRoute } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import AvatarStack from '@/components/base/AvatarStack.vue'
 import PageHeader from '@/components/base/PageHeader.vue'
+import ReadOnlyNotice from '@/components/base/ReadOnlyNotice.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import ProjectFormDialog from '@/components/projects/ProjectFormDialog.vue'
 import KanbanBoard from '@/components/tasks/KanbanBoard.vue'
@@ -17,13 +18,16 @@ import TaskFormDialog from '@/components/tasks/TaskFormDialog.vue'
 import { useTaskBoardActions } from '@/composables/useTaskBoardActions.js'
 import { useTaskFilters } from '@/composables/useTaskFilters.js'
 import { useTaskList } from '@/composables/useTaskList.js'
+import { PERMISSIONS } from '@/constants/roles.js'
 import { fetchProjectTasks } from '@/services/taskService.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { filterTasks } from '@/utils/taskFilters.js'
 
 const route = useRoute()
 const workspace = useWorkspaceStore()
+const auth = useAuthStore()
 const toast = useToastStore()
 
 const project = computed(() => workspace.findProjectByKey(route.params.projectKey))
@@ -77,6 +81,12 @@ const assigneeOptions = computed(() => [
     .map((user) => ({ value: user.id, label: user.name })),
 ])
 
+// ---------- What this person may change (the API enforces the same rules) ----------
+const canManageProjects = computed(() => auth.can(PERMISSIONS.MANAGE_PROJECTS))
+const canWork = computed(() => auth.canWorkIn(project.value))
+const readOnlyReason = computed(() => (canWork.value ? '' : auth.whyReadOnly()))
+const canMoveTask = () => canWork.value
+
 // ---------- Edit project (name, color, members) ----------
 const projectDialog = reactive({ open: false })
 
@@ -123,11 +133,12 @@ async function saveProject(values) {
         <template #subtitle>{{ project.description || 'No description yet.' }}</template>
         <template #actions>
           <AvatarStack :users="members" :size="30" class="board-page__members" />
-          <button type="button" class="btn btn--secondary" @click="projectDialog.open = true">
+          <button v-if="canManageProjects" type="button" class="btn btn--secondary" @click="projectDialog.open = true">
             <AppIcon name="pencil" :size="14" />
             Edit project
           </button>
           <button
+            v-if="canWork"
             type="button"
             class="btn btn--primary"
             :disabled="isBoardLoading || board.status.value === 'error'"
@@ -138,6 +149,8 @@ async function saveProject(values) {
           </button>
         </template>
       </PageHeader>
+
+      <ReadOnlyNotice v-if="readOnlyReason" :message="readOnlyReason" />
 
       <StateMessage
         v-if="board.status.value === 'error'"
@@ -165,10 +178,10 @@ async function saveProject(values) {
           v-if="!isBoardLoading && board.tasks.value.length === 0"
           icon="kanban"
           title="No tasks in this project yet"
-          description="Create the first task to start the board."
+          :description="canWork ? 'Create the first task to start the board.' : 'Tasks will show up here once the team adds them.'"
           class="board-page__state"
         >
-          <button type="button" class="btn btn--primary btn--sm" @click="actions.openCreateTask">
+          <button v-if="canWork" type="button" class="btn btn--primary btn--sm" @click="actions.openCreateTask">
             <AppIcon name="plus" :size="14" />
             Create a task
           </button>
@@ -190,9 +203,10 @@ async function saveProject(values) {
           :users-by-id="workspace.usersById"
           :task-link="actions.taskLink"
           :loading="isBoardLoading"
+          :can-move="canMoveTask"
           @move-task="actions.changeStatus"
         />
-        <p v-if="!isBoardLoading && visibleTasks.length" class="board-page__hint">
+        <p v-if="!isBoardLoading && visibleTasks.length && canWork" class="board-page__hint">
           Drag cards between columns, or open a task to change its status.
         </p>
       </template>
@@ -205,6 +219,7 @@ async function saveProject(values) {
         :users-by-id="workspace.usersById"
         :saving-status="actions.savingStatusTaskId.value === actions.openTask.value?.id"
         :feedback="actions.detailsFeedback.value"
+        :read-only-reason="readOnlyReason"
         @close="actions.closeTaskDetails"
         @edit="actions.openEditTask"
         @change-status="actions.changeStatus"

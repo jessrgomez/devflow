@@ -17,6 +17,8 @@ const props = defineProps({
   /** conversationKey() of the open conversation. */
   activeKey: { type: String, default: null },
   loading: { type: Boolean, default: false },
+  /** Shows the "New channel" button (people who can work in this project). */
+  canCreateChannel: { type: Boolean, default: true },
 })
 
 const emit = defineEmits(['create-channel'])
@@ -35,6 +37,7 @@ function unreadLabel(item) {
       <div class="chat-nav__heading">
         <h2 id="chat-nav-channels">Channels</h2>
         <button
+          v-if="canCreateChannel"
           type="button"
           class="icon-btn chat-nav__add"
           aria-label="New channel"

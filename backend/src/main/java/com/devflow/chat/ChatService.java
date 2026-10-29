@@ -1,6 +1,7 @@
 package com.devflow.chat;
 
 import com.devflow.activity.ActivityService;
+import com.devflow.auth.AccessPolicy;
 import com.devflow.chat.ChatResponses.ChannelResponse;
 import com.devflow.chat.ChatResponses.ChannelSummaryResponse;
 import com.devflow.chat.ChatResponses.ConversationResponse;
@@ -9,7 +10,6 @@ import com.devflow.chat.ChatResponses.MessageResponse;
 import com.devflow.chat.ChatResponses.PostedMessageResponse;
 import com.devflow.chat.ChatResponses.ReadResponse;
 import com.devflow.common.CurrentUser;
-import com.devflow.common.ForbiddenException;
 import com.devflow.common.Ids;
 import com.devflow.common.NotFoundException;
 import com.devflow.common.Text;
@@ -68,10 +68,11 @@ public class ChatService {
     private final NotificationService notifications;
     private final CurrentUser currentUser;
     private final TimeSource time;
+    private final AccessPolicy access;
 
     public ChatService(ChannelRepository channels, MessageRepository messages, ReadMarkerRepository readMarkers,
             ProjectService projects, TaskService tasks, UserRepository users, ActivityService activity,
-            NotificationService notifications, CurrentUser currentUser, TimeSource time) {
+            NotificationService notifications, CurrentUser currentUser, TimeSource time, AccessPolicy access) {
         this.channels = channels;
         this.messages = messages;
         this.readMarkers = readMarkers;
@@ -82,6 +83,7 @@ public class ChatService {
         this.notifications = notifications;
         this.currentUser = currentUser;
         this.time = time;
+        this.access = access;
     }
 
     /** The project's channels, oldest first, with your unread counts. */
@@ -130,9 +132,7 @@ public class ChatService {
     public PostedMessageResponse post(Conversation conversation, String text) {
         ConversationInfo info = find(conversation);
         Project project = projects.require(info.projectId());
-        if (!project.hasMember(currentUser.id())) {
-            throw new ForbiddenException("Only members of this project can post here.");
-        }
+        access.requireWorkIn(project, "Only members of this project can post here.");
         String body = Text.trim(text);
         if (body.isEmpty()) {
             throw ValidationException.of("body", "Write a message first.");
@@ -184,7 +184,7 @@ public class ChatService {
 
     @Transactional
     public ChannelResponse createChannel(String projectId, String rawName, String rawDescription) {
-        projects.requireForUpdate(projectId);
+        access.requireWorkIn(projects.requireForUpdate(projectId), "Only members of this project can add channels.");
         String name = Text.trim(rawName);
         String description = Text.trim(rawDescription);
         List<String> existingNames = channels.findByProjectIdOrderByCreatedAtAsc(projectId).stream()

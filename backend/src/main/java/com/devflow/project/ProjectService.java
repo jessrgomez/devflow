@@ -1,5 +1,6 @@
 package com.devflow.project;
 
+import com.devflow.auth.AccessPolicy;
 import com.devflow.common.NotFoundException;
 import com.devflow.common.PatchBody;
 import com.devflow.common.Text;
@@ -25,11 +26,14 @@ public class ProjectService {
     private final ProjectRepository projects;
     private final UserRepository users;
     private final TaskRepository tasks;
+    private final AccessPolicy access;
 
-    public ProjectService(ProjectRepository projects, UserRepository users, TaskRepository tasks) {
+    public ProjectService(ProjectRepository projects, UserRepository users, TaskRepository tasks,
+            AccessPolicy access) {
         this.projects = projects;
         this.users = users;
         this.tasks = tasks;
+        this.access = access;
     }
 
     /** The project, or a 404. For the services that work inside a project. */
@@ -78,6 +82,7 @@ public class ProjectService {
 
     @Transactional
     public ProjectResponse create(ProjectRequest request) {
+        access.requireManageProjects();
         ProjectValidator.Values values = new ProjectValidator.Values(Text.trim(request.name()),
                 Objects.requireNonNullElse(request.key(), ""), Text.trim(request.description()), request.color(),
                 distinct(request.memberIds()));
@@ -91,6 +96,7 @@ public class ProjectService {
     /** Changes any of name, description, color, memberIds. The key can't change: every task key is built from it. */
     @Transactional
     public ProjectResponse update(String projectId, PatchBody changes) {
+        access.requireManageProjects();
         Project project = require(projectId);
         String key = changes.string("key", project.getKey());
         if (!project.getKey().equals(key)) {

@@ -1,22 +1,72 @@
 package com.devflow.common;
 
+import com.devflow.auth.Permission;
+import com.devflow.auth.Role;
+import com.devflow.user.User;
+import com.devflow.user.UserRepository;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
 
 /**
- * The signed-in user. Until Phase 7 adds sign-in, every request acts as the
- * user configured in devflow.current-user-id (u-1, Alex Rivera, in the demo data).
- * Phase 7 replaces this with the authenticated user; callers don't change.
+ * The signed-in user of the current request. The session holds only the user's
+ * ID; the account itself (role, active) is read from the database on every
+ * request by ActiveAccountFilter, so a role change applies immediately.
  */
 @Component
 public class CurrentUser {
 
-    private final String id;
+    /** Request attribute where ActiveAccountFilter leaves the signed-in account. */
+    public static final String REQUEST_ATTRIBUTE = CurrentUser.class.getName() + ".account";
 
-    public CurrentUser(DevflowProperties properties) {
-        this.id = properties.currentUserId();
+    private final UserRepository users;
+
+    public CurrentUser(UserRepository users) {
+        this.users = users;
     }
 
+    public boolean isSignedIn() {
+        return signedInUserId() != null;
+    }
+
+    /** The signed-in user's ID, or a 401 when nobody is signed in. */
     public String id() {
-        return id;
+        String userId = signedInUserId();
+        if (userId == null) {
+            throw new UnauthorizedException("Sign in to continue.");
+        }
+        return userId;
+    }
+
+    private static String signedInUserId() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication instanceof UsernamePasswordAuthenticationToken token && token.isAuthenticated()
+                && token.getPrincipal() instanceof String userId) {
+            return userId;
+        }
+        return null;
+    }
+
+    /** The signed-in user's account. */
+    public User user() {
+        String id = id();
+        RequestAttributes request = RequestContextHolder.getRequestAttributes();
+        if (request != null
+                && request.getAttribute(REQUEST_ATTRIBUTE, RequestAttributes.SCOPE_REQUEST) instanceof User account
+                && account.getId().equals(id)) {
+            return account;
+        }
+        return users.findById(id).orElseThrow(() -> new UnauthorizedException("Sign in to continue."));
+    }
+
+    public Role role() {
+        return user().getRole();
+    }
+
+    public boolean can(Permission permission) {
+        return role().has(permission);
     }
 }

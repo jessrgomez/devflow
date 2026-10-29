@@ -15,6 +15,8 @@ const props = defineProps({
   projectsById: { type: Object, default: null },
   taskLink: { type: Function, required: true },
   loading: { type: Boolean, default: false },
+  /** (task) => boolean: may this person change the task's status? Others can't be dragged. */
+  canMove: { type: Function, default: () => true },
 })
 
 const emit = defineEmits(['move-task'])
@@ -25,7 +27,7 @@ const columns = computed(() => groupTasksByStatus(props.tasks))
 function handleDrop(statusKey) {
   const task = draggingTask.value
   draggingTask.value = null
-  if (task && task.status !== statusKey) emit('move-task', { task, status: statusKey })
+  if (task && task.status !== statusKey && props.canMove(task)) emit('move-task', { task, status: statusKey })
 }
 </script>
 
@@ -46,6 +48,7 @@ function handleDrop(statusKey) {
       :projects-by-id="projectsById"
       :task-link="taskLink"
       :dragging-task="draggingTask"
+      :can-move="canMove"
       @dragstart="draggingTask = $event"
       @dragend="draggingTask = null"
       @drop="handleDrop"

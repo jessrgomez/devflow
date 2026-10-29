@@ -49,6 +49,17 @@ public class PatchBody {
         throw wrongType(field);
     }
 
+    /** A true/false field; null isn't allowed (there's nothing to clear). */
+    public boolean bool(String field, boolean fallback) {
+        if (!has(field)) {
+            return fallback;
+        }
+        if (fields.get(field) instanceof Boolean value) {
+            return value;
+        }
+        throw wrongType(field);
+    }
+
     public List<String> stringList(String field, List<String> fallback) {
         return list(field, fallback, item -> {
             if (item instanceof String text) {

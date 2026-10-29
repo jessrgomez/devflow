@@ -6,12 +6,18 @@ import StateMessage from '@/components/base/StateMessage.vue'
 import ProjectCard from '@/components/projects/ProjectCard.vue'
 import ProjectFormDialog from '@/components/projects/ProjectFormDialog.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
+import { PERMISSIONS } from '@/constants/roles.js'
 import { fetchProjectStats } from '@/services/projectService.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 
 const workspace = useWorkspaceStore()
 const toast = useToastStore()
+const auth = useAuthStore()
+
+// Creating and editing projects is for managers and admins (the API checks the same).
+const canManageProjects = computed(() => auth.can(PERMISSIONS.MANAGE_PROJECTS))
 
 const { data: stats, status, error, reload } = useAsyncData('all-projects', () => fetchProjectStats())
 
@@ -54,7 +60,7 @@ async function saveProject(values) {
   <div class="projects-page">
     <PageHeader title="Projects" subtitle="Every project in the workspace, with its team and progress.">
       <template #actions>
-        <button type="button" class="btn btn--primary" :disabled="isLoading" @click="openCreateDialog">
+        <button v-if="canManageProjects" type="button" class="btn btn--primary" :disabled="isLoading" @click="openCreateDialog">
           <AppIcon name="plus" :size="16" />
           New project
         </button>
@@ -84,10 +90,10 @@ async function saveProject(values) {
       v-else-if="workspace.projects.length === 0"
       icon="folder"
       title="No projects yet"
-      description="Create a project to start planning tasks with your team."
+      :description="canManageProjects ? 'Create a project to start planning tasks with your team.' : 'A manager or admin can create the first project.'"
       class="projects-page__state"
     >
-      <button type="button" class="btn btn--primary btn--sm" @click="openCreateDialog">
+      <button v-if="canManageProjects" type="button" class="btn btn--primary btn--sm" @click="openCreateDialog">
         <AppIcon name="plus" :size="14" />
         Create a project
       </button>
@@ -100,6 +106,7 @@ async function saveProject(values) {
         :project="project"
         :stats="statsByProjectId[project.id] ?? null"
         :members="membersOf(project)"
+        :editable="canManageProjects"
         @edit="openEditDialog"
       />
     </div>

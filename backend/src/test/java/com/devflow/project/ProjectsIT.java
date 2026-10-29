@@ -12,6 +12,7 @@ class ProjectsIT extends ApiIntegrationTest {
 
     @Test
     void createsAProjectWithAnIdFromItsKey() throws Exception {
+        actAs(MANAGER);
         postJson("/api/projects", """
                 {"name": " Billing ", "key": "BIL", "description": " Invoices ", "color": "#c11574",
                  "memberIds": ["u-2", "u-1", "u-2"]}""")
@@ -28,6 +29,7 @@ class ProjectsIT extends ApiIntegrationTest {
 
     @Test
     void rejectsInvalidProjectsWithTheFormsMessages() throws Exception {
+        actAs(MANAGER);
         postJson("/api/projects", """
                 {"name": "customer portal", "key": "WEB", "description": "", "color": "red", "memberIds": []}""")
                 .andExpect(status().isBadRequest())
@@ -46,6 +48,7 @@ class ProjectsIT extends ApiIntegrationTest {
 
     @Test
     void updatesFieldsAndMemberOrderButNotTheKey() throws Exception {
+        actAs(MANAGER);
         patchJson("/api/projects/p-pay", """
                 {"name": "Payments Platform", "key": "PAY", "memberIds": ["u-5", "u-3", "u-2", "u-1"]}""")
                 .andExpect(status().isOk())

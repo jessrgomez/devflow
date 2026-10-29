@@ -25,7 +25,7 @@ import {
   mockDb,
   readMarkerFor,
 } from '@/mocks/mockDatabase.js'
-import { MOCK_CURRENT_USER_ID } from '@/mocks/users.js'
+import { getMockCurrentUserId } from '@/mocks/users.js'
 
 const oldestFirst = (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)
 
@@ -40,13 +40,13 @@ function summarize(conversation) {
   const messages = messagesIn(conversation)
   const lastReadMs = Date.parse(readMarkerFor(conversation) ?? '') || 0
   const unread = messages.filter(
-    (message) => message.authorId !== MOCK_CURRENT_USER_ID && Date.parse(message.createdAt) > lastReadMs,
+    (message) => message.authorId !== getMockCurrentUserId() && Date.parse(message.createdAt) > lastReadMs,
   )
   return {
     messageCount: messages.length,
     lastMessageAt: messages.at(-1)?.createdAt ?? null,
     unreadCount: unread.length,
-    unreadMentionCount: unread.filter((message) => message.mentionIds.includes(MOCK_CURRENT_USER_ID)).length,
+    unreadMentionCount: unread.filter((message) => message.mentionIds.includes(getMockCurrentUserId())).length,
   }
 }
 

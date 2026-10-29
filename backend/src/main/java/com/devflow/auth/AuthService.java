@@ -1,0 +1,111 @@
+package com.devflow.auth;
+
+import com.devflow.common.CurrentUser;
+import com.devflow.common.FieldErrors;
+import com.devflow.common.Text;
+import com.devflow.common.TimeSource;
+import com.devflow.common.UnauthorizedException;
+import com.devflow.user.User;
+import com.devflow.user.UserRepository;
+import java.util.Locale;
+import java.util.Objects;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Checking passwords: signing in and changing your own password. */
+@Service
+public class AuthService {
+
+    /** The same answer for an unknown email, a wrong password and a deactivated account. */
+    static final String WRONG_CREDENTIALS = "The email or password is incorrect.";
+
+    private final UserRepository users;
+    private final PasswordEncoder passwordEncoder;
+    private final LoginThrottle throttle;
+    private final CurrentUser currentUser;
+    private final TimeSource time;
+
+    /** Compared against when there is no real hash, so an unknown email takes as long as a wrong password. */
+    private final String timingDummyHash;
+
+    public AuthService(UserRepository users, PasswordEncoder passwordEncoder, LoginThrottle throttle,
+            CurrentUser currentUser, TimeSource time) {
+        this.users = users;
+        this.passwordEncoder = passwordEncoder;
+        this.throttle = throttle;
+        this.currentUser = currentUser;
+        this.time = time;
+        this.timingDummyHash = passwordEncoder.encode("devflow-timing-dummy");
+    }
+
+    /** The current session: signed in (with the account) or not. */
+    @Transactional(readOnly = true)
+    public SessionResponse currentSession() {
+        return currentUser.isSignedIn() ? SessionResponse.signedIn(currentUser.user()) : SessionResponse.signedOut();
+    }
+
+    @Transactional(readOnly = true)
+    public SessionResponse sessionFor(String userId) {
+        return users.findById(userId).map(SessionResponse::signedIn).orElseGet(SessionResponse::signedOut);
+    }
+
+    /** Checks an email and password and returns the user's ID; 400, 401 or 429 otherwise. */
+    @Transactional(readOnly = true)
+    public String authenticate(AuthRequests.Login request) {
+        String email = Text.trim(request.email());
+        String password = Objects.requireNonNullElse(request.password(), "");
+        FieldErrors errors = new FieldErrors();
+        if (email.isEmpty()) {
+            errors.add("email", "Enter your email address.");
+        }
+        if (password.isEmpty()) {
+            errors.add("password", "Enter your password.");
+        }
+        errors.throwIfAny();
+
+        String throttleKey = "login:" + email.toLowerCase(Locale.ROOT);
+        throttle.check(throttleKey);
+        User user = users.findByEmailIgnoreCase(email).orElse(null);
+        if (!passwordMatches(user, password) || !user.isActive()) {
+            throttle.recordFailure(throttleKey);
+            throw new UnauthorizedException(WRONG_CREDENTIALS);
+        }
+        throttle.reset(throttleKey);
+        return user.getId();
+    }
+
+    /** Changes the signed-in user's password. Their other sessions are signed out (see ActiveAccountFilter). */
+    @Transactional
+    public void changePassword(AuthRequests.PasswordChange request) {
+        User user = users.findById(currentUser.id()).orElseThrow(() -> new UnauthorizedException("Sign in to continue."));
+        String current = Objects.requireNonNullElse(request.currentPassword(), "");
+        String next = Objects.requireNonNullElse(request.newPassword(), "");
+        String throttleKey = "password-change:" + user.getId();
+        throttle.check(throttleKey);
+
+        FieldErrors errors = new FieldErrors();
+        if (current.isEmpty()) {
+            errors.add("currentPassword", "Enter your current password.");
+        } else if (!passwordMatches(user, current)) {
+            throttle.recordFailure(throttleKey);
+            errors.add("currentPassword", "That isn't your current password.");
+        }
+        PasswordRules.check(errors, "newPassword", next, user.getEmail());
+        if (errors.isEmpty() && next.equals(current)) {
+            errors.add("newPassword", "Choose a password that's different from your current one.");
+        }
+        errors.throwIfAny();
+
+        throttle.reset(throttleKey);
+        user.setPassword(passwordEncoder.encode(next), time.now());
+    }
+
+    private boolean passwordMatches(User user, String password) {
+        if (user == null || user.getPasswordHash() == null || PasswordRules.tooManyBytes(password)) {
+            passwordEncoder.matches("devflow-timing-dummy", timingDummyHash);
+            return false;
+        }
+        return passwordEncoder.matches(password, user.getPasswordHash());
+    }
+}

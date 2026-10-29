@@ -94,14 +94,25 @@ export const MODULES = [
     planned: ['Release checklists', 'Deployment history', 'Git provider integration'],
   },
   {
+    // Only shown to admins (see `permission`); the route is protected the same way.
+    name: 'team',
+    path: '/team',
+    label: 'Team & roles',
+    icon: 'shield',
+    section: 'footer',
+    phase: 7,
+    available: true,
+    permission: 'users:manage',
+  },
+  {
     name: 'settings',
     path: '/settings',
     label: 'Settings',
     icon: 'settings',
     section: 'footer',
     phase: null,
-    summary: 'Personal preferences and workspace settings, including roles and permissions.',
-    planned: ['Profile', 'Notification preferences', 'Roles and permissions (Phase 7)'],
+    summary: 'Personal preferences and workspace settings.',
+    planned: ['Profile', 'Notification preferences', 'Workspace settings'],
   },
 ]
 

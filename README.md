@@ -2,12 +2,12 @@
 
 One workspace for development and QA teams: tasks, issues, QA, team chat and releases in one place.
 
-> **Status: Phases 1, 2, 4, 5 and 6 done (dashboard, projects, tasks, Kanban, QA Center, Team Chat,
-> Spring Boot + MySQL backend).** Phase 3 (Issues & Bugs) hasn't started. The backend in [`backend/`](backend/)
-> works on its own, but **the frontend doesn't use it yet (Phase 8)**. Until then the UI's data comes from an
-> in-memory mock database in `src/mocks/`: you can create and edit projects, tasks and test cases, record
-> test results and chat, but **changes (including attached evidence files and messages) reset when you
-> reload the page**. The sidebar footer and the dashboard's "Demo data" badge say so in the UI too.
+> **Status: Phases 1, 2, 4, 5, 6 and 7 done (dashboard, projects, tasks, Kanban, QA Center, Team Chat,
+> Spring Boot + MySQL backend, sign-in and roles).** Phase 3 (Issues & Bugs) hasn't started.
+> **Sign-in and accounts use the real API** in [`backend/`](backend/), so the backend must be running.
+> Projects, tasks, QA and chat still come from an in-memory mock database in `src/mocks/` until Phase 8:
+> **those changes reset when you reload the page**. The sidebar footer and the dashboard's "Demo data"
+> badge say so in the UI too.
 
 ## Tech stack
 
@@ -36,8 +36,39 @@ npm run build     # production build into dist/
 npm run preview   # serve the production build locally
 ```
 
+Since Phase 7 you sign in, so **start the backend first** (MySQL, then `mvnw spring-boot:run` in `backend/`,
+see [`backend/README.md`](backend/README.md)). The dev server passes every `/api` request to it
+(`http://127.0.0.1:8080`, or set `DEVFLOW_API_URL`). In development the sign-in page lists the demo accounts;
+all of them use the password `DevFlow-demo-2026`.
+
 There are no lint or test scripts yet; `npm run build` is the compile check. ESLint and
 Vitest are planned for Phase 9 (or earlier if you want them sooner).
+
+## What Phase 7 adds
+
+**Sign-in, roles and protected pages**, enforced by the API and reflected in the UI.
+
+- **Sign-in page** (`/login`). Every other page needs a signed-in session; you're sent to sign-in and brought
+  back to the page you asked for afterwards (only pages of this app: a `?redirect=` to another site is ignored).
+- **Server-side sessions**: the browser only holds an `HttpOnly`, `SameSite=Lax` session cookie that scripts
+  can't read. Every change also needs a CSRF token (the `XSRF-TOKEN` cookie copied into the `X-XSRF-TOKEN`
+  header by `src/services/http.js`). Signing in issues a new session ID and a new token.
+- **Passwords** are stored only as salted BCrypt hashes. 10 to 64 characters, not your email. After 5 wrong
+  passwords for an email, sign-in for it pauses for 15 minutes. Wrong email, wrong password and deactivated
+  account all get the same answer, so the form doesn't reveal who has an account.
+- **Four roles** (`src/constants/roles.js`): **admin** (everything, including people and roles), **manager**
+  (creates and edits projects, works in every project), **member** (works in the projects they belong to),
+  **viewer** (read-only). The API checks every change; the UI hides or disables what your role can't do and
+  shows a "View only" note explaining why.
+- **Team & roles** (`/team`, admins only): add people with a temporary password, change roles, deactivate and
+  reactivate, reset passwords. There is always at least one active admin.
+- **Your account** (user menu): see your role, change your password, sign out.
+- **Sessions end at once** when someone is deactivated, has their password reset, or changes it on another
+  device; the app notices on the next navigation or API call and asks you to sign in again.
+
+Not in Phase 7: connecting projects, tasks, QA and chat to the API (Phase 8: until then their changes are
+made in the browser's mock data, where only the UI applies the role rules), "forgot password" emails,
+two-factor sign-in, and per-project roles (a role applies to the whole workspace).
 
 ## What Phase 6 adds
 
@@ -58,8 +89,8 @@ MySQL 8.4, with Flyway migrations. Setup, settings and the full API reference ar
 - **Demo data:** the same people, projects, tasks, test runs and chat as `src/mocks/`, loaded on the first start.
 - **Tests:** unit tests (`./mvnw test`) and integration tests on MySQL (`./mvnw verify`).
 
-Not in Phase 6: sign-in and permissions (Phase 7: until then every request acts as Alex Rivera, so the API
-only listens on 127.0.0.1), connecting the frontend and real-time updates (Phase 8), deleting records.
+Not in Phase 6: sign-in and permissions (added in Phase 7), connecting the frontend and real-time updates
+(Phase 8), deleting records.
 
 ## What Phase 5 adds
 
@@ -290,7 +321,7 @@ turns each row into a stacked card (explicit ARIA table roles keep it readable b
 | 4     | QA center: test cases, results, failed-test handoff, retests  | Done        |
 | 5     | Chat, channels, mentions, notifications                       | Done        |
 | 6     | Spring Boot + MySQL backend, REST API                         | Done        |
-| 7     | Authentication, roles and permissions, protected routes       | Not started |
+| 7     | Authentication, roles and permissions, protected routes       | Done        |
 | 8     | Connect frontend to backend, real-time updates                | Not started |
 | 9     | Releases, Git integrations, activity history, tests, deploy   | Not started |
 

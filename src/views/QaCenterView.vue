@@ -10,6 +10,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BasePanel from '@/components/base/BasePanel.vue'
 import PageHeader from '@/components/base/PageHeader.vue'
+import ReadOnlyNotice from '@/components/base/ReadOnlyNotice.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import StatCard from '@/components/dashboard/StatCard.vue'
 import TestCaseDetailsDrawer from '@/components/qa/TestCaseDetailsDrawer.vue'
@@ -20,6 +21,7 @@ import TestResultFormDialog from '@/components/qa/TestResultFormDialog.vue'
 import { useProjectQa } from '@/composables/useProjectQa.js'
 import { useTaskFilters } from '@/composables/useTaskFilters.js'
 import { RESULT_FILTERS, getResultMeta } from '@/constants/qaMeta.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { computeQaSummary } from '@/utils/dashboardMetrics.js'
@@ -40,6 +42,11 @@ const toast = useToastStore()
 
 // ---------- Project (from the URL) ----------
 const project = computed(() => workspace.findProjectByKey(route.params.projectKey))
+
+// Writing test cases and recording results needs work access to the project (the API checks the same).
+const auth = useAuthStore()
+const canWork = computed(() => auth.canWorkIn(project.value))
+const readOnlyReason = computed(() => (canWork.value ? '' : auth.whyReadOnly()))
 const isWorkspaceLoading = computed(() => workspace.status === 'idle' || workspace.status === 'loading')
 const hasNoProjects = computed(() => workspace.status === 'ready' && workspace.projects.length === 0)
 const projectNotFound = computed(
@@ -275,6 +282,7 @@ async function submitResult(payload) {
         </template>
         <template #actions>
           <button
+            v-if="canWork"
             type="button"
             class="btn btn--primary"
             :disabled="isLoading || qa.status.value === 'error'"
@@ -285,6 +293,8 @@ async function submitResult(payload) {
           </button>
         </template>
       </PageHeader>
+
+      <ReadOnlyNotice v-if="readOnlyReason" :message="readOnlyReason" />
 
       <StateMessage
         v-if="qa.status.value === 'error'"
@@ -308,7 +318,7 @@ async function submitResult(payload) {
           description="Write the first test case: the steps to run and what should happen. Then record results as you test."
           class="qa-page__state"
         >
-          <button type="button" class="btn btn--primary btn--sm" @click="openCreateCase">
+          <button v-if="canWork" type="button" class="btn btn--primary btn--sm" @click="openCreateCase">
             <AppIcon name="plus" :size="14" />
             Create a test case
           </button>
@@ -343,6 +353,7 @@ async function submitResult(payload) {
               :project-key="project.key"
               :case-link="caseLink"
               :loading="isLoading"
+              :can-run="canWork"
               @run="openRecordResult"
             />
           </BasePanel>
@@ -358,6 +369,7 @@ async function submitResult(payload) {
         :users-by-id="workspace.usersById"
         :tasks-by-id="tasksById"
         :feedback="detailsFeedback"
+        :read-only-reason="readOnlyReason"
         @close="closeCaseDetails"
         @edit="openEditCase"
         @record="openRecordResult"

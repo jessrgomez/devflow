@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -56,7 +57,7 @@ class QaIT extends ApiIntegrationTest {
 
     @Test
     void aFailedResultHandsOffANewBugWithItsEvidence() throws Exception {
-        String body = mvc.perform(multipart("/api/test-cases/tc-311/results")
+        String body = mvc.perform(multipart("/api/test-cases/tc-311/results").with(signedIn()).with(csrf())
                         .file(new MockMultipartFile("files", "screen.png", "application/octet-stream", PNG))
                         .file(new MockMultipartFile("files", "C:\\logs\\console.log", "text/plain",
                                 "TypeError: x is undefined".getBytes(StandardCharsets.UTF_8)))
@@ -89,14 +90,14 @@ class QaIT extends ApiIntegrationTest {
         assertThat((String) JsonPath.read(body, "$.result.bugTaskId")).isEqualTo(JsonPath.read(body, "$.bugTask.id"));
         String pngUrl = JsonPath.read(body, "$.result.evidence[0].url");
         assertThat(pngUrl).matches("http://localhost/api/evidence/ev-[0-9a-f-]+/content");
-        mvc.perform(get(pngUrl.replace("http://localhost", "")))
+        mvc.perform(get(pngUrl.replace("http://localhost", "")).with(signedIn()))
                 .andExpect(status().isOk())
                 .andExpect(content().bytes(PNG))
                 .andExpect(header().string("Content-Type", "image/png"))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(header().string("Content-Security-Policy", containsString("sandbox")));
         String logUrl = JsonPath.read(body, "$.result.evidence[1].url");
-        mvc.perform(get(logUrl.replace("http://localhost", "")))
+        mvc.perform(get(logUrl.replace("http://localhost", "")).with(signedIn()))
                 .andExpect(header().string("Content-Type", "text/plain;charset=UTF-8"))
                 .andExpect(content().string("TypeError: x is undefined"));
 
@@ -110,7 +111,7 @@ class QaIT extends ApiIntegrationTest {
 
     @Test
     void rejectsBadEvidenceAndMissingNotes() throws Exception {
-        mvc.perform(multipart("/api/test-cases/tc-311/results")
+        mvc.perform(multipart("/api/test-cases/tc-311/results").with(signedIn()).with(csrf())
                         .file(new MockMultipartFile("files", "drawing.svg", "image/svg+xml", "<svg/>".getBytes()))
                         .file(resultPart("""
                                 {"status": "failed", "notes": "  ",

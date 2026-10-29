@@ -1,14 +1,15 @@
 # DevFlow backend
 
-Spring Boot REST API with MySQL persistence for DevFlow (Phase 6). It serves everything the frontend's
+Spring Boot REST API with MySQL persistence for DevFlow (Phases 6 and 7). It serves everything the frontend's
 mock database does today: users, projects, tasks, sprints, the QA Center (test cases, results, evidence
 files, bug handoff), Team Chat (channels, ticket discussions, mentions, read state), notifications and
-the activity feed. The frontend still uses its mock data; it switches to this API in Phase 8.
+the activity feed, plus sign-in, roles and account management (Phase 7). The frontend already uses it for
+sign-in and accounts; the rest of its data switches over in Phase 8.
 
 | Part        | Choice                                   |
 | ----------- | ---------------------------------------- |
 | Runtime     | Java 21 (LTS)                            |
-| Framework   | Spring Boot 4.1 (Spring MVC, Spring Data JPA / Hibernate 7, Jackson 3) |
+| Framework   | Spring Boot 4.1 (Spring MVC, Spring Data JPA / Hibernate 7, Spring Security 7, Jackson 3) |
 | Database    | MySQL 8.4 (LTS) or newer                 |
 | Migrations  | Flyway (`src/main/resources/db/`)        |
 | Build       | Maven Wrapper (`mvnw`, Maven 3.9); no Maven install needed |
@@ -32,7 +33,8 @@ You need a JDK 21 (for example Eclipse Temurin) and a MySQL server.
    ```
 
    It listens on http://localhost:8080. On the first start Flyway creates the tables and loads the demo
-   data. Try http://localhost:8080/api/me or http://localhost:8080/api/projects.
+   data. Everything except http://localhost:8080/api/auth/session needs a signed-in session: use the app's
+   sign-in page (demo accounts below), or see "Signing in" under API.
 
 3. Build a runnable jar instead: `./mvnw package`, then `java -jar target/devflow-backend-0.1.0.jar`.
 
@@ -49,12 +51,39 @@ Set these environment variables to change the defaults:
 | `DEVFLOW_DB_PASSWORD`     | `devflow`               | Database password (set your own anywhere but your computer) |
 | `DEVFLOW_PORT`            | `8080`                  | HTTP port                                         |
 | `DEVFLOW_ADDRESS`         | `127.0.0.1`             | Address to listen on (this computer only, see below) |
-| `DEVFLOW_CURRENT_USER_ID` | `u-1`                   | Who "you" are until sign-in exists                |
-| `DEVFLOW_CORS_ORIGINS`    | `http://localhost:5173` | Browser origins allowed to call the API (comma-separated) |
+| `DEVFLOW_CORS_ORIGINS`    | `http://localhost:5173` | Browser origins allowed to call the API directly, with cookies (comma-separated) |
+| `DEVFLOW_SESSION_TIMEOUT` | `8h`                    | Signed out after this long without a request      |
+| `DEVFLOW_SECURE_COOKIES`  | `false`                 | `true` marks the session and CSRF cookies Secure (HTTPS only). **Set it whenever the API is served over HTTPS.** |
+| `DEVFLOW_ADMIN_EMAIL`     | (none)                  | First admin of an empty database (see below)      |
+| `DEVFLOW_ADMIN_PASSWORD`  | (none)                  | That admin's password (10 to 64 characters)       |
+| `DEVFLOW_ADMIN_NAME`      | `Administrator`         | That admin's name                                 |
 | `DEVFLOW_TEST_DB_NAME`    | `devflow_test`          | Database the integration tests use (and wipe)     |
 
-**There is no sign-in yet (Phase 7).** Every request acts as `DEVFLOW_CURRENT_USER_ID` (Alex Rivera in the
-demo data), so the API only listens on 127.0.0.1. Don't expose it to a network before Phase 7.
+**Before opening the API to a network:** serve it over HTTPS (behind a reverse proxy is fine), set
+`DEVFLOW_SECURE_COOKIES=true`, set your own `DEVFLOW_DB_PASSWORD`, use the `prod` profile (the demo accounts'
+password is public), and only then change `DEVFLOW_ADDRESS`.
+
+### Accounts and roles
+
+Everyone signs in with their email and password. Passwords are stored only as salted BCrypt hashes.
+
+| Role    | Can do |
+| ------- | ------ |
+| admin   | Everything below, plus add people, change roles, deactivate, reset passwords |
+| manager | Create and edit projects (name, color, members); create and change tasks, test cases, results and channels in every project |
+| member  | Create and change tasks, test cases, results, channels and messages in the projects they're a member of |
+| viewer  | Read everything, change nothing (except marking their own notifications and conversations read) |
+
+Everyone signed in can read the whole workspace. The rules are in `auth/Role.java` and `auth/AccessPolicy.java`,
+checked by the services before every change. There is always at least one active admin.
+
+**Demo accounts** (`demo` profile only; every one uses the password `DevFlow-demo-2026`): Daniel Okafor
+(admin), Sofia Alvarez (manager), Alex Rivera, Priya Natarajan and Marcus Chen (members), Hana Kim (viewer).
+Emails are `firstname.lastname@devflow.example`.
+
+**First admin of an empty database** (`prod` profile): set `DEVFLOW_ADMIN_EMAIL` and `DEVFLOW_ADMIN_PASSWORD`
+and start the API. It creates that admin (or makes an existing person with that email an admin) only while no
+admin can sign in; afterwards the settings are ignored, so remove them.
 
 ### Demo data and an empty database
 
@@ -85,8 +114,15 @@ endpoints it maps to.
 
 | Method | Path | Returns / does | Frontend service |
 | ------ | ---- | -------------- | ---------------- |
-| GET    | `/me` | The signed-in user | `workspaceService.fetchCurrentUser` |
-| GET    | `/users` | Everyone in the workspace, by name | `workspaceService.fetchUsers` |
+| GET    | `/auth/session` | `{ authenticated, user, permissions }`; always 200. Also sets the `XSRF-TOKEN` cookie | `authService.fetchSession` |
+| POST   | `/auth/login` | `{ email, password }`; starts a session, same answer as `/auth/session`. 401 wrong credentials, 429 too many attempts | `authService.signIn` |
+| POST   | `/auth/logout` | Ends the session; **204** | `authService.signOut` |
+| PUT    | `/auth/password` | `{ currentPassword, newPassword }`; **204**, keeps this session, signs out the others | `authService.changePassword` |
+| POST   | `/admin/users` | Admins: creates an account `{ name, email, title, role, password }` | `accountService.createAccount` |
+| PATCH  | `/admin/users/{userId}` | Admins: `{ role?, active? }` | `accountService.updateAccount` |
+| PUT    | `/admin/users/{userId}/password` | Admins: `{ password }`; **204**, signs that person out | `accountService.resetPassword` |
+| GET    | `/me` | The signed-in user | (the session answer has it too) |
+| GET    | `/users` | Everyone in the workspace, by name, with `role` and `active` | `workspaceService.fetchUsers`, `accountService.fetchAccounts` |
 | GET    | `/projects` | All projects, by name | `workspaceService.fetchProjects` |
 | POST   | `/projects` | Creates a project (`{ name, key, description, color, memberIds }`), id `p-<key>` | `projectService.createProject` |
 | PATCH  | `/projects/{projectId}` | Changes name, description, color or memberIds (the key can't change) | `projectService.updateProject` |
@@ -128,8 +164,13 @@ endpoints it maps to.
     "errors": { "title": "Enter a title.", "priority": "Choose a priority." } }
   ```
 
-  Other statuses: 404 (no such project, task, ...), 403 (posting in a project you're not a member of),
-  409 (two saves collided at the same moment), 413 (upload too large).
+  Other statuses: 401 (not signed in, or the session ended), 403 (your role can't do this, or the CSRF token is
+  missing), 404 (no such project, task, ...), 409 (two saves collided at the same moment), 413 (upload too
+  large), 429 (too many sign-in attempts; `Retry-After` says when to try again).
+- **Signing in** (for scripts and tools; the app does this for you): `GET /api/auth/session` to get the
+  `XSRF-TOKEN` cookie, then `POST /api/auth/login` with `{ email, password }` and the cookie's value in an
+  `X-XSRF-TOKEN` header. Keep the cookies it returns (`JSESSIONID`, a new `XSRF-TOKEN`) and send the newest
+  `XSRF-TOKEN` value as `X-XSRF-TOKEN` with every POST, PUT, PATCH and DELETE.
 - **Recording a result** is `multipart/form-data` with a `result` part (JSON, `Content-Type: application/json`)
   holding `{ status, notes, links: [{ url, name }], handoff, closeBug }`, and one `files` part per evidence
   file. Without files it can also be sent as plain JSON. The file type comes from the extension (not what the
@@ -149,14 +190,19 @@ endpoints it maps to.
   The frontend's mock (`findMentionedUsers`) doesn't do either yet.
 - A case's results never share an `executedAt`. A new result is always at least 1 ms after the previous one,
   so "the newest result" is never ambiguous.
+- Once every service calls the API, the role rules apply to all data; until then projects, tasks, QA and chat
+  changes happen in the browser's mock data, where only the UI applies them. The frontend's
+  `workspaceService.actAsSignedInUser` bridge (it tells the mock data who signed in) can then be removed.
 
 ## Code layout
 
 ```
 src/main/java/com/devflow/
   DevflowApplication.java
+  auth/          Security setup (sessions, CSRF), sign-in and password change, roles and permissions,
+                 who may change what (AccessPolicy), sign-in throttling, the first admin
   common/        Settings, the signed-in user (CurrentUser), time, IDs, error handling, PATCH bodies, text helpers
-  user/          Users, /me
+  user/          Users and accounts (admin account management), /me
   project/       Projects, members, task counts, project form rules
   task/          Tasks: numbering, form rules, activity entries, assignment notifications
   sprint/        The current sprint
@@ -168,7 +214,9 @@ src/main/resources/
   application.yml           Settings (see the table above)
   application-demo.yml      Adds the demo data migration
   db/migration/V1__create_schema.sql   Tables, keys and indexes
+  db/migration/V2__accounts.sql        Roles, active flag and password hashes on users
   db/demo/V1_1__demo_data.sql          Demo data (from the frontend's src/mocks)
+  db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
 ```
 
 Each feature has an entity per table, a Spring Data repository, a service holding the rules (transactions,
@@ -179,5 +227,6 @@ with the same limits and messages. Keep the two in step when a rule changes.
 Schema changes go in a new migration (`V2__....sql`); never edit one that has already run. Hibernate only
 checks that the entities match the tables (`ddl-auto: validate`) and never changes the schema itself.
 
-Not in Phase 6: sign-in, roles and permissions (Phase 7), connecting the frontend and real-time updates
-(Phase 8), deleting anything, sprint planning, Issues & Bugs (Phase 3).
+Not yet: connecting the rest of the frontend and real-time updates (Phase 8), "forgot password" emails,
+two-factor sign-in, per-project roles, deleting anything, sprint planning, Issues & Bugs (Phase 3). The
+sign-in throttle is kept in memory, so it resets on restart and isn't shared between several API instances.

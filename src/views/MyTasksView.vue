@@ -15,10 +15,12 @@ import { useTaskBoardActions } from '@/composables/useTaskBoardActions.js'
 import { useTaskFilters } from '@/composables/useTaskFilters.js'
 import { useTaskList } from '@/composables/useTaskList.js'
 import { fetchAssignedTasks } from '@/services/taskService.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { filterTasks } from '@/utils/taskFilters.js'
 
 const workspace = useWorkspaceStore()
+const auth = useAuthStore()
 const currentUserId = computed(() => workspace.currentUser?.id ?? null)
 
 const board = useTaskList(
@@ -68,8 +70,20 @@ const projectOptions = computed(() =>
 const openTaskProject = computed(() =>
   actions.openTask.value ? workspace.projectsById[actions.openTask.value.projectId] : null,
 )
+// What may be changed depends on each task's project (the API enforces the same rules).
+const workableProjects = computed(() => workspace.projects.filter((project) => auth.canWorkIn(project)))
+const canMoveTask = (task) => auth.canWorkIn(workspace.projectsById[task.projectId])
+const openTaskReadOnlyReason = computed(() =>
+  !openTaskProject.value || auth.canWorkIn(openTaskProject.value) ? '' : auth.whyReadOnly(),
+)
+
 // New tasks default to the project in the filter, else the project selected in the top bar.
-const defaultProjectId = computed(() => filters.value.project || workspace.currentProjectId)
+const defaultProjectId = computed(() => {
+  const preferred = filters.value.project || workspace.currentProjectId
+  return workableProjects.value.some((project) => project.id === preferred)
+    ? preferred
+    : (workableProjects.value[0]?.id ?? null)
+})
 </script>
 
 <template>
@@ -81,9 +95,10 @@ const defaultProjectId = computed(() => filters.value.project || workspace.curre
       </template>
       <template #actions>
         <button
+          v-if="workableProjects.length"
           type="button"
           class="btn btn--primary"
-          :disabled="isLoading || workspace.projects.length === 0"
+          :disabled="isLoading"
           @click="actions.openCreateTask"
         >
           <AppIcon name="plus" :size="16" />
@@ -141,6 +156,7 @@ const defaultProjectId = computed(() => filters.value.project || workspace.curre
         :projects-by-id="workspace.projectsById"
         :task-link="actions.taskLink"
         :loading="isLoading"
+        :can-move="canMoveTask"
         @move-task="actions.changeStatus"
       />
     </template>
@@ -154,6 +170,7 @@ const defaultProjectId = computed(() => filters.value.project || workspace.curre
       show-project-link
       :saving-status="actions.savingStatusTaskId.value === actions.openTask.value?.id"
       :feedback="actions.detailsFeedback.value"
+      :read-only-reason="openTaskReadOnlyReason"
       @close="actions.closeTaskDetails"
       @edit="actions.openEditTask"
       @change-status="actions.changeStatus"
@@ -162,7 +179,7 @@ const defaultProjectId = computed(() => filters.value.project || workspace.curre
     <TaskFormDialog
       :open="actions.taskForm.open"
       :task="actions.taskForm.task"
-      :projects="workspace.projects"
+      :projects="workableProjects"
       :default-project-id="defaultProjectId"
       :default-assignee-id="currentUserId"
       :users-by-id="workspace.usersById"

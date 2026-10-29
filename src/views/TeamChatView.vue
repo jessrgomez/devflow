@@ -9,6 +9,7 @@
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AppIcon from '@/components/base/AppIcon.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import ChannelFormDialog from '@/components/chat/ChannelFormDialog.vue'
 import ChatSidebar from '@/components/chat/ChatSidebar.vue'
@@ -19,6 +20,7 @@ import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useConversation } from '@/composables/useConversation.js'
 import { MEDIA_QUERIES, useMediaQuery } from '@/composables/useMediaQuery.js'
 import { createChannel, fetchProjectChat, markConversationRead } from '@/services/chatService.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { useNotificationStore } from '@/stores/notificationStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
@@ -33,6 +35,10 @@ const isTabletUp = useMediaQuery(MEDIA_QUERIES.tabletUp)
 
 // ---------- Project (from the URL) ----------
 const project = computed(() => workspace.findProjectByKey(route.params.projectKey))
+
+// Posting and adding channels needs work access to the project (the API checks the same).
+const auth = useAuthStore()
+const canWork = computed(() => auth.canWorkIn(project.value))
 const currentUserId = computed(() => workspace.currentUser?.id ?? null)
 const isWorkspaceLoading = computed(() => workspace.status === 'idle' || workspace.status === 'loading')
 const hasNoProjects = computed(() => workspace.status === 'ready' && workspace.projects.length === 0)
@@ -275,6 +281,7 @@ async function submitChannel(values) {
           :discussions="discussions"
           :active-key="activeKey"
           :loading="isChatLoading"
+          :can-create-channel="canWork"
           @create-channel="channelDialog.open = true"
         />
 
@@ -354,6 +361,7 @@ async function submitChannel(values) {
             </MessageList>
 
             <MessageComposer
+              v-if="canWork"
               :conversation-key="activeKey"
               :label="`Message ${conversationLabel}`"
               :placeholder="composerPlaceholder"
@@ -362,6 +370,10 @@ async function submitChannel(values) {
               :disabled="conversation.status.value !== 'success'"
               :feedback="composerFeedback"
             />
+            <p v-else class="chat__read-only" role="note">
+              <AppIcon name="shield" :size="16" />
+              {{ auth.whyReadOnly() }} You can still read the conversation.
+            </p>
           </template>
         </section>
       </div>
@@ -469,5 +481,16 @@ async function submitChannel(values) {
   .chat {
     grid-template-columns: 272px minmax(0, 1fr);
   }
+}
+
+.chat__read-only {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
 }
 </style>
