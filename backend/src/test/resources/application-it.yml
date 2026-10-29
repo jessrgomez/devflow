@@ -1,0 +1,7 @@
+# Integration tests (*IT.java, "mvnw verify"): the demo data in a separate
+# database that every test resets. Never point this at a database you use.
+spring:
+  datasource:
+    url: jdbc:mysql://${DEVFLOW_DB_HOST:localhost}:${DEVFLOW_DB_PORT:3306}/${DEVFLOW_TEST_DB_NAME:devflow_test}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8
+  flyway:
+    clean-disabled: false

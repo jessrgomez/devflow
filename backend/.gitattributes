@@ -1,0 +1,3 @@
+# Keep the Maven wrapper runnable everywhere: Unix scripts need LF, Windows scripts CRLF.
+mvnw text eol=lf
+*.cmd text eol=crlf
