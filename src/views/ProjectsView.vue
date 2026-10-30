@@ -5,6 +5,7 @@ import PageHeader from '@/components/base/PageHeader.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import ProjectCard from '@/components/projects/ProjectCard.vue'
 import ProjectFormDialog from '@/components/projects/ProjectFormDialog.vue'
+import ProjectMembersDialog from '@/components/projects/ProjectMembersDialog.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { PERMISSIONS } from '@/constants/roles.js'
@@ -49,6 +50,20 @@ function openCreateDialog() {
 function openEditDialog(project) {
   projectDialog.project = project
   projectDialog.open = true
+}
+
+// ---------- Members & roles (everyone can look; managers, admins and the project's PM or Team Lead can change) ----------
+const membersDialog = reactive({ open: false, projectId: null })
+const membersProject = computed(() => workspace.projectsById[membersDialog.projectId] ?? null)
+
+function openMembersDialog(project) {
+  membersDialog.projectId = project.id
+  membersDialog.open = true
+}
+
+async function saveMembers(members) {
+  const saved = await workspace.updateProjectMembers(membersDialog.projectId, members)
+  toast.success(`Saved the members of ${saved.name}.`)
 }
 
 async function saveProject(values) {
@@ -115,8 +130,21 @@ async function saveProject(values) {
         :members="membersOf(project)"
         :editable="canManageProjects"
         @edit="openEditDialog"
+        @members="openMembersDialog"
       />
     </div>
+
+    <ProjectMembersDialog
+      :open="membersDialog.open"
+      :project="membersProject"
+      :users-by-id="workspace.usersById"
+      :people="workspace.people"
+      :current-user-id="workspace.currentUser?.id"
+      :can-manage="auth.canManageMembersOf(membersProject)"
+      :can-manage-project-manager="canManageProjects"
+      :submit="saveMembers"
+      @close="membersDialog.open = false"
+    />
 
     <ProjectFormDialog
       :open="projectDialog.open"

@@ -150,9 +150,10 @@ endpoints it maps to.
 | GET    | `/admin/audit-log?userId=&page=&size=` | Admins: account operations, newest first | `accountService.fetchAccountHistory` |
 | GET    | `/me` | The signed-in user | (the session answer has it too) |
 | GET    | `/users` | Everyone in the workspace, by name, with `role`, `active` and `removed` (removed people stay, for history) | `workspaceService.fetchUsers` |
-| GET    | `/projects` | All projects, by name | `workspaceService.fetchProjects` |
+| GET    | `/projects` | All projects, by name, each with `memberIds` and `memberRoles` (`{ userId: projectRole }`) | `workspaceService.fetchProjects` |
 | POST   | `/projects` | Creates a project (`{ name, key, description, color, memberIds }`), id `p-<key>` | `projectService.createProject` |
-| PATCH  | `/projects/{projectId}` | Changes name, description, color or memberIds (the key can't change) | `projectService.updateProject` |
+| PATCH  | `/projects/{projectId}` | Changes name, description, color or memberIds (the key can't change). Members who stay keep their project role; new ones have none | `projectService.updateProject` |
+| PUT    | `/projects/{projectId}/members` | `{ members: [{ userId, projectRole }] }`, the whole list in order. Managers, admins and the project's Project Manager or Team Lead. **403** when changing your own role, or (not a manager/admin) adding, changing or removing a Project Manager. Audited | `projectService.updateProjectMembers` |
 | GET    | `/projects/stats` | Task counts per project | `projectService.fetchProjectStats` |
 | GET    | `/projects/{projectId}/members` | The project's members, in order | dashboard |
 | GET    | `/projects/{projectId}/tasks` | The project's tasks | `taskService.fetchProjectTasks`, dashboard |
@@ -308,11 +309,13 @@ src/main/resources/
   db/migration/V3__releases.sql        Releases, deployments, Git links; tasks.release_id
   db/migration/V4__account_lifecycle.sql  deactivated_at, deleted_at (soft removal) on users; audit_log
   db/migration/V5__bug_tracking.sql    bug_details, bug_attachments(+files), bug_events; existing bugs join the workflow
+  db/migration/V6__project_roles.sql   project_members.project_role (nullable: existing members keep their rights)
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links
   db/demo/V4_1__demo_former_staff.sql  Two deactivated demo people: one eligible for removal, one not yet
   db/demo/V5_1__demo_bug_details.sql   Steps, results and environments for the demo bugs; WEB-131 triaged
+  db/demo/V6_1__demo_project_roles.sql Project roles for the demo people, from their job titles
 ```
 
 Each feature has an entity per table, a Spring Data repository, a service holding the rules (transactions,

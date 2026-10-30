@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuditService {
 
     public static final String TARGET_USER = "user";
+    public static final String TARGET_PROJECT = "project";
     static final int PAGE_SIZE_MAX = 100;
     private static final int SUMMARY_MAX = 255;
 
@@ -51,6 +52,12 @@ public class AuditService {
     /** Something the signed-in user did to an account. */
     public void accountEvent(String action, String userId, String summary) {
         save(currentUser.id(), action, userId, summary);
+    }
+
+    /** A change to a project's members or their project roles, by the signed-in user. */
+    public void projectEvent(String action, String projectId, String summary) {
+        entries.save(new AuditEntry(Ids.newId("au"), currentUser.id(), action, TARGET_PROJECT, projectId,
+                Text.truncate(summary, SUMMARY_MAX), time.now()));
     }
 
     /** Something the system did to an account (no signed-in user), such as creating the first admin. */

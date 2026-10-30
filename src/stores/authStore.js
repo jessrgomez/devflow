@@ -7,7 +7,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { PERMISSIONS } from '@/constants/roles.js'
 import * as authService from '@/services/authService.js'
-import { canWorkInProject, hasPermission, readOnlyReason } from '@/utils/permissions.js'
+import { canManageProjectMembers, canWorkInProject, hasPermission, readOnlyReason } from '@/utils/permissions.js'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref(null)
@@ -107,6 +107,10 @@ export const useAuthStore = defineStore('auth', () => {
     return canWorkInProject(permissions.value, user.value?.id, project)
   }
 
+  function canManageMembersOf(project) {
+    return canManageProjectMembers(permissions.value, user.value?.id, project)
+  }
+
   function whyReadOnly() {
     return readOnlyReason(permissions.value)
   }
@@ -126,6 +130,7 @@ export const useAuthStore = defineStore('auth', () => {
     markSessionEnded,
     can,
     canWorkIn,
+    canManageMembersOf,
     whyReadOnly,
   }
 })

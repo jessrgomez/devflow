@@ -53,6 +53,22 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
+## Role-based access, step 2: project roles
+
+Besides their workspace role (admin, manager, member, viewer, unchanged), people now have a **project role**
+in each project they're on: Project Manager, Team Lead, Tech Lead, Frontend Developer, Backend Developer,
+UI/UX Designer or QA Engineer. Someone can be a Frontend Developer in one project and a Tech Lead in another.
+
+- **Members & roles** (on each project card): everyone can see who does what. Managers, admins and the
+  project's Project Manager or Team Lead can add and remove members and change their roles.
+- Rules the API enforces: nobody changes their own project role; only managers and admins add, change or
+  remove a Project Manager; a project role never lifts a viewer or a deactivated/removed account.
+- Every member and role change is in the audit log (`project.member_added`, `project.member_removed`,
+  `project.role_changed`).
+- Existing members start without a project role and keep the rights they had. The demo people get roles
+  from their job titles (demo data only).
+- Project roles don't change any other permission yet: that's the next step (permission mapping).
+
 ## What Phase 3 adds
 
 **Issues & Bugs** (`/issues`), replacing the "planned" page.

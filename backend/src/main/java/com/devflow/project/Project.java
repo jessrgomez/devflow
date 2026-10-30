@@ -9,7 +9,10 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OrderColumn;
 import jakarta.persistence.Table;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 @Entity
 @Table(name = "projects")
@@ -28,11 +31,11 @@ public class Project {
 
     private String color;
 
+    /** In the project's order (the order people were added). */
     @ElementCollection
     @CollectionTable(name = "project_members", joinColumns = @JoinColumn(name = "project_id"))
     @OrderColumn(name = "position")
-    @Column(name = "user_id")
-    private List<String> memberIds = new ArrayList<>();
+    private List<ProjectMember> members = new ArrayList<>();
 
     protected Project() {
     }
@@ -43,7 +46,15 @@ public class Project {
     }
 
     public boolean hasMember(String userId) {
-        return memberIds.contains(userId);
+        return members.stream().anyMatch(member -> member.userId().equals(userId));
+    }
+
+    /** The member's project role, if they're on the project and have one. */
+    public Optional<ProjectRole> roleOf(String userId) {
+        return members.stream()
+                .filter(member -> member.userId().equals(userId))
+                .findFirst()
+                .flatMap(member -> ProjectRole.fromValue(member.projectRole()));
     }
 
     public String getId() {
@@ -79,11 +90,22 @@ public class Project {
     }
 
     public List<String> getMemberIds() {
-        return List.copyOf(memberIds);
+        return members.stream().map(ProjectMember::userId).toList();
+    }
+
+    public List<ProjectMember> getMembers() {
+        return List.copyOf(members);
+    }
+
+    /** New members without a role; people who stay keep theirs. */
+    public void setMemberIds(List<String> memberIds) {
+        Map<String, String> roles = new HashMap<>();
+        members.forEach(member -> roles.put(member.userId(), member.projectRole()));
+        setMembers(memberIds.stream().map(id -> new ProjectMember(id, roles.get(id))).toList());
     }
 
     /** Replaces the whole list, so Hibernate rewrites the rows instead of shuffling positions. */
-    public void setMemberIds(List<String> memberIds) {
-        this.memberIds = new ArrayList<>(memberIds);
+    public void setMembers(List<ProjectMember> members) {
+        this.members = new ArrayList<>(members);
     }
 }

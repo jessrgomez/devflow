@@ -1,6 +1,10 @@
 package com.devflow.project;
 
+import com.devflow.audit.AuditService;
 import com.devflow.auth.AccessPolicy;
+import com.devflow.common.CurrentUser;
+import com.devflow.common.FieldErrors;
+import com.devflow.common.ForbiddenException;
 import com.devflow.common.NotFoundException;
 import com.devflow.common.PatchBody;
 import com.devflow.common.Text;
@@ -11,6 +15,10 @@ import com.devflow.task.TaskRepository;
 import com.devflow.user.User;
 import com.devflow.user.UserRepository;
 import com.devflow.user.UserResponse;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -30,14 +38,18 @@ public class ProjectService {
     private final TaskRepository tasks;
     private final AccessPolicy access;
     private final LiveUpdates live;
+    private final AuditService audit;
+    private final CurrentUser currentUser;
 
     public ProjectService(ProjectRepository projects, UserRepository users, TaskRepository tasks,
-            AccessPolicy access, LiveUpdates live) {
+            AccessPolicy access, LiveUpdates live, AuditService audit, CurrentUser currentUser) {
         this.projects = projects;
         this.users = users;
         this.tasks = tasks;
         this.access = access;
         this.live = live;
+        this.audit = audit;
+        this.currentUser = currentUser;
     }
 
     /** The project, or a 404. For the services that work inside a project. */
@@ -101,6 +113,7 @@ public class ProjectService {
         Project project = new Project("p-" + values.key().toLowerCase(Locale.ROOT), values.key());
         apply(project, values);
         ProjectResponse saved = ProjectResponse.from(projects.save(project));
+        auditMembers(project, List.of());
         live.projectSaved(saved);
         return saved;
     }
@@ -122,10 +135,123 @@ public class ProjectService {
                 distinct(changes.stringList("memberIds", project.getMemberIds())));
         validate(values, false, project.getMemberIds(), project.getId());
 
+        List<ProjectMember> before = project.getMembers();
         apply(project, values);
+        auditMembers(project, before);
         ProjectResponse saved = ProjectResponse.from(project);
         live.projectSaved(saved);
         return saved;
+    }
+
+    /**
+     * Replaces the project's members and their project roles. Managers and admins can change
+     * anything; the project's Project Manager or Team Lead can too, except that only managers and
+     * admins can add, change or remove a Project Manager. Nobody can change their own project role
+     * (removing yourself is fine). Every change is written to the audit log.
+     */
+    @Transactional
+    public ProjectResponse updateMembers(String projectId, ProjectMembersRequest request) {
+        Project project = requireForUpdate(projectId);
+        access.requireManageMembers(project);
+        List<ProjectMember> before = project.getMembers();
+        List<ProjectMember> after = readMembers(request, project.getMemberIds());
+
+        Map<String, String> rolesBefore = rolesByUser(before);
+        Map<String, String> rolesAfter = rolesByUser(after);
+        String me = currentUser.id();
+        if (rolesAfter.containsKey(me) && !Objects.equals(rolesBefore.get(me), rolesAfter.get(me))) {
+            throw new ForbiddenException(
+                    "You can’t change your own project role. Ask a manager, an admin or another lead.");
+        }
+        if (!access.canManageProjects() && touchesProjectManager(rolesBefore, rolesAfter)) {
+            throw new ForbiddenException("Only managers and admins can add, change or remove a Project Manager.");
+        }
+
+        project.setMembers(after);
+        auditMembers(project, before);
+        ProjectResponse saved = ProjectResponse.from(project);
+        live.projectSaved(saved);
+        return saved;
+    }
+
+    /** True if someone becomes, stops being, or is removed as the Project Manager. */
+    private static boolean touchesProjectManager(Map<String, String> rolesBefore, Map<String, String> rolesAfter) {
+        String manager = ProjectRole.PROJECT_MANAGER.value();
+        Set<String> people = new HashSet<>(rolesBefore.keySet());
+        people.addAll(rolesAfter.keySet());
+        return people.stream().anyMatch(userId -> {
+            boolean wasManager = manager.equals(rolesBefore.get(userId));
+            boolean isManager = manager.equals(rolesAfter.get(userId));
+            return wasManager != isManager || (wasManager && !rolesAfter.containsKey(userId));
+        });
+    }
+
+    /** The members in the request, checked: people of this workspace, each once, with a known role. */
+    private List<ProjectMember> readMembers(ProjectMembersRequest request, List<String> currentMemberIds) {
+        List<ProjectMembersRequest.Member> items = request.members() == null ? List.of()
+                : request.members().stream().filter(Objects::nonNull).toList();
+        FieldErrors errors = new FieldErrors();
+        if (items.isEmpty()) {
+            errors.add("members", "Add at least one team member.");
+        }
+        Map<String, User> known = users.findAllByIdAsMap(items.stream()
+                .map(item -> Text.trimToNull(item.userId())).filter(Objects::nonNull).toList());
+        Set<String> seen = new HashSet<>();
+        List<ProjectMember> members = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            String userId = Text.trimToNull(items.get(i).userId());
+            String role = Text.trimToNull(items.get(i).projectRole());
+            User user = userId == null ? null : known.get(userId);
+            if (user == null || (user.isRemoved() && !currentMemberIds.contains(userId))) {
+                errors.add("members." + i + ".userId", "Choose people from this workspace.");
+            } else if (!seen.add(userId)) {
+                errors.add("members." + i + ".userId", user.getName() + " is listed twice.");
+            }
+            if (role != null && ProjectRole.fromValue(role).isEmpty()) {
+                errors.add("members." + i + ".projectRole", "Choose a project role.");
+            }
+            members.add(new ProjectMember(userId, role));
+        }
+        errors.throwIfAny();
+        return members;
+    }
+
+    /** Writes who joined, left or changed project role to the audit log. */
+    private void auditMembers(Project project, List<ProjectMember> before) {
+        Map<String, String> rolesBefore = rolesByUser(before);
+        Map<String, String> rolesAfter = rolesByUser(project.getMembers());
+        Set<String> people = new LinkedHashSet<>(rolesBefore.keySet());
+        people.addAll(rolesAfter.keySet());
+        Map<String, User> byId = users.findAllByIdAsMap(List.copyOf(people));
+        for (String userId : people) {
+            String name = byId.containsKey(userId) ? byId.get(userId).getName() : userId;
+            if (!rolesBefore.containsKey(userId)) {
+                audit.projectEvent("project.member_added", project.getId(),
+                        "Added " + name + " to " + project.getName() + roleSuffix(rolesAfter.get(userId)));
+            } else if (!rolesAfter.containsKey(userId)) {
+                audit.projectEvent("project.member_removed", project.getId(),
+                        "Removed " + name + " from " + project.getName());
+            } else if (!Objects.equals(rolesBefore.get(userId), rolesAfter.get(userId))) {
+                audit.projectEvent("project.role_changed", project.getId(), "Changed " + name + "’s role in "
+                        + project.getName() + " from " + roleLabel(rolesBefore.get(userId)) + " to "
+                        + roleLabel(rolesAfter.get(userId)));
+            }
+        }
+    }
+
+    /** userId -> project role (null for none), in member order. */
+    private static Map<String, String> rolesByUser(List<ProjectMember> members) {
+        Map<String, String> roles = new LinkedHashMap<>();
+        members.forEach(member -> roles.put(member.userId(), member.projectRole()));
+        return roles;
+    }
+
+    private static String roleLabel(String role) {
+        return ProjectRole.fromValue(role).map(ProjectRole::label).orElse("no project role");
+    }
+
+    private static String roleSuffix(String role) {
+        return role == null ? "" : " as " + roleLabel(role);
     }
 
     /**

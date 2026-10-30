@@ -13,7 +13,7 @@ const props = defineProps({
   editable: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['edit'])
+const emit = defineEmits(['edit', 'members'])
 
 const boardLink = computed(() => ({
   name: 'project-board',
@@ -69,7 +69,16 @@ const percentDone = computed(() => {
     <ProgressBar :value="percentDone" :label="`${project.name}: tasks done`" size="sm" />
 
     <footer class="project-card__footer">
-      <AvatarStack :users="members" :size="26" />
+      <button
+        type="button"
+        class="project-card__members"
+        :aria-label="`Members and project roles of ${project.name}`"
+        title="Members & roles"
+        @click="emit('members', project)"
+      >
+        <AvatarStack :users="members" :size="26" />
+        <span class="project-card__members-label">Members &amp; roles</span>
+      </button>
       <RouterLink :to="boardLink" class="btn btn--secondary btn--sm">
         Open board
         <AppIcon name="arrow-right" :size="14" />
@@ -167,6 +176,29 @@ const percentDone = computed(() => {
   font-size: var(--text-lg);
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
+}
+
+.project-card__members {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 2px 6px 2px 2px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.project-card__members:hover {
+  background: var(--color-gray-100);
+  color: var(--color-text);
+}
+
+.project-card__members-label {
+  white-space: nowrap;
 }
 
 .project-card__footer {
