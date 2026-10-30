@@ -3,6 +3,7 @@ package com.devflow.project;
 import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -22,4 +23,15 @@ public interface ProjectRepository extends JpaRepository<Project, String> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Project p where p.id = :id")
     Optional<Project> findByIdForUpdate(String id);
+
+    /** Global search: projects whose key, name or description contains the pattern. */
+    @Query("""
+            select p from Project p
+            where lower(p.key) like :pattern escape '!' or lower(p.name) like :pattern escape '!'
+              or lower(p.description) like :pattern escape '!'
+            order by case when lower(p.key) = :exact then 0
+                          when lower(p.key) like :prefix escape '!' then 1
+                          when lower(p.name) like :pattern escape '!' then 2
+                          else 3 end, p.name""")
+    List<Project> search(String pattern, String prefix, String exact, Limit limit);
 }

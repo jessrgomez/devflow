@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -63,4 +64,18 @@ public interface UserRepository extends JpaRepository<User, String> {
                 or lower(u.name) like :pattern escape '!' or lower(u.email) like :pattern escape '!')
               and (:role is null or u.role = :role)""")
     AccountCounts countByStatus(String pattern, String role);
+
+    /**
+     * Global search: people who can sign in (active, not removed) by name, email, job title,
+     * or role (exact role value). Name matches first.
+     */
+    @Query("""
+            select u from User u
+            where u.active = true and u.deletedAt is null
+              and (lower(u.name) like :pattern escape '!' or lower(u.email) like :pattern escape '!'
+                or lower(u.title) like :pattern escape '!' or u.role = :exact)
+            order by case when lower(u.name) like :prefix escape '!' then 0
+                          when lower(u.name) like :pattern escape '!' then 1
+                          else 2 end, u.name""")
+    List<User> searchPeople(String pattern, String prefix, String exact, Limit limit);
 }

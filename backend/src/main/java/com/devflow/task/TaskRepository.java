@@ -2,6 +2,7 @@ package com.devflow.task;
 
 import java.util.Collection;
 import java.util.List;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
@@ -25,4 +26,23 @@ public interface TaskRepository extends JpaRepository<Task, String> {
                 sum(case when t.status <> 'done' and t.type = 'bug' then 1 else 0 end))
             from Task t group by t.projectId""")
     List<TaskCounts> countByProject();
+
+    /**
+     * Global search: tasks (bugs = false) or bugs (bugs = true) whose key, title or description contains
+     * the pattern, whose status or priority is one of the given values, or whose assignee's name matches.
+     * Exact key first, then keys starting with the text, then title matches, then the rest by last change.
+     */
+    @Query("""
+            select t from Task t
+            where ((:bugs = true and t.type = 'bug') or (:bugs = false and t.type <> 'bug'))
+              and (lower(t.key) like :pattern escape '!' or lower(t.title) like :pattern escape '!'
+                or lower(t.description) like :pattern escape '!'
+                or t.status in :statuses or t.priority in :priorities
+                or t.assigneeId in (select u.id from User u where lower(u.name) like :pattern escape '!'))
+            order by case when lower(t.key) = :exact then 0
+                          when lower(t.key) like :prefix escape '!' then 1
+                          when lower(t.title) like :pattern escape '!' then 2
+                          else 3 end, t.updatedAt desc""")
+    List<Task> search(boolean bugs, String pattern, String prefix, String exact, Collection<String> statuses,
+            Collection<String> priorities, Limit limit);
 }

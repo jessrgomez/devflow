@@ -184,6 +184,16 @@ endpoints it maps to.
 | POST   | `/releases/{releaseId}/deployments` | Managers and admins: `{ environment, status, commitSha, url, notes }`; a successful production one ships the release | `releaseService.recordDeployment` |
 | PATCH  | `/tasks/{taskId}` | Also takes `releaseId` (a planned release of the task's project, or `null`) | `taskService.updateTask` |
 | GET    | `/projects/{projectId}/git-links`, `/tasks/{taskId}/git-links` | Commits and pull requests linked to tasks | `releaseService` |
+| GET    | `/bugs?projectId=&q=&status=&severity=&priority=&assigneeId=&sort=&page=&size=` | One page of bugs in a project (or `projectId=all`), with `counts` (total, open, inProgress, resolved). `sort`: newest, oldest, severity, updated; `assigneeId` can be `unassigned`; size 1–50 | `bugService.fetchBugs` |
+| POST   | `/projects/{projectId}/bugs` | Reports a bug: `{ title, description, stepsToReproduce, expectedResult, actualResult, severity, priority, environment, browserDevice, assigneeId, relatedTaskId }`. The key and reporter are set by the server | `bugService.createBug` |
+| GET    | `/bugs/{key}` | The bug with its attachments, `availableActions` (the steps you can take now) and `canEdit` | `bugService.fetchBug` |
+| PATCH  | `/bugs/{key}` | Changes any form field; **409** when closed | `bugService.updateBug` |
+| POST   | `/bugs/{key}/transitions` | `{ action, expectedStatus, note }`: triage, start, submit_for_qa, start_qa, pass_qa, fail_qa, close, reopen. **403** not yours to take, **409** not at that step (or moved meanwhile), **400** missing note or assignee | `bugService.transitionBug` |
+| GET    | `/bugs/{key}/history` | The bug's history, oldest first | `bugService.fetchBugHistory` |
+| POST   | `/bugs/{key}/attachments` | Multipart, one `files` part per file (same types and limits as evidence; up to 20 per bug) | `bugService.attachFiles` |
+| GET    | `/bug-attachments/{id}/content` | Downloads an attachment (sandboxed, nosniff) | attachment links |
+| GET    | `/tasks/{taskId}/test-results` | Test results that found, retested or reopened this bug: `[{ result, testCaseKey, testCaseTitle }]` | `bugService.fetchBugTestResults` |
+| GET    | `/search?q=&limit=5` | Global search: tasks, bugs, projects, people (active only), test cases and releases. Up to `limit` (1–10) per type, exact IDs first; `truncated` lists types with more. Under 2 characters: no results; over 100: **400** | `searchService.search` |
 | GET    | `/health` | `{ status: "up" }`, or 503 when the database can't be reached. **No sign-in** | uptime checks |
 | POST   | `/integrations/github` | GitHub webhook (push, pull_request). **No session**: signed with the webhook secret | GitHub |
 | POST   | `/integrations/deployments` | CI: `{ project, version, environment, status, commitSha, url, notes }`. **No session**: `Authorization: Bearer <deploy token>` | your pipeline |
@@ -277,6 +287,8 @@ src/main/java/com/devflow/
   user/          Users and accounts (admin account management), /me
   project/       Projects, members, task counts, project form rules
   task/          Tasks: numbering, form rules, activity entries, assignment notifications
+  bug/           Issues & Bugs: bug details, the workflow and who may take each step (BugWorkflow), the
+                 list query, attachments and each bug's history
   sprint/        The current sprint
   activity/      The activity feed
   qa/            Test cases, results, evidence files, the bug handoff and its description, QA summary
@@ -286,6 +298,7 @@ src/main/java/com/devflow/
                  connections (LiveConnections, LiveHandshake, LiveConfig)
   release/       Releases, deployments, their form rules; shipping a release
   audit/         The audit log of account operations (admins can read it)
+  search/        Global search across tasks, bugs, projects, people, test cases and releases
   integration/   Git links, the GitHub webhook (signature check, task keys), CI deployment reports
 src/main/resources/
   application.yml           Settings (see the table above)
@@ -294,10 +307,12 @@ src/main/resources/
   db/migration/V2__accounts.sql        Roles, active flag and password hashes on users
   db/migration/V3__releases.sql        Releases, deployments, Git links; tasks.release_id
   db/migration/V4__account_lifecycle.sql  deactivated_at, deleted_at (soft removal) on users; audit_log
+  db/migration/V5__bug_tracking.sql    bug_details, bug_attachments(+files), bug_events; existing bugs join the workflow
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links
   db/demo/V4_1__demo_former_staff.sql  Two deactivated demo people: one eligible for removal, one not yet
+  db/demo/V5_1__demo_bug_details.sql   Steps, results and environments for the demo bugs; WEB-131 triaged
 ```
 
 Each feature has an entity per table, a Spring Data repository, a service holding the rules (transactions,

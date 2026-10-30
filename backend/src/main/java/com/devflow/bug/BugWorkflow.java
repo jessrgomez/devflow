@@ -1,0 +1,170 @@
+package com.devflow.bug;
+
+import static com.devflow.bug.BugMeta.CLOSED;
+import static com.devflow.bug.BugMeta.IN_PROGRESS;
+import static com.devflow.bug.BugMeta.OPEN;
+import static com.devflow.bug.BugMeta.QA_TESTING;
+import static com.devflow.bug.BugMeta.READY_FOR_QA;
+import static com.devflow.bug.BugMeta.TRIAGED;
+import static com.devflow.bug.BugMeta.VERIFIED;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+
+/**
+ * The bug workflow (pure rules, no database):
+ *
+ *   OPEN -triage-> TRIAGED -start-> IN PROGRESS -submit_for_qa-> READY FOR QA -start_qa-> QA TESTING
+ *   QA TESTING -pass_qa-> VERIFIED -close-> CLOSED
+ *   READY FOR QA / QA TESTING -fail_qa-> IN PROGRESS
+ *   VERIFIED / CLOSED -reopen-> OPEN (a closed bug for up to 90 days)
+ *
+ * Who may do what:
+ *   triage, close         managers and admins (close: also the reporter): the approvals
+ *   start, submit_for_qa  the assignee, or a manager or admin
+ *   start_qa, pass_qa     anyone working in the project except the assignee, so a fix is
+ *                         always tested by someone other than the person who made it
+ *   fail_qa, reopen       anyone working in the project
+ * Viewers and people outside the project can do none of it (checked by AccessPolicy first).
+ * The frontend offers only the actions the API lists as available (BugService), and the API
+ * checks again when one is taken.
+ */
+public final class BugWorkflow {
+
+    public static final int NOTE_MAX = 1000;
+    public static final int REOPEN_DAYS = 90;
+
+    public enum Action {
+        TRIAGE("triage", "triaged the bug", "triage it", List.of(OPEN), TRIAGED),
+        START("start", "started work", "start work on it", List.of(TRIAGED), IN_PROGRESS),
+        SUBMIT_FOR_QA("submit_for_qa", "marked the fix ready for QA", "send it to QA", List.of(IN_PROGRESS),
+                READY_FOR_QA),
+        START_QA("start_qa", "started QA testing", "start testing it", List.of(READY_FOR_QA), QA_TESTING),
+        PASS_QA("pass_qa", "verified the fix", "verify it", List.of(QA_TESTING), VERIFIED),
+        FAIL_QA("fail_qa", "failed QA", "fail it", List.of(READY_FOR_QA, QA_TESTING), IN_PROGRESS),
+        CLOSE("close", "closed the bug", "close it", List.of(VERIFIED), CLOSED),
+        REOPEN("reopen", "reopened the bug", "reopen it", List.of(VERIFIED, CLOSED), OPEN);
+
+        private final String value;
+        private final String summary;
+        private final String verb;
+        private final List<String> from;
+        private final String to;
+
+        Action(String value, String summary, String verb, List<String> from, String to) {
+            this.value = value;
+            this.summary = summary;
+            this.verb = verb;
+            this.from = from;
+            this.to = to;
+        }
+
+        public String value() {
+            return value;
+        }
+
+        /** For the history: "Marcus verified the fix". */
+        public String summary() {
+            return summary;
+        }
+
+        public List<String> from() {
+            return from;
+        }
+
+        public String to() {
+            return to;
+        }
+
+        public static Optional<Action> fromValue(String value) {
+            return Arrays.stream(values()).filter(action -> action.value.equals(value)).findFirst();
+        }
+    }
+
+    /** The signed-in user, already known to work in the bug's project. isLead: a manager or admin. */
+    public record Actor(String userId, boolean isLead) {
+    }
+
+    public record BugState(String status, String assigneeId, String reporterId, Instant closedAt) {
+    }
+
+    private BugWorkflow() {
+    }
+
+    /**
+     * Why an action can't be taken. STATE: the bug isn't at a step where it applies (409);
+     * MISSING_INFO: something has to be filled in first (400); NOT_ALLOWED: not this person (403).
+     */
+    public record Denial(Kind kind, String message) {
+
+        public enum Kind { STATE, MISSING_INFO, NOT_ALLOWED }
+
+        static Denial state(String message) {
+            return new Denial(Kind.STATE, message);
+        }
+
+        static Denial notAllowed(String message) {
+            return new Denial(Kind.NOT_ALLOWED, message);
+        }
+    }
+
+    /** Why this person can't take the action now (the message is shown to them), or null if they can. */
+    public static Denial denial(Action action, Actor actor, BugState bug, Instant now) {
+        if (!action.from.contains(bug.status())) {
+            return Denial.state("This bug is " + BugMeta.STATUS_LABELS.get(bug.status()).toLowerCase(Locale.ROOT)
+                    + " now, so you can’t " + action.verb + ".");
+        }
+        boolean isAssignee = actor.userId().equals(bug.assigneeId());
+        return switch (action) {
+            case TRIAGE -> actor.isLead() ? null : Denial.notAllowed("Only managers and admins can triage bugs.");
+            case START -> {
+                if (bug.assigneeId() == null) {
+                    yield new Denial(Denial.Kind.MISSING_INFO, "Assign someone to this bug before starting work.");
+                }
+                yield isAssignee || actor.isLead() ? null
+                        : Denial.notAllowed("Only the assignee, a manager or an admin can start work on this bug.");
+            }
+            case SUBMIT_FOR_QA -> isAssignee || actor.isLead() ? null
+                    : Denial.notAllowed("Only the assignee, a manager or an admin can send this fix to QA.");
+            case START_QA, PASS_QA -> isAssignee
+                    ? Denial.notAllowed("You worked on this fix, so someone else has to test it.") : null;
+            case CLOSE -> actor.isLead() || actor.userId().equals(bug.reporterId()) ? null
+                    : Denial.notAllowed("Only the reporter, a manager or an admin can close this bug.");
+            case REOPEN -> CLOSED.equals(bug.status()) && bug.closedAt() != null
+                    && Duration.between(bug.closedAt(), now).toDays() >= REOPEN_DAYS
+                            ? Denial.state("This bug was closed more than " + REOPEN_DAYS
+                                    + " days ago. Report a new bug and mention this one instead.")
+                            : null;
+            case FAIL_QA -> null;
+        };
+    }
+
+    /** What's wrong with the note for this action, or null. Some steps need one, so the history explains them. */
+    public static String noteProblem(Action action, String note) {
+        if (note.length() > NOTE_MAX) {
+            return "Keep the note under " + NOTE_MAX + " characters (now " + note.length() + ").";
+        }
+        if (!note.isEmpty()) {
+            return null;
+        }
+        return switch (action) {
+            case SUBMIT_FOR_QA -> "Describe the fix, so QA knows what to test.";
+            case PASS_QA -> "Describe how you verified the fix.";
+            case FAIL_QA -> "Describe what still fails.";
+            case REOPEN -> "Explain why the bug is back.";
+            default -> null;
+        };
+    }
+
+    /** The actions this person can take now, in workflow order. */
+    public static List<String> available(Actor actor, BugState bug, Instant now) {
+        return Arrays.stream(Action.values())
+                .filter(action -> denial(action, actor, bug, now) == null)
+                .map(Action::value)
+                .toList();
+    }
+}

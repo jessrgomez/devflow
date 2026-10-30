@@ -1,5 +1,6 @@
 <script setup>
 import AppIcon from '@/components/base/AppIcon.vue'
+import GlobalSearch from './GlobalSearch.vue'
 import LiveStatus from './LiveStatus.vue'
 import NotificationMenu from './NotificationMenu.vue'
 import ProjectSelector from './ProjectSelector.vue'
@@ -27,19 +28,7 @@ const emit = defineEmits(['open-nav'])
 
     <ProjectSelector />
 
-    <!-- Search is a visual placeholder until tasks and issues have real data (Phase 2). -->
-    <div class="topbar__search" role="search">
-      <AppIcon name="search" :size="16" />
-      <input
-        type="search"
-        class="topbar__search-input"
-        placeholder="Search tasks, issues and people"
-        aria-label="Search (not available yet)"
-        aria-describedby="search-status"
-        disabled
-      />
-      <span id="search-status" class="topbar__search-tag">Coming soon</span>
-    </div>
+    <GlobalSearch />
 
     <div class="topbar__actions">
       <LiveStatus />
@@ -71,48 +60,6 @@ const emit = defineEmits(['open-nav'])
 }
 
 /* ---------- Search placeholder ---------- */
-.topbar__search {
-  display: none;
-  flex: 1;
-  align-items: center;
-  gap: var(--space-2);
-  max-width: 420px;
-  height: 38px;
-  margin-left: var(--space-2);
-  padding: 0 var(--space-2) 0 var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-muted);
-  cursor: not-allowed; /* disabled until search exists (Phase 2) */
-}
-
-.topbar__search-input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  border: 0;
-  background: transparent;
-  cursor: not-allowed;
-  font-size: var(--text-base);
-  outline: none;
-}
-
-.topbar__search-input::placeholder {
-  color: var(--color-text-muted);
-}
-
-.topbar__search-tag {
-  flex-shrink: 0;
-  padding: 2px 8px;
-  border-radius: var(--radius-full);
-  background: var(--color-gray-100);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-}
-
-/* ---------- Right-hand actions ---------- */
 .topbar__actions {
   display: flex;
   align-items: center;
@@ -141,9 +88,4 @@ const emit = defineEmits(['open-nav'])
   }
 }
 
-@media (min-width: 900px) {
-  .topbar__search {
-    display: flex;
-  }
-}
 </style>

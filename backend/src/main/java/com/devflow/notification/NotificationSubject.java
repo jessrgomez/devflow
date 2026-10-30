@@ -9,6 +9,7 @@ import jakarta.persistence.Embeddable;
  *   { type: 'message', conversationType: 'channel', conversationId, channelName, messageId }
  *   { type: 'message', conversationType: 'ticket', conversationId, taskKey, messageId }
  *   { type: 'task', taskKey }
+ *   { type: 'bug', taskKey }       opens the bug's page in Issues & Bugs
  *   { type: 'test_case', caseKey }
  * Fields that don't apply are left out of the JSON.
  */
@@ -35,5 +36,9 @@ public record NotificationSubject(
 
     public static NotificationSubject task(String taskKey) {
         return new NotificationSubject("task", null, null, null, taskKey, null, null);
+    }
+
+    public static NotificationSubject bug(String taskKey) {
+        return new NotificationSubject("bug", null, null, null, taskKey, null, null);
     }
 }

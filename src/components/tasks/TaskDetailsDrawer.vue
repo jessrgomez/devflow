@@ -44,6 +44,9 @@ const discussionLink = computed(() =>
     ? { name: 'chat-ticket', params: { projectKey: props.project.key, taskKey: props.task.key } }
     : null,
 )
+// Bugs move through the bug workflow (Issues & Bugs), not the status menu.
+const isBug = computed(() => props.task?.type === 'bug')
+const bugLink = computed(() => (isBug.value ? { name: 'bug', params: { bugKey: props.task.key } } : null))
 const projectBoardLink = computed(() =>
   props.project && props.task
     ? { name: 'project-board', params: { projectKey: props.project.key }, query: { task: props.task.key } }
@@ -73,7 +76,7 @@ const projectBoardLink = computed(() =>
           id="task-details-status"
           class="form-control"
           :value="task.status"
-          :disabled="savingStatus || Boolean(readOnlyReason)"
+          :disabled="savingStatus || Boolean(readOnlyReason) || isBug"
           aria-describedby="task-details-status-feedback"
           @change="emit('change-status', { task, status: $event.target.value })"
         >
@@ -90,7 +93,12 @@ const projectBoardLink = computed(() =>
           <template v-if="savingStatus">Saving…</template>
           <template v-else-if="feedback">{{ feedback.message }}</template>
           <template v-else-if="readOnlyReason">{{ readOnlyReason }}</template>
+          <template v-else-if="isBug">Bugs move through triage, the fix and QA on their page.</template>
         </p>
+        <RouterLink v-if="bugLink" :to="bugLink" class="btn btn--secondary btn--sm details__bug-link">
+          <AppIcon name="bug" :size="14" />
+          Open in Issues &amp; Bugs
+        </RouterLink>
       </div>
 
       <dl class="details__grid">
@@ -156,9 +164,9 @@ const projectBoardLink = computed(() =>
         </RouterLink>
       </section>
 
-      <p class="details__note">
-        <AppIcon name="flag" :size="14" />
-        Attachments and status history arrive with Issues &amp; Bugs (Phase 3).
+      <p v-if="isBug" class="details__note">
+        <AppIcon name="bug" :size="14" />
+        Severity, steps to reproduce, attachments, QA results and the history are on the bug’s page.
       </p>
     </template>
 
@@ -265,6 +273,11 @@ const projectBoardLink = computed(() =>
 
 .details__discuss {
   margin-top: var(--space-3);
+}
+
+.details__bug-link {
+  justify-self: start;
+  margin-top: var(--space-2);
 }
 
 .details__note {

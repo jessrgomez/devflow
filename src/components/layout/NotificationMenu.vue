@@ -21,6 +21,7 @@ const TYPE_ICONS = {
   assigned: 'user',
   test_failed: 'x-circle',
   deploy: 'rocket',
+  bug_status: 'bug',
 }
 
 const workspace = useWorkspaceStore()
@@ -270,6 +271,11 @@ function openNotification(item) {
 .notification__icon--test_failed {
   background: var(--tone-red-bg);
   color: var(--tone-red-fg);
+}
+
+.notification__icon--bug_status {
+  background: var(--tone-violet-bg);
+  color: var(--tone-violet-fg);
 }
 
 .notification__icon--deploy {

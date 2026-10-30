@@ -50,6 +50,7 @@ export const MODULES = [
     icon: 'bug',
     section: 'main',
     phase: 3,
+    available: true,
     summary: 'Track bugs with severity, reproduction steps and a clear status history.',
     planned: [
       'Severity and reproduction steps',

@@ -1,11 +1,9 @@
 package com.devflow.qa;
 
+import com.devflow.common.InlineFiles;
 import com.devflow.common.PatchBody;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
-import org.springframework.http.ContentDisposition;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -24,14 +22,6 @@ import org.springframework.web.multipart.MultipartFile;
 @RestController
 @RequestMapping("/api")
 public class QaController {
-
-    /*
-     * Evidence is uploaded by users, so a download can never run as a page of
-     * this site: scripts are off (sandbox) and the browser must not guess another
-     * type (nosniff). PDFs skip the sandbox because Chrome won't show them inside one.
-     */
-    private static final String EVIDENCE_CSP = "default-src 'none'; img-src 'self'; media-src 'self'; "
-            + "style-src 'unsafe-inline'; sandbox";
 
     private final TestCaseService testCases;
     private final TestResultService results;
@@ -86,21 +76,15 @@ public class QaController {
         return results.record(testCaseId, result, List.of());
     }
 
+    /** Results that found, retested or reopened this bug (the bug page). */
+    @GetMapping("/tasks/{taskId}/test-results")
+    public List<TestResultService.BugTestResult> listForBug(@PathVariable String taskId) {
+        return results.listForBug(taskId);
+    }
+
     @GetMapping("/evidence/{evidenceId}/content")
     public ResponseEntity<byte[]> downloadEvidence(@PathVariable String evidenceId) {
         TestResultService.EvidenceDownload file = results.download(evidenceId);
-        MediaType type = MediaType.parseMediaType(file.contentType());
-        if ("text".equals(type.getType()) && type.getCharset() == null) {
-            type = new MediaType(type, StandardCharsets.UTF_8);
-        }
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(type);
-        headers.setContentDisposition(ContentDisposition.inline().filename(file.name(), StandardCharsets.UTF_8).build());
-        headers.set("X-Content-Type-Options", "nosniff");
-        if (!MediaType.APPLICATION_PDF.equalsTypeAndSubtype(type)) {
-            headers.set("Content-Security-Policy", EVIDENCE_CSP);
-        }
-        headers.setCacheControl("private, max-age=3600");
-        return new ResponseEntity<>(file.content(), headers, HttpStatus.OK);
+        return InlineFiles.response(file.name(), file.contentType(), file.content());
     }
 }

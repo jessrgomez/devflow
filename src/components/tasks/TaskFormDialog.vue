@@ -47,6 +47,10 @@ const FIELD_ELEMENT_IDS = {
 }
 
 const isEdit = computed(() => Boolean(props.task))
+// A bug's status follows the bug workflow, and a task can't become a bug or stop being one
+// once saved (the API refuses both). New bugs start in To do.
+const isSavedBug = computed(() => props.task?.type === 'bug')
+const statusLocked = computed(() => isSavedBug.value || (!isEdit.value && form.type === 'bug'))
 const form = reactive({
   projectId: '',
   title: '',
@@ -142,6 +146,14 @@ watch(
   () => {
     if (isEdit.value || !form.assigneeId) return
     if (!memberIds.value.includes(form.assigneeId)) form.assigneeId = ''
+  },
+)
+
+// Choosing Bug for a new task puts it in To do (Open).
+watch(
+  () => form.type,
+  (type) => {
+    if (!isEdit.value && type === 'bug') form.status = 'todo'
   },
 )
 
@@ -263,16 +275,30 @@ function cancel() {
             </template>
           </FormField>
 
-          <FormField id="task-type" label="Type" :error="errors.type" required>
+          <FormField
+            id="task-type"
+            label="Type"
+            :hint="isEdit ? (isSavedBug ? 'A bug stays a bug.' : 'Report bugs in Issues & Bugs.') : ''"
+            :error="errors.type"
+            required
+          >
             <template #default="{ describedBy, invalid }">
               <select
                 id="task-type"
                 v-model="form.type"
                 class="form-control"
+                :disabled="isEdit"
                 :aria-describedby="describedBy"
                 :aria-invalid="invalid"
               >
-                <option v-for="type in TASK_TYPES" :key="type.key" :value="type.key">{{ type.label }}</option>
+                <option
+                  v-for="type in TASK_TYPES"
+                  :key="type.key"
+                  :value="type.key"
+                  :disabled="isEdit && !isSavedBug && type.key === 'bug'"
+                >
+                  {{ type.label }}
+                </option>
               </select>
             </template>
           </FormField>
@@ -293,12 +319,19 @@ function cancel() {
             </template>
           </FormField>
 
-          <FormField id="task-status" label="Status" :error="errors.status" required>
+          <FormField
+            id="task-status"
+            label="Status"
+            :hint="statusLocked ? 'Bugs move through the bug workflow in Issues & Bugs.' : ''"
+            :error="errors.status"
+            required
+          >
             <template #default="{ describedBy, invalid }">
               <select
                 id="task-status"
                 v-model="form.status"
                 class="form-control"
+                :disabled="statusLocked"
                 :aria-describedby="describedBy"
                 :aria-invalid="invalid"
               >
