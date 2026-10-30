@@ -2,6 +2,7 @@ package com.devflow.qa;
 
 import com.devflow.activity.ActivityService;
 import com.devflow.auth.AccessPolicy;
+import com.devflow.bug.BugService;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.FieldErrors;
 import com.devflow.common.Ids;
@@ -51,6 +52,10 @@ public class TestResultService {
     public record QaSummary(int passed, int failed, int blocked, int notRun, Instant lastRunAt) {
     }
 
+    /** A result that found, retested or reopened a bug, with the test case it ran (the bug page's QA panel). */
+    public record BugTestResult(TestResultResponse result, String testCaseKey, String testCaseTitle) {
+    }
+
     /** An evidence file's bytes with what the download needs to send them. */
     public record EvidenceDownload(String name, String contentType, byte[] content) {
     }
@@ -69,10 +74,12 @@ public class TestResultService {
     private final TimeSource time;
     private final AccessPolicy access;
     private final LiveUpdates live;
+    private final BugService bugs;
 
     public TestResultService(TestCaseRepository testCases, TestResultRepository results, EvidenceRepository evidence,
             EvidenceFileRepository evidenceFiles, ProjectService projects, TaskService tasks,
-            ActivityService activity, CurrentUser currentUser, TimeSource time, AccessPolicy access, LiveUpdates live) {
+            ActivityService activity, CurrentUser currentUser, TimeSource time, AccessPolicy access, LiveUpdates live,
+            BugService bugs) {
         this.testCases = testCases;
         this.results = results;
         this.evidence = evidence;
@@ -84,6 +91,7 @@ public class TestResultService {
         this.time = time;
         this.access = access;
         this.live = live;
+        this.bugs = bugs;
     }
 
     /** The project's results, oldest first, with their evidence. */
@@ -96,6 +104,27 @@ public class TestResultService {
         return projectResults.stream()
                 .map(result -> TestResultResponse.from(result,
                         evidenceByResult.getOrDefault(result.getId(), List.of())))
+                .toList();
+    }
+
+    /** The results that refer to this bug, oldest first, with their evidence. */
+    @Transactional(readOnly = true)
+    public List<BugTestResult> listForBug(String taskId) {
+        Task bug = tasks.require(taskId);
+        List<TestResult> bugResults = results.findByBugTaskIdOrderByExecutedAtAsc(bug.getId());
+        Map<String, List<EvidenceResponse>> evidenceByResult = evidenceFor(
+                bugResults.stream().map(TestResult::getId).toList());
+        Map<String, TestCase> cases = testCases.findAllById(
+                bugResults.stream().map(TestResult::getTestCaseId).distinct().toList()).stream()
+                .collect(Collectors.toMap(TestCase::getId, testCase -> testCase));
+        return bugResults.stream()
+                .map(result -> {
+                    TestCase testCase = cases.get(result.getTestCaseId());
+                    return new BugTestResult(TestResultResponse.from(result,
+                            evidenceByResult.getOrDefault(result.getId(), List.of())),
+                            testCase == null ? null : testCase.getKey(),
+                            testCase == null ? null : testCase.getTitle());
+                })
                 .toList();
     }
 
@@ -159,15 +188,16 @@ public class TestResultService {
             bugTask = tasks.createTask(project.getId(), new TaskRequest(handoff.title(),
                     BugReport.describe(testCase, notes, linkUrls, uploads.size()), TaskMeta.BUG, TaskMeta.TODO,
                     handoff.priority(), handoff.assigneeId(), null, null));
+            bugs.describeFromTest(bugTask, BugReport.steps(testCase), BugReport.expected(testCase), notes);
         } else if (handoff != null) {
             bugTask = linkedBug;
             if (Boolean.TRUE.equals(handoff.reopen()) && QaMeta.FIX_READY_STATUSES.contains(bugTask.getStatus())) {
-                bugTask = tasks.changeStatus(bugTask, TaskMeta.TODO);
+                bugs.sendBackFromTest(bugTask, "Failed again in " + testCase.getKey() + ": " + notes, "handoff.reopen");
             }
         } else if (QaMeta.PASSED.equals(status) && isRetest && previous.getBugTaskId() != null) {
             bugTask = tasks.require(previous.getBugTaskId());
-            if (Boolean.TRUE.equals(request.closeBug()) && !TaskMeta.DONE.equals(bugTask.getStatus())) {
-                bugTask = tasks.changeStatus(bugTask, TaskMeta.DONE);
+            if (Boolean.TRUE.equals(request.closeBug())) {
+                bugs.verifyFromTest(bugTask, "Retest of " + testCase.getKey() + " passed.", "closeBug");
             }
         }
 

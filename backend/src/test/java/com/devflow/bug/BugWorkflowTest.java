@@ -1,0 +1,95 @@
+package com.devflow.bug;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.devflow.bug.BugWorkflow.Action;
+import com.devflow.bug.BugWorkflow.Actor;
+import com.devflow.bug.BugWorkflow.BugState;
+import com.devflow.bug.BugWorkflow.Denial;
+import java.time.Duration;
+import java.time.Instant;
+import org.junit.jupiter.api.Test;
+
+class BugWorkflowTest {
+
+    private static final Instant NOW = Instant.parse("2026-10-30T12:00:00Z");
+    private static final Actor LEAD = new Actor("u-4", true);
+    private static final Actor DEVELOPER = new Actor("u-3", false);
+    private static final Actor TESTER = new Actor("u-2", false);
+    private static final Actor REPORTER = new Actor("u-1", false);
+
+    private static BugState bug(String status) {
+        return new BugState(status, "u-3", "u-1", BugMeta.CLOSED.equals(status) ? NOW.minus(Duration.ofDays(5)) : null);
+    }
+
+    @Test
+    void eachStepOnlyStartsFromItsStatuses() {
+        Denial denial = BugWorkflow.denial(Action.PASS_QA, TESTER, bug(BugMeta.IN_PROGRESS), NOW);
+        assertThat(denial.kind()).isEqualTo(Denial.Kind.STATE);
+        assertThat(denial.message()).isEqualTo("This bug is in progress now, so you can’t verify it.");
+        assertThat(BugWorkflow.denial(Action.CLOSE, LEAD, bug(BugMeta.READY_FOR_QA), NOW).kind())
+                .isEqualTo(Denial.Kind.STATE);
+    }
+
+    @Test
+    void onlyLeadsTriage() {
+        assertThat(BugWorkflow.denial(Action.TRIAGE, LEAD, bug(BugMeta.OPEN), NOW)).isNull();
+        assertThat(BugWorkflow.denial(Action.TRIAGE, DEVELOPER, bug(BugMeta.OPEN), NOW).kind())
+                .isEqualTo(Denial.Kind.NOT_ALLOWED);
+    }
+
+    @Test
+    void startingWorkNeedsAnAssigneeAndIsTheirs() {
+        BugState unassigned = new BugState(BugMeta.TRIAGED, null, "u-1", null);
+        assertThat(BugWorkflow.denial(Action.START, LEAD, unassigned, NOW).kind()).isEqualTo(Denial.Kind.MISSING_INFO);
+        assertThat(BugWorkflow.denial(Action.START, DEVELOPER, bug(BugMeta.TRIAGED), NOW)).isNull();
+        assertThat(BugWorkflow.denial(Action.START, TESTER, bug(BugMeta.TRIAGED), NOW).kind())
+                .isEqualTo(Denial.Kind.NOT_ALLOWED);
+    }
+
+    @Test
+    void theDeveloperCantTestTheirOwnFix() {
+        assertThat(BugWorkflow.denial(Action.START_QA, DEVELOPER, bug(BugMeta.READY_FOR_QA), NOW).message())
+                .isEqualTo("You worked on this fix, so someone else has to test it.");
+        assertThat(BugWorkflow.denial(Action.PASS_QA, DEVELOPER, bug(BugMeta.QA_TESTING), NOW)).isNotNull();
+        // Not even a lead who is also the assignee.
+        BugState leadsOwnFix = new BugState(BugMeta.QA_TESTING, "u-4", "u-1", null);
+        assertThat(BugWorkflow.denial(Action.PASS_QA, LEAD, leadsOwnFix, NOW)).isNotNull();
+        assertThat(BugWorkflow.denial(Action.PASS_QA, TESTER, bug(BugMeta.QA_TESTING), NOW)).isNull();
+        // Failing QA is never blocked: finding a problem is always welcome.
+        assertThat(BugWorkflow.denial(Action.FAIL_QA, DEVELOPER, bug(BugMeta.QA_TESTING), NOW)).isNull();
+    }
+
+    @Test
+    void closingIsForTheReporterOrALead() {
+        assertThat(BugWorkflow.denial(Action.CLOSE, REPORTER, bug(BugMeta.VERIFIED), NOW)).isNull();
+        assertThat(BugWorkflow.denial(Action.CLOSE, LEAD, bug(BugMeta.VERIFIED), NOW)).isNull();
+        assertThat(BugWorkflow.denial(Action.CLOSE, DEVELOPER, bug(BugMeta.VERIFIED), NOW).kind())
+                .isEqualTo(Denial.Kind.NOT_ALLOWED);
+    }
+
+    @Test
+    void closedBugsCanBeReopenedFor90Days() {
+        assertThat(BugWorkflow.denial(Action.REOPEN, TESTER, bug(BugMeta.CLOSED), NOW)).isNull();
+        BugState longClosed = new BugState(BugMeta.CLOSED, "u-3", "u-1", NOW.minus(Duration.ofDays(90)));
+        assertThat(BugWorkflow.denial(Action.REOPEN, TESTER, longClosed, NOW).kind()).isEqualTo(Denial.Kind.STATE);
+        assertThat(BugWorkflow.denial(Action.REOPEN, TESTER, bug(BugMeta.VERIFIED), NOW)).isNull();
+    }
+
+    @Test
+    void someStepsNeedANote() {
+        assertThat(BugWorkflow.noteProblem(Action.SUBMIT_FOR_QA, "")).isEqualTo("Describe the fix, so QA knows what to test.");
+        assertThat(BugWorkflow.noteProblem(Action.FAIL_QA, "")).isEqualTo("Describe what still fails.");
+        assertThat(BugWorkflow.noteProblem(Action.REOPEN, "")).isEqualTo("Explain why the bug is back.");
+        assertThat(BugWorkflow.noteProblem(Action.TRIAGE, "")).isNull();
+        assertThat(BugWorkflow.noteProblem(Action.PASS_QA, "x".repeat(1001))).startsWith("Keep the note under 1000");
+    }
+
+    @Test
+    void availableListsWhatThePersonCanDoNow() {
+        assertThat(BugWorkflow.available(LEAD, bug(BugMeta.OPEN), NOW)).containsExactly("triage");
+        assertThat(BugWorkflow.available(TESTER, bug(BugMeta.READY_FOR_QA), NOW)).containsExactly("start_qa", "fail_qa");
+        assertThat(BugWorkflow.available(DEVELOPER, bug(BugMeta.READY_FOR_QA), NOW)).containsExactly("fail_qa");
+        assertThat(BugWorkflow.available(REPORTER, bug(BugMeta.VERIFIED), NOW)).containsExactly("close", "reopen");
+    }
+}

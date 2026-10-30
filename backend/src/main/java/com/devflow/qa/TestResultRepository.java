@@ -14,6 +14,8 @@ interface TestResultRepository extends JpaRepository<TestResult, String> {
 
     List<TestResult> findByProjectIdOrderByExecutedAtAsc(String projectId);
 
+    List<TestResult> findByBugTaskIdOrderByExecutedAtAsc(String bugTaskId);
+
     /** The case's newest result. Results of one case never share an executedAt (see TestResultService). */
     Optional<TestResult> findFirstByTestCaseIdOrderByExecutedAtDesc(String testCaseId);
 

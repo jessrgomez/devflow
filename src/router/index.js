@@ -48,6 +48,19 @@ const routes = [
         component: () => import('@/views/ProjectBoardView.vue'),
       },
       {
+        // ?project=WEB (or all) and the filters are in the query; the view sets the title.
+        path: 'issues',
+        name: 'issues',
+        component: () => import('@/views/IssuesView.vue'),
+        meta: { title: 'Issues & Bugs' },
+      },
+      {
+        // One bug by key: /issues/WEB-145. The view sets the title.
+        path: 'issues/:bugKey',
+        name: 'bug',
+        component: () => import('@/views/BugDetailView.vue'),
+      },
+      {
         // /qa opens the selected project (the view adds its key); the view sets the full title.
         path: 'qa/:projectKey?',
         name: 'qa',

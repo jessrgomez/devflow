@@ -9,12 +9,12 @@ import java.util.Map;
  * What can be attached to a test result, from src/utils/testResultValidation.js
  * and src/utils/evidence.js (same limits and messages).
  */
-final class EvidenceRules {
+public final class EvidenceRules {
 
-    static final int MAX_ITEMS = 6;
-    static final int MAX_FILE_MB = 10;
+    public static final int MAX_ITEMS = 6;
+    public static final int MAX_FILE_MB = 10;
     static final long MAX_FILE_BYTES = MAX_FILE_MB * 1024L * 1024L;
-    static final int NAME_MAX = 255;
+    public static final int NAME_MAX = 255;
     static final int URL_MAX = 2048;
     private static final int LINK_LABEL_MAX = 80;
 
@@ -23,7 +23,7 @@ final class EvidenceRules {
      * stored and served as. The browser's own type isn't trusted. SVG isn't
      * accepted because it can contain scripts.
      */
-    static final Map<String, String> CONTENT_TYPES = Map.ofEntries(
+    public static final Map<String, String> CONTENT_TYPES = Map.ofEntries(
             Map.entry("png", "image/png"),
             Map.entry("jpg", "image/jpeg"),
             Map.entry("jpeg", "image/jpeg"),
@@ -45,13 +45,13 @@ final class EvidenceRules {
     private EvidenceRules() {
     }
 
-    static String extension(String fileName) {
+    public static String extension(String fileName) {
         int dot = fileName.lastIndexOf('.');
         return dot == -1 ? "" : fileName.substring(dot + 1).toLowerCase(Locale.ROOT);
     }
 
     /** Why a file can't be attached, or null if it can. */
-    static String checkFile(String fileName, long size) {
+    public static String checkFile(String fileName, long size) {
         if (!CONTENT_TYPES.containsKey(extension(fileName))) {
             return fileName + " can’t be attached. Use an image, video, PDF or text log.";
         }

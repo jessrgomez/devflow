@@ -1,5 +1,5 @@
 <script setup>
-/* A task key (WEB-147) that opens the task on its project board. */
+/* A task key (WEB-147) that opens the task on its project board, or a bug's page in Issues & Bugs. */
 import { computed } from 'vue'
 
 const props = defineProps({
@@ -7,11 +7,11 @@ const props = defineProps({
   projectKey: { type: String, required: true },
 })
 
-const to = computed(() => ({
-  name: 'project-board',
-  params: { projectKey: props.projectKey },
-  query: { task: props.task.key },
-}))
+const to = computed(() =>
+  props.task.type === 'bug'
+    ? { name: 'bug', params: { bugKey: props.task.key } }
+    : { name: 'project-board', params: { projectKey: props.projectKey }, query: { task: props.task.key } },
+)
 </script>
 
 <template>

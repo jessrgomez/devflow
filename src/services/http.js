@@ -83,8 +83,9 @@ async function readJson(response) {
  * @param {*}      [options.body]   Sent as JSON, or as multipart if it is a FormData.
  * @param {boolean} [options.quietUnauthorized]  Don't call the 401 handler (e.g. a wrong password).
  * @param {boolean} [options.simulatable]  Page data that the dev-only ?simulate= switch applies to.
+ * @param {AbortSignal} [options.signal]  Cancels the request (it then rejects with an AbortError, not an ApiError).
  */
-export async function apiRequest(method, path, { body, quietUnauthorized = false, simulatable = false } = {}) {
+export async function apiRequest(method, path, { body, quietUnauthorized = false, simulatable = false, signal } = {}) {
   const simulated = simulatedFailure(method, path, simulatable)
   if (simulated) return simulated
 
@@ -104,8 +105,10 @@ export async function apiRequest(method, path, { body, quietUnauthorized = false
       headers,
       body: body === undefined || isForm ? body : JSON.stringify(body),
       credentials: 'same-origin',
+      signal,
     })
-  } catch {
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err // cancelled on purpose, e.g. a newer search started
     throw new ApiError(UNREACHABLE_MESSAGE, { status: 0 })
   }
 

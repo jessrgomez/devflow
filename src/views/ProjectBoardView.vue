@@ -83,7 +83,8 @@ const assigneeOptions = computed(() => [
 const canManageProjects = computed(() => auth.can(PERMISSIONS.MANAGE_PROJECTS))
 const canWork = computed(() => auth.canWorkIn(project.value))
 const readOnlyReason = computed(() => (canWork.value ? '' : auth.whyReadOnly()))
-const canMoveTask = () => canWork.value
+// Bugs move through the bug workflow (Issues & Bugs), so they can't be dragged to another column.
+const canMoveTask = (task) => canWork.value && task.type !== 'bug'
 
 // ---------- Edit project (name, color, members) ----------
 const projectDialog = reactive({ open: false })

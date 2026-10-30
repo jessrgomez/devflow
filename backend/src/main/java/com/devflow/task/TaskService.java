@@ -22,6 +22,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,10 +43,15 @@ public class TaskService {
     private final AccessPolicy access;
     private final LiveUpdates live;
     private final ReleaseRepository releases;
+    private final ApplicationEventPublisher events;
+
+    /** Published in the creating transaction, so the bug tracker can add a new bug's details. */
+    public record TaskCreated(Task task) {
+    }
 
     public TaskService(TaskRepository tasks, ProjectService projects, UserRepository users, ActivityService activity,
             NotificationService notifications, CurrentUser currentUser, TimeSource time, AccessPolicy access,
-            LiveUpdates live, ReleaseRepository releases) {
+            LiveUpdates live, ReleaseRepository releases, ApplicationEventPublisher events) {
         this.tasks = tasks;
         this.projects = projects;
         this.users = users;
@@ -56,6 +62,7 @@ public class TaskService {
         this.access = access;
         this.live = live;
         this.releases = releases;
+        this.events = events;
     }
 
     /** The task, or a 404. */
@@ -93,6 +100,9 @@ public class TaskService {
         access.requireWorkIn(project);
         TaskValidator.Values values = TaskValidator.Values.of(request);
         TaskValidator.validate(values, true, earliestDueDate(), project.getMemberIds(), null).throwIfAny();
+        if (TaskMeta.BUG.equals(values.type()) && !TaskMeta.TODO.equals(values.status())) {
+            throw ValidationException.of("status", "New bugs start in To do (Open) and move through the bug workflow.");
+        }
         checkAssignee(values.assigneeId(), null);
 
         int number = tasks.findMaxNumber(projectId) + 1;
@@ -100,6 +110,7 @@ public class TaskService {
                 time.now());
         task.apply(values, task.getCreatedAt());
         tasks.save(task);
+        events.publishEvent(new TaskCreated(task));
 
         activity.record(projectId, "created", "created", task.getKey(), "“" + task.getTitle() + "”");
         notifyAssignee(task);
@@ -125,6 +136,7 @@ public class TaskService {
                 Text.trimToNull(changes.string("assigneeId", current.assigneeId())),
                 Text.trimToNull(changes.string("dueDate", current.dueDate())),
                 changes.integer("storyPoints", current.storyPoints()));
+        checkBugWorkflow(task, values);
         String releaseId = Text.trimToNull(changes.string("releaseId", task.getReleaseId()));
         if (!Objects.equals(releaseId, task.getReleaseId())) {
             checkReleaseChange(task, releaseId);
@@ -137,6 +149,17 @@ public class TaskService {
     @Transactional
     public Task changeStatus(Task task, String status) {
         return save(task, withStatus(TaskValidator.Values.of(task), status));
+    }
+
+    /**
+     * Puts a bug in the board column of its new workflow status (BugService has checked the
+     * step and records its own activity entry).
+     */
+    @Transactional
+    public Task moveBug(Task task, String status) {
+        task.apply(withStatus(TaskValidator.Values.of(task), status), time.now());
+        live.taskSaved(TaskResponse.from(task));
+        return task;
     }
 
     private Task save(Task task, TaskValidator.Values values) {
@@ -165,6 +188,24 @@ public class TaskService {
         }
         live.taskSaved(TaskResponse.from(task));
         return task;
+    }
+
+    /**
+     * A bug's status follows the bug workflow (Issues & Bugs), where each step has its own
+     * rules, so the board and the task form can't move it. A task can't turn into a bug or
+     * stop being one either: bugs have details and a history that tasks don't.
+     */
+    private static void checkBugWorkflow(Task task, TaskValidator.Values values) {
+        boolean isBug = TaskMeta.BUG.equals(task.getType());
+        if (isBug != TaskMeta.BUG.equals(values.type())) {
+            throw ValidationException.of("type", isBug
+                    ? task.getKey() + " is tracked as a bug, so its type can’t change."
+                    : "A task can’t become a bug. Report the bug in Issues & Bugs instead.");
+        }
+        if (isBug && !task.getStatus().equals(values.status())) {
+            throw ValidationException.of("status", task.getKey()
+                    + " is a bug: move it through the bug workflow in Issues & Bugs.");
+        }
     }
 
     /** Removed people can't be given tasks; a task they already have keeps its assignee (history). */
@@ -197,8 +238,10 @@ public class TaskService {
     }
 
     private void notifyAssignee(Task task) {
+        NotificationSubject subject = TaskMeta.BUG.equals(task.getType()) ? NotificationSubject.bug(task.getKey())
+                : NotificationSubject.task(task.getKey());
         notifications.notify(task.getAssigneeId(), "assigned", task.getProjectId(), "assigned you", task.getKey(),
-                null, NotificationSubject.task(task.getKey()));
+                null, subject);
     }
 
     private String userName(String userId) {

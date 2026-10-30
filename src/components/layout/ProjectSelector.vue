@@ -28,9 +28,12 @@ function chooseProject(projectId) {
 
   // On a project's board, QA Center or chat, switching project shows that project's page.
   const targetRoute = PROJECT_ROUTES[route.name]
+  const projectKey = workspace.projectsById[projectId]?.key
   if (targetRoute) {
-    const projectKey = workspace.projectsById[projectId]?.key
     if (projectKey) router.push({ name: targetRoute, params: { projectKey } })
+  } else if (route.name === 'issues' && projectKey) {
+    // Issues & Bugs keeps the project in the query (it can also show all projects).
+    router.push({ name: 'issues', query: { project: projectKey } })
   }
 }
 </script>

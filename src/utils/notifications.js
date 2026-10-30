@@ -3,13 +3,14 @@
  *
  * Notification shape (GET /api/notifications, and "notification.created" live updates):
  *   id, userId (recipient), projectId, actorId, actor (the user, embedded), createdAt (ISO), read
- *   type: mention | discussion | assigned | review_requested | test_failed | deploy
+ *   type: mention | discussion | assigned | review_requested | test_failed | deploy | bug_status
  *   message + target  rendered as "<actor> <message> <target>", e.g. "mentioned you in #general"
  *   excerpt           optional quote (the message text for mentions and discussions)
  *   subject           what the notification opens, or null:
  *     { type: 'message', conversationType: 'channel', conversationId, channelName, messageId }
  *     { type: 'message', conversationType: 'ticket', conversationId, taskKey, messageId }
  *     { type: 'task', taskKey }
+ *     { type: 'bug', taskKey }           (the bug's page in Issues & Bugs)
  *     { type: 'test_case', caseKey }
  */
 
@@ -34,6 +35,9 @@ export function notificationLink(notification, projectKey) {
   }
   if (subject.type === 'task') {
     return { name: 'project-board', params: { projectKey }, query: { task: subject.taskKey } }
+  }
+  if (subject.type === 'bug') {
+    return { name: 'bug', params: { bugKey: subject.taskKey } }
   }
   if (subject.type === 'test_case') {
     return { name: 'qa', params: { projectKey }, query: { case: subject.caseKey } }

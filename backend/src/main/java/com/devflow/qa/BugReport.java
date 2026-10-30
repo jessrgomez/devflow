@@ -13,6 +13,24 @@ final class BugReport {
     private BugReport() {
     }
 
+    /** The test's numbered steps ("1. Open Billing"), for the bug's steps to reproduce. */
+    static String steps(TestCase testCase) {
+        List<TestStep> steps = testCase.getSteps();
+        String list = IntStream.range(0, steps.size())
+                .mapToObj(i -> (i + 1) + ". " + steps.get(i).action())
+                .collect(Collectors.joining("\n"));
+        return testCase.getPreconditions().isEmpty() ? list
+                : "Preconditions: " + testCase.getPreconditions() + "\n" + list;
+    }
+
+    /** What each step should do, numbered like the steps. */
+    static String expected(TestCase testCase) {
+        List<TestStep> steps = testCase.getSteps();
+        return IntStream.range(0, steps.size())
+                .mapToObj(i -> (i + 1) + ". " + steps.get(i).expected())
+                .collect(Collectors.joining("\n"));
+    }
+
     static String describe(TestCase testCase, String notes, List<String> linkUrls, int fileCount) {
         List<TestStep> steps = testCase.getSteps();
         String stepList = IntStream.range(0, steps.size())

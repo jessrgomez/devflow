@@ -21,6 +21,7 @@ import TestResultFormDialog from '@/components/qa/TestResultFormDialog.vue'
 import { useProjectQa } from '@/composables/useProjectQa.js'
 import { useTaskFilters } from '@/composables/useTaskFilters.js'
 import { RESULT_FILTERS, getResultMeta } from '@/constants/qaMeta.js'
+import { getStatusMeta } from '@/constants/taskMeta.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
@@ -229,10 +230,10 @@ function describeSavedResult(row, payload, { result, bugTask }, bugStatusBefore)
   if (payload.handoff?.type === 'create') return `${message} Created bug ${bugTask.key}.`
   if (payload.handoff?.type === 'link') {
     return bugTask.status !== bugStatusBefore
-      ? `${message} Linked ${bugTask.key} and moved it back to To do.`
+      ? `${message} Linked ${bugTask.key} and sent it back to ${getStatusMeta(bugTask.status).label}.`
       : `${message} Linked to ${bugTask.key}.`
   }
-  if (bugTask.status !== bugStatusBefore) return `${message} ${bugTask.key} moved to Done.`
+  if (bugTask.status !== bugStatusBefore) return `${message} ${bugTask.key} is verified.`
   return message
 }
 

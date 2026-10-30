@@ -97,8 +97,9 @@ const linkedBug = computed(() => props.tasks.find((task) => task.id === form.bug
 const canReopenLinkedBug = computed(
   () => form.handoff === 'link' && Boolean(linkedBug.value) && FIX_READY_STATUSES.includes(linkedBug.value.status),
 )
+// Only a fix that was sent to QA can be verified (the bug is In QA on the board).
 const canCloseBug = computed(
-  () => form.status === 'passed' && Boolean(previousBug.value) && previousBug.value.status !== 'done',
+  () => form.status === 'passed' && Boolean(previousBug.value) && previousBug.value.status === 'qa',
 )
 
 const notesField = computed(() => {
@@ -499,7 +500,8 @@ function cancel() {
             <label v-if="canReopenLinkedBug" class="choice choice--checkbox">
               <input v-model="form.reopenBug" type="checkbox" />
               <span>
-                Reopen {{ linkedBug.key }}: move it from {{ getStatusMeta(linkedBug.status).label }} back to To do
+                Send {{ linkedBug.key }} back:
+                {{ linkedBug.status === 'qa' ? 'it fails QA and goes back to In progress' : 'reopen it (back to Open, to be triaged)' }}
               </span>
             </label>
           </div>
@@ -509,8 +511,10 @@ function cancel() {
         <label v-if="canCloseBug" class="choice choice--checkbox section close-bug">
           <input v-model="form.closeBug" type="checkbox" />
           <span>
-            Close {{ previousBug.key }}: move it from {{ getStatusMeta(previousBug.status).label }} to Done
-            <span class="choice__hint">The fix is confirmed by this passing retest.</span>
+            Verify the fix for {{ previousBug.key }}: move it to Verified
+            <span class="choice__hint">
+              This passing retest confirms the fix. Someone other than the bug’s assignee has to verify it.
+            </span>
           </span>
         </label>
       </fieldset>

@@ -1,5 +1,6 @@
 package com.devflow.live;
 
+import com.devflow.bug.BugResponses.BugSummary;
 import com.devflow.chat.ChatResponses.ChannelResponse;
 import com.devflow.chat.ChatResponses.MessageResponse;
 import com.devflow.integration.GitLinkResponse;
@@ -44,6 +45,11 @@ public class LiveUpdates {
 
     public void taskSaved(TaskResponse task) {
         toEveryone("task.saved", task.projectId(), task);
+    }
+
+    /** A bug's details, workflow status or attachments changed (its task is announced with task.saved). */
+    public void bugSaved(BugSummary bug) {
+        toEveryone("bug.saved", bug.projectId(), bug);
     }
 
     public void projectSaved(ProjectResponse project) {

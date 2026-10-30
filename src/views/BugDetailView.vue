@@ -1,0 +1,633 @@
+<script setup>
+/*
+ * One bug: /issues/:bugKey (e.g. /issues/WEB-145). Its details, reproduction,
+ * attachments and QA evidence, comments, history and QA results, with the
+ * workflow steps the signed-in user can take now (the API lists them and checks
+ * them again when one is taken). Changes by others arrive live.
+ */
+import { computed, reactive, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import AppIcon from '@/components/base/AppIcon.vue'
+import BaseAvatar from '@/components/base/BaseAvatar.vue'
+import BaseBadge from '@/components/base/BaseBadge.vue'
+import BasePanel from '@/components/base/BasePanel.vue'
+import ReadOnlyNotice from '@/components/base/ReadOnlyNotice.vue'
+import StateMessage from '@/components/base/StateMessage.vue'
+import BugAttachments from '@/components/bugs/BugAttachments.vue'
+import BugComments from '@/components/bugs/BugComments.vue'
+import BugFormDialog from '@/components/bugs/BugFormDialog.vue'
+import BugHistory from '@/components/bugs/BugHistory.vue'
+import BugQaResults from '@/components/bugs/BugQaResults.vue'
+import BugTransitionDialog from '@/components/bugs/BugTransitionDialog.vue'
+import TaskPriority from '@/components/tasks/TaskPriority.vue'
+import { useAsyncData } from '@/composables/useAsyncData.js'
+import { useLiveEvents } from '@/composables/useLiveEvents.js'
+import {
+  BUG_ACTIONS,
+  BUG_STATUSES,
+  getBugStatusMeta,
+  getEnvironmentMeta,
+  getSeverityMeta,
+} from '@/constants/bugMeta.js'
+import { getStatusMeta, getTypeMeta } from '@/constants/taskMeta.js'
+import {
+  attachFiles,
+  fetchBug,
+  fetchBugHistory,
+  fetchBugTestResults,
+  transitionBug,
+  updateBug,
+} from '@/services/bugService.js'
+import { useAuthStore } from '@/stores/authStore.js'
+import { useToastStore } from '@/stores/toastStore.js'
+import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+import { changedBugFields } from '@/utils/bugValidation.js'
+import { formatDateTime } from '@/utils/dates.js'
+
+const route = useRoute()
+const workspace = useWorkspaceStore()
+const auth = useAuthStore()
+const toast = useToastStore()
+
+const bugKey = computed(() => String(route.params.bugKey ?? '').toUpperCase())
+
+// ---------- Data ----------
+const { data: bug, status, error, reload, refresh, refreshSoon } = useAsyncData(bugKey, fetchBug)
+const history = useAsyncData(bugKey, fetchBugHistory)
+const qaRuns = useAsyncData(() => bug.value?.id ?? null, fetchBugTestResults)
+
+const isLoading = computed(() => status.value === 'idle' || status.value === 'loading')
+const isNotFound = computed(() => status.value === 'error' && error.value?.status === 404)
+const project = computed(() => (bug.value ? workspace.projectsById[bug.value.projectId] : null))
+
+watch(
+  bug,
+  (current) => {
+    if (current) document.title = `${current.key} ${current.title} · Issues & Bugs · DevFlow`
+  },
+  { immediate: true },
+)
+
+/** After a change: the bug as the API returned it, then its history. */
+function showSaved(saved) {
+  bug.value = saved
+  history.refresh()
+}
+
+useLiveEvents((event) => {
+  if (!bug.value) return
+  if (event.type === 'resync') {
+    refresh()
+    history.refresh()
+    qaRuns.refresh()
+    return
+  }
+  const isThisBug =
+    (event.type === 'bug.saved' || event.type === 'task.saved') && event.data?.id === bug.value.id
+  if (isThisBug) {
+    refreshSoon()
+    history.refreshSoon()
+  } else if (event.type === 'testResult.saved' && event.data?.bugTaskId === bug.value.id) {
+    qaRuns.refreshSoon()
+  }
+})
+
+// ---------- Permissions (from the API: what this person can do now) ----------
+const canWork = computed(() => auth.canWorkIn(project.value))
+const readOnlyReason = computed(() => {
+  if (!bug.value) return ''
+  if (!canWork.value) return auth.whyReadOnly()
+  if (!bug.value.canEdit) return `${bug.value.key} is closed. Reopen it to change it or add files.`
+  return ''
+})
+const availableActions = computed(() =>
+  BUG_ACTIONS.filter((action) => bug.value?.availableActions.includes(action.key)),
+)
+
+/** Why there's nothing to do here (shown when no step is available to this person). */
+const waitingFor = computed(() => {
+  const current = bug.value
+  if (!current || !canWork.value || availableActions.value.length > 0) return ''
+  const name = (id) => workspace.usersById[id]?.name
+  return {
+    open: 'Waiting for a manager or admin to triage it.',
+    triaged: current.assigneeId
+      ? `Waiting for ${name(current.assigneeId) ?? 'the assignee'} to start work.`
+      : 'Assign someone (Edit) so work can start.',
+    in_progress: `Being fixed by ${name(current.assigneeId) ?? 'the assignee'}.`,
+    ready_for_qa: 'Waiting for someone other than the assignee to test the fix.',
+    qa_testing: `Being tested by ${name(current.qaTesterId) ?? 'QA'}.`,
+    verified: 'Waiting for the reporter, a manager or an admin to close it.',
+    closed: 'This bug is closed.',
+  }[current.status]
+})
+
+// ---------- Workflow steps ----------
+const step = reactive({ open: false, action: '' })
+
+function openStep(action) {
+  step.action = action
+  step.open = true
+}
+
+async function takeStep(note) {
+  try {
+    const saved = await transitionBug(bug.value.key, { action: step.action, expectedStatus: bug.value.status, note })
+    showSaved(saved)
+    toast.success(`${saved.key} is now ${getBugStatusMeta(saved.status).label.toLowerCase()}.`)
+  } catch (err) {
+    // Someone moved it meanwhile: show them the bug as it is now.
+    if (err?.status === 409) refresh()
+    throw err
+  }
+}
+
+// ---------- Editing and files ----------
+const editForm = reactive({ open: false })
+
+async function saveEdit({ values }) {
+  const changes = changedBugFields(bug.value, values)
+  if (Object.keys(changes).length === 0) return
+  const saved = await updateBug(bug.value.key, changes)
+  showSaved(saved)
+  toast.success(`Saved changes to ${saved.key}.`)
+}
+
+async function upload(files) {
+  const saved = await attachFiles(bug.value.key, files)
+  showSaved(saved)
+  toast.success(files.length === 1 ? `Attached ${files[0].name}.` : `Attached ${files.length} files.`)
+}
+
+// ---------- Display ----------
+const statusIndex = computed(() => BUG_STATUSES.findIndex((item) => item.key === bug.value?.status))
+const person = (id) => workspace.usersById[id] ?? null
+const qaEvidence = computed(() =>
+  (qaRuns.data.value ?? []).flatMap((run) => run.result.evidence ?? []).filter((item) => item.type === 'file'),
+)
+</script>
+
+<template>
+  <div class="bug-page">
+    <RouterLink
+      :to="{ name: 'issues', query: project ? { project: project.key } : {} }"
+      class="bug-page__back"
+    >
+      <AppIcon name="arrow-left" :size="14" />
+      Issues & Bugs
+    </RouterLink>
+
+    <div v-if="isLoading" class="bug-page__skeleton" aria-label="Loading bug">
+      <span class="skeleton" style="width: 120px; height: 14px" />
+      <span class="skeleton" style="width: min(480px, 100%); height: 30px" />
+      <span class="skeleton" style="height: 160px" />
+    </div>
+
+    <StateMessage
+      v-else-if="isNotFound"
+      icon="bug"
+      title="Bug not found"
+      :description="`There's no bug with the ID “${bugKey}”. It may be a task, or the ID may be mistyped.`"
+      class="bug-page__state"
+    >
+      <RouterLink :to="{ name: 'issues' }" class="btn btn--secondary btn--sm">Back to Issues & Bugs</RouterLink>
+    </StateMessage>
+
+    <StateMessage
+      v-else-if="status === 'error'"
+      variant="error"
+      title="We couldn't load this bug"
+      :description="error?.message"
+      retryable
+      class="bug-page__state"
+      @retry="reload"
+    />
+
+    <template v-else-if="bug">
+      <header class="bug-header">
+        <div class="bug-header__text">
+          <p class="bug-header__eyebrow">
+            <span class="task-key">{{ bug.key }}</span>
+            <span v-if="project">· {{ project.name }}</span>
+          </p>
+          <h1 class="bug-header__title">{{ bug.title }}</h1>
+          <div class="bug-header__badges">
+            <BaseBadge :tone="getBugStatusMeta(bug.status).tone" dot>{{ getBugStatusMeta(bug.status).label }}</BaseBadge>
+            <BaseBadge :tone="getSeverityMeta(bug.severity).tone">{{ getSeverityMeta(bug.severity).label }} severity</BaseBadge>
+            <TaskPriority :priority="bug.priority" />
+            <BaseBadge v-if="bug.reopenCount" tone="orange" icon="refresh">
+              Reopened {{ bug.reopenCount === 1 ? 'once' : `${bug.reopenCount} times` }}
+            </BaseBadge>
+          </div>
+        </div>
+        <div class="bug-header__actions">
+          <button
+            v-for="action in availableActions"
+            :key="action.key"
+            type="button"
+            class="btn"
+            :class="action.primary ? 'btn--primary' : 'btn--secondary'"
+            @click="openStep(action.key)"
+          >
+            <AppIcon :name="action.icon" :size="16" />
+            {{ action.label }}
+          </button>
+          <button v-if="bug.canEdit" type="button" class="btn btn--secondary" @click="editForm.open = true">
+            <AppIcon name="pencil" :size="16" />
+            Edit
+          </button>
+        </div>
+      </header>
+
+      <ReadOnlyNotice v-if="readOnlyReason" :message="readOnlyReason" />
+
+      <ol role="list" class="bug-progress" aria-label="Workflow">
+        <li
+          v-for="(item, index) in BUG_STATUSES"
+          :key="item.key"
+          class="bug-progress__step"
+          :class="{ 'is-done': index < statusIndex, 'is-current': index === statusIndex }"
+          :aria-current="index === statusIndex ? 'step' : undefined"
+        >
+          {{ item.label }}
+        </li>
+      </ol>
+      <p v-if="waitingFor" class="bug-page__waiting" role="note">
+        <AppIcon name="clock" :size="14" />
+        {{ waitingFor }}
+      </p>
+
+      <div class="bug-layout">
+        <div class="bug-layout__main">
+          <BasePanel title="Description">
+            <p v-if="bug.description" class="bug-text">{{ bug.description }}</p>
+            <p v-else class="bug-text bug-text--empty">No description.</p>
+          </BasePanel>
+
+          <BasePanel title="Steps to reproduce">
+            <p v-if="bug.stepsToReproduce" class="bug-text">{{ bug.stepsToReproduce }}</p>
+            <p v-else class="bug-text bug-text--empty">Not written yet.</p>
+            <div class="bug-results">
+              <section class="bug-results__item bug-results__item--expected">
+                <h3 class="bug-results__title">Expected result</h3>
+                <p class="bug-text" :class="{ 'bug-text--empty': !bug.expectedResult }">
+                  {{ bug.expectedResult || 'Not written yet.' }}
+                </p>
+              </section>
+              <section class="bug-results__item bug-results__item--actual">
+                <h3 class="bug-results__title">Actual result</h3>
+                <p class="bug-text" :class="{ 'bug-text--empty': !bug.actualResult }">
+                  {{ bug.actualResult || 'Not written yet.' }}
+                </p>
+              </section>
+            </div>
+          </BasePanel>
+
+          <BasePanel title="Attachments & evidence">
+            <BugAttachments
+              :attachments="bug.attachments"
+              :users-by-id="workspace.usersById"
+              :can-add="bug.canEdit"
+              :read-only-reason="readOnlyReason"
+              :upload="upload"
+            />
+            <p v-if="qaEvidence.length" class="bug-page__evidence-note">
+              {{ qaEvidence.length }} more {{ qaEvidence.length === 1 ? 'file is' : 'files are' }} attached to the
+              QA results below.
+            </p>
+          </BasePanel>
+
+          <BasePanel title="Comments">
+            <BugComments
+              :bug="bug"
+              :project-key="project?.key ?? ''"
+              :members="workspace.membersOf(project)"
+              :users-by-id="workspace.usersById"
+              :current-user-id="auth.user?.id"
+              :can-comment="canWork"
+              :read-only-reason="auth.whyReadOnly()"
+            />
+          </BasePanel>
+
+          <BasePanel title="History">
+            <BugHistory
+              :events="history.data.value ?? []"
+              :users-by-id="workspace.usersById"
+              :status="history.status.value === 'idle' ? 'loading' : history.status.value"
+              :error-message="history.error.value?.message"
+              @retry="history.reload"
+            />
+          </BasePanel>
+        </div>
+
+        <aside class="bug-layout__side">
+          <BasePanel title="Details">
+            <dl class="bug-details">
+              <div>
+                <dt>Assignee</dt>
+                <dd class="bug-details__person">
+                  <BaseAvatar :user="person(bug.assigneeId)" :size="22" decorative />
+                  {{ person(bug.assigneeId)?.name ?? 'Unassigned' }}
+                </dd>
+              </div>
+              <div>
+                <dt>Reporter</dt>
+                <dd class="bug-details__person">
+                  <BaseAvatar :user="person(bug.reporterId)" :size="22" decorative />
+                  {{ person(bug.reporterId)?.name ?? 'Unknown' }}
+                </dd>
+              </div>
+              <div v-if="bug.qaTesterId">
+                <dt>QA tester</dt>
+                <dd class="bug-details__person">
+                  <BaseAvatar :user="person(bug.qaTesterId)" :size="22" decorative />
+                  {{ person(bug.qaTesterId)?.name ?? 'Unknown' }}
+                </dd>
+              </div>
+              <div>
+                <dt>Environment</dt>
+                <dd>{{ bug.environment ? getEnvironmentMeta(bug.environment).label : 'Not specified' }}</dd>
+              </div>
+              <div>
+                <dt>Browser / device</dt>
+                <dd>{{ bug.browserDevice || 'Not specified' }}</dd>
+              </div>
+              <div>
+                <dt>Related task</dt>
+                <dd>
+                  <RouterLink
+                    v-if="bug.relatedTask && project"
+                    :to="{ name: 'project-board', params: { projectKey: project.key }, query: { task: bug.relatedTask.key } }"
+                    class="task-link"
+                  >
+                    <span class="task-key">{{ bug.relatedTask.key }}</span> {{ bug.relatedTask.title }}
+                  </RouterLink>
+                  <span v-if="bug.relatedTask" class="bug-details__sub">
+                    {{ getTypeMeta(bug.relatedTask.type).label }} · {{ getStatusMeta(bug.relatedTask.status).label }}
+                  </span>
+                  <template v-else>None</template>
+                </dd>
+              </div>
+              <div>
+                <dt>On the board</dt>
+                <dd>
+                  <RouterLink
+                    v-if="project"
+                    :to="{ name: 'project-board', params: { projectKey: project.key }, query: { task: bug.key } }"
+                    class="task-link"
+                  >
+                    {{ getStatusMeta(bug.boardStatus).label }}
+                  </RouterLink>
+                </dd>
+              </div>
+              <div>
+                <dt>Reported</dt>
+                <dd>{{ formatDateTime(bug.createdAt) }}</dd>
+              </div>
+              <div>
+                <dt>Last updated</dt>
+                <dd>{{ formatDateTime(bug.updatedAt) }}</dd>
+              </div>
+              <div v-if="bug.closedAt">
+                <dt>Closed</dt>
+                <dd>{{ formatDateTime(bug.closedAt) }}</dd>
+              </div>
+            </dl>
+          </BasePanel>
+
+          <BasePanel title="QA verification">
+            <BugQaResults
+              :runs="qaRuns.data.value ?? []"
+              :users-by-id="workspace.usersById"
+              :project-key="project?.key ?? ''"
+              :status="qaRuns.status.value === 'idle' ? 'loading' : qaRuns.status.value"
+              :error-message="qaRuns.error.value?.message"
+              @retry="qaRuns.reload"
+            />
+          </BasePanel>
+        </aside>
+      </div>
+
+      <BugTransitionDialog
+        :open="step.open"
+        :action="step.action"
+        :bug-key="bug.key"
+        :submit="takeStep"
+        @close="step.open = false"
+      />
+
+      <BugFormDialog
+        :open="editForm.open"
+        :bug="bug"
+        :projects="workspace.projects"
+        :users-by-id="workspace.usersById"
+        :submit="saveEdit"
+        @close="editForm.open = false"
+      />
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.bug-page {
+  container-type: inline-size;
+}
+
+.bug-page__back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.bug-page__back:hover {
+  color: var(--color-link);
+}
+
+.bug-page__skeleton {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.bug-page__state {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+}
+
+.bug-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.bug-header__text {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.bug-header__eyebrow {
+  display: flex;
+  gap: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.bug-header__title {
+  color: var(--color-text);
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.bug-header__badges,
+.bug-header__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.bug-progress {
+  display: flex;
+  overflow-x: auto;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+  padding-bottom: var(--space-1);
+}
+
+.bug-progress__step {
+  flex: 1 0 auto;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-gray-100);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.bug-progress__step.is-done {
+  background: var(--color-primary-50);
+  color: var(--color-primary-600);
+}
+
+.bug-progress__step.is-current {
+  background: var(--color-primary-600);
+  color: #fff;
+}
+
+.bug-page__waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.bug-layout,
+.bug-layout__main,
+.bug-layout__side {
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+  min-width: 0;
+}
+
+.bug-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bug-text--empty {
+  color: var(--color-text-muted);
+}
+
+.bug-results {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.bug-results__item {
+  padding: var(--space-3);
+  border-left: 3px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-gray-50, var(--color-bg-app));
+}
+
+.bug-results__item--expected {
+  border-left-color: var(--tone-teal-fg, var(--color-teal-700));
+}
+
+.bug-results__item--actual {
+  border-left-color: var(--tone-red-fg);
+}
+
+.bug-results__title {
+  margin-bottom: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.bug-page__evidence-note {
+  margin-top: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.bug-details {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.bug-details dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.bug-details dd {
+  margin: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.bug-details__person {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.bug-details__sub {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+@container (min-width: 640px) {
+  .bug-results {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bug-header__title {
+    font-size: var(--text-3xl);
+  }
+}
+
+@container (min-width: 960px) {
+  .bug-layout {
+    grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+    align-items: start;
+  }
+}
+</style>

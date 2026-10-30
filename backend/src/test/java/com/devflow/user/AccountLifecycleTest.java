@@ -3,6 +3,7 @@ package com.devflow.user;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.devflow.auth.Role;
+import com.devflow.common.Like;
 import java.time.Duration;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
@@ -67,8 +68,9 @@ class AccountLifecycleTest {
 
     @Test
     void searchTextIsEscapedForLike() {
-        assertThat(AccountService.likePattern("  ")).isNull();
-        assertThat(AccountService.likePattern("Leo")).isEqualTo("%leo%");
-        assertThat(AccountService.likePattern("100%_x!")).isEqualTo("%100!%!_x!!%");
+        assertThat(Like.contains("  ")).isNull();
+        assertThat(Like.contains("Leo")).isEqualTo("%leo%");
+        assertThat(Like.contains("100%_x!")).isEqualTo("%100!%!_x!!%");
+        assertThat(Like.startsWith("Web-1")).isEqualTo("web-1%");
     }
 }

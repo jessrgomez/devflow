@@ -42,7 +42,7 @@ export function updateTestCase(testCaseId, changes) {
  *   status: 'passed' | 'failed' | 'blocked', notes,
  *   files: File[], links: [{ url, name }],
  *   handoff: null | { type: 'create', title, priority, assigneeId } | { type: 'link', taskId, reopen },
- *   closeBug: boolean   (passed retest: move the bug from the failed run to Done)
+ *   closeBug: boolean   (passed retest: verify the fix of the bug from the failed run, if it's in QA)
  * }
  * Resolves with { result, bugTask }; bugTask is the created, linked or updated bug, or null.
  */

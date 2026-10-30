@@ -72,7 +72,8 @@ const openTaskProject = computed(() =>
 )
 // What may be changed depends on each task's project (the API enforces the same rules).
 const workableProjects = computed(() => workspace.projects.filter((project) => auth.canWorkIn(project)))
-const canMoveTask = (task) => auth.canWorkIn(workspace.projectsById[task.projectId])
+// Bugs move through the bug workflow (Issues & Bugs), so they can't be dragged to another column.
+const canMoveTask = (task) => task.type !== 'bug' && auth.canWorkIn(workspace.projectsById[task.projectId])
 const openTaskReadOnlyReason = computed(() =>
   !openTaskProject.value || auth.canWorkIn(openTaskProject.value) ? '' : auth.whyReadOnly(),
 )

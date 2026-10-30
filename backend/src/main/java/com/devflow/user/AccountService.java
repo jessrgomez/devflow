@@ -8,6 +8,7 @@ import com.devflow.common.ConflictException;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.FieldErrors;
 import com.devflow.common.Ids;
+import com.devflow.common.Like;
 import com.devflow.common.NotFoundException;
 import com.devflow.common.PatchBody;
 import com.devflow.common.Text;
@@ -92,7 +93,7 @@ public class AccountService {
         if (roleFilter != null && Role.fromValue(roleFilter).isEmpty()) {
             throw ValidationException.of("role", "Choose a role.");
         }
-        String pattern = likePattern(query);
+        String pattern = Like.contains(query);
         Instant now = time.now();
         Page<User> found = users.search(status, pattern, roleFilter, eligibleOnly,
                 now.minus(AccountLifecycle.REMOVAL_AFTER),
@@ -256,16 +257,6 @@ public class AccountService {
     private AccountResponse announce(User user) {
         live.userSaved(UserResponse.from(user));
         return AccountResponse.from(user, time.now());
-    }
-
-    /** "%text%" for a LIKE with ! as escape character, or null for no search. */
-    static String likePattern(String query) {
-        String text = Text.trimToNull(query);
-        if (text == null) {
-            return null;
-        }
-        String escaped = text.toLowerCase(Locale.ROOT).replace("!", "!!").replace("%", "!%").replace("_", "!_");
-        return "%" + escaped + "%";
     }
 
     private static long days() {
