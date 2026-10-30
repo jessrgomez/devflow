@@ -7,7 +7,11 @@
  */
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
-import { createProject as apiCreateProject, updateProject as apiUpdateProject } from '@/services/projectService.js'
+import {
+  createProject as apiCreateProject,
+  updateProject as apiUpdateProject,
+  updateProjectMembers as apiUpdateProjectMembers,
+} from '@/services/projectService.js'
 import { fetchProjects, fetchUsers } from '@/services/workspaceService.js'
 import { useAuthStore } from './authStore.js'
 import { useLiveStore } from './liveStore.js'
@@ -131,6 +135,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return project
   }
 
+  async function updateProjectMembers(projectId, members) {
+    const project = await apiUpdateProjectMembers(projectId, members)
+    projects.value = upsertById(projects.value, project)
+    return project
+  }
+
   watch(currentProjectId, (projectId) => {
     if (projectId) saveProjectId(projectId)
   })
@@ -152,5 +162,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     findProjectByKey,
     createProject,
     updateProject,
+    updateProjectMembers,
   }
 })

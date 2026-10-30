@@ -3,6 +3,8 @@
  *   fetchProjectStats()               -> GET   /api/projects/stats
  *   createProject(input)              -> POST  /api/projects
  *   updateProject(projectId, changes) -> PATCH /api/projects/{projectId}
+ *   updateProjectMembers(projectId, members) -> PUT /api/projects/{projectId}/members
+ * A project is { id, key, name, description, color, memberIds, memberRoles: { userId: projectRole } }.
  */
 import { api } from './http.js'
 
@@ -14,6 +16,11 @@ export function fetchProjectStats() {
 /** input: { name, key, description, color, memberIds } */
 export function createProject(input) {
   return api.post('/projects', { body: input })
+}
+
+/** members: [{ userId, projectRole }] in order, the whole list; projectRole is a PROJECT_ROLES key or null. */
+export function updateProjectMembers(projectId, members) {
+  return api.put(`/projects/${encodeURIComponent(projectId)}/members`, { body: { members } })
 }
 
 /** changes: any of { name, description, color, memberIds } */

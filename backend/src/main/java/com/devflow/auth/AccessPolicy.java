@@ -3,6 +3,7 @@ package com.devflow.auth;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.ForbiddenException;
 import com.devflow.project.Project;
+import com.devflow.project.ProjectRole;
 import org.springframework.stereotype.Component;
 
 /**
@@ -29,6 +30,29 @@ public class AccessPolicy {
         if (!currentUser.can(Permission.MANAGE_PROJECTS)) {
             throw new ForbiddenException("Only managers and admins can create or change projects.");
         }
+    }
+
+    /**
+     * Who can change a project's members and their project roles: managers and admins, and the
+     * project's own Project Manager or Team Lead (a project role never lifts a viewer).
+     */
+    public void requireManageMembers(Project project) {
+        if (!canManageMembers(project)) {
+            throw new ForbiddenException(
+                    "Only managers, admins and the project’s Project Manager or Team Lead can change its members.");
+        }
+    }
+
+    public boolean canManageMembers(Project project) {
+        if (currentUser.can(Permission.MANAGE_PROJECTS)) {
+            return true;
+        }
+        return currentUser.can(Permission.WORK_IN_OWN_PROJECTS)
+                && project.roleOf(currentUser.id()).map(ProjectRole::managesMembers).orElse(false);
+    }
+
+    public boolean canManageProjects() {
+        return currentUser.can(Permission.MANAGE_PROJECTS);
     }
 
     /** Tasks, test cases, results and channels inside a project. */
