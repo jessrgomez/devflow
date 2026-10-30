@@ -34,7 +34,7 @@ public class SprintController {
     /** The sprint running today, or 204 No Content when there is none (the dashboard shows its empty state). */
     @GetMapping("/api/projects/{projectId}/sprints/current")
     public ResponseEntity<SprintResponse> current(@PathVariable String projectId) {
-        projects.require(projectId);
+        projects.requireVisible(projectId);
         return sprints.findRunningOn(projectId, time.todayUtc())
                 .map(SprintResponse::from)
                 .map(ResponseEntity::ok)

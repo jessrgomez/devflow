@@ -67,15 +67,19 @@ public interface UserRepository extends JpaRepository<User, String> {
 
     /**
      * Global search: people who can sign in (active, not removed) by name, email, job title,
-     * or role (exact role value). Name matches first.
+     * or role (exact role value), who are on one of projectIds (unless everyone may be listed).
+     * Name matches first.
      */
     @Query("""
             select u from User u
             where u.active = true and u.deletedAt is null
               and (lower(u.name) like :pattern escape '!' or lower(u.email) like :pattern escape '!'
                 or lower(u.title) like :pattern escape '!' or u.role = :exact)
+              and (:everyone = true
+                or u.id in (select m.userId from Project p join p.members m where p.id in :projectIds))
             order by case when lower(u.name) like :prefix escape '!' then 0
                           when lower(u.name) like :pattern escape '!' then 1
                           else 2 end, u.name""")
-    List<User> searchPeople(String pattern, String prefix, String exact, Limit limit);
+    List<User> searchPeople(String pattern, String prefix, String exact, boolean everyone,
+            Collection<String> projectIds, Limit limit);
 }

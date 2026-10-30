@@ -76,12 +76,19 @@ Everyone signs in with their email and password. Passwords are stored only as sa
 | Role    | Can do |
 | ------- | ------ |
 | admin   | Everything below, plus add people, change roles, deactivate, reset passwords |
-| manager | Create and edit projects (name, color, members); create and change tasks, test cases, results and channels in every project |
-| member  | Create and change tasks, test cases, results, channels and messages in the projects they're a member of |
-| viewer  | Read everything, change nothing (except marking their own notifications and conversations read) |
+| manager | Create and edit projects (name, color, members); see and work in every project |
+| member  | See and work in the projects they're a member of; their **project role** there decides the details |
+| viewer  | See the projects they're a member of, change nothing (except marking their own notifications and conversations read) |
 
-Everyone signed in can read the whole workspace. The rules are in `auth/Role.java` and `auth/AccessPolicy.java`,
-checked by the services before every change. There is always at least one active admin.
+**Project roles and permissions.** Each project member can have a project role (Project Manager, Team Lead,
+Tech Lead, Frontend/Backend Developer, UI/UX Designer, QA Engineer). `auth/ProjectPermissions.java` turns
+the workspace role, membership and project role into permissions per project (`projects.view`,
+`tasks.update`, `tasks.assign`, `bugs.triage`, `bugs.verify`, `bugs.close`, `qa.execute`, `chat.send`,
+`releases.manage`, `projects.manage_members`); the table is in that class. `auth/AccessPolicy.java` checks
+them before every read of a project's data and every change: someone who can't see a project gets **403**
+("You're not a member of this project."), and its records are left out of lists, search and live updates.
+Verifying a fix (`bugs.verify`) is never given by the workspace role alone. Roles and memberships are read
+from the database on each request, so changes apply at once. There is always at least one active admin.
 
 **Removing accounts** (`user/AccountLifecycle.java`, `user/AccountService.java`):
 
@@ -150,7 +157,8 @@ endpoints it maps to.
 | GET    | `/admin/audit-log?userId=&page=&size=` | Admins: account operations, newest first | `accountService.fetchAccountHistory` |
 | GET    | `/me` | The signed-in user | (the session answer has it too) |
 | GET    | `/users` | Everyone in the workspace, by name, with `role`, `active` and `removed` (removed people stay, for history) | `workspaceService.fetchUsers` |
-| GET    | `/projects` | All projects, by name, each with `memberIds` and `memberRoles` (`{ userId: projectRole }`) | `workspaceService.fetchProjects` |
+| GET    | `/projects` | The projects you can see, by name, each with `memberIds` and `memberRoles` (`{ userId: projectRole }`) | `workspaceService.fetchProjects` |
+| GET    | `/projects/permissions` | Your permissions in each project you can see: `{ projectId: ["projects.view", "tasks.update", ...] }` | `workspaceService.fetchProjectPermissions` |
 | POST   | `/projects` | Creates a project (`{ name, key, description, color, memberIds }`), id `p-<key>` | `projectService.createProject` |
 | PATCH  | `/projects/{projectId}` | Changes name, description, color or memberIds (the key can't change). Members who stay keep their project role; new ones have none | `projectService.updateProject` |
 | PUT    | `/projects/{projectId}/members` | `{ members: [{ userId, projectRole }] }`, the whole list in order. Managers, admins and the project's Project Manager or Team Lead. **403** when changing your own role, or (not a manager/admin) adding, changing or removing a Project Manager. Audited | `projectService.updateProjectMembers` |

@@ -22,6 +22,7 @@ import { useProjectQa } from '@/composables/useProjectQa.js'
 import { useTaskFilters } from '@/composables/useTaskFilters.js'
 import { RESULT_FILTERS, getResultMeta } from '@/constants/qaMeta.js'
 import { getStatusMeta } from '@/constants/taskMeta.js'
+import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
@@ -46,8 +47,16 @@ const project = computed(() => workspace.findProjectByKey(route.params.projectKe
 
 // Writing test cases and recording results needs work access to the project (the API checks the same).
 const auth = useAuthStore()
-const canWork = computed(() => auth.canWorkIn(project.value))
-const readOnlyReason = computed(() => (canWork.value ? '' : auth.whyReadOnly()))
+// Writing tests and recording results needs qa.execute in the project: QA Engineers, the Team Lead
+// and Tech Lead, members without a project role, managers and admins (the API checks the same).
+const canWork = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.RUN_QA))
+const readOnlyReason = computed(() => {
+  if (canWork.value || !project.value) return ''
+  if (!auth.canWorkIn(project.value)) return auth.whyReadOnly()
+  return 'Your project role doesn’t include QA: you can follow the tests and results here, and QA Engineers or leads run them.'
+})
+// Handing a failure to someone else needs tasks.assign; without it, a new bug goes to you or nobody.
+const canAssignOthers = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.ASSIGN_TASKS))
 const isWorkspaceLoading = computed(() => workspace.status === 'idle' || workspace.status === 'loading')
 const hasNoProjects = computed(() => workspace.status === 'ready' && workspace.projects.length === 0)
 const projectNotFound = computed(
@@ -84,7 +93,11 @@ const isLoading = computed(
 const tasksById = computed(() => Object.fromEntries(qa.tasks.value.map((task) => [task.id, task])))
 const rows = computed(() => buildTestCaseRows(qa.testCases.value, qa.results.value, tasksById.value))
 const suites = computed(() => listSuites(qa.testCases.value))
-const members = computed(() => workspace.membersOf(project.value))
+const members = computed(() =>
+  workspace
+    .membersOf(project.value)
+    .filter((user) => canAssignOthers.value || user.id === workspace.currentUser?.id),
+)
 
 // ---------- Filters ----------
 const { filters: urlFilters, setFilter, clearFilters } = useTaskFilters(['q', 'suite', 'result'])

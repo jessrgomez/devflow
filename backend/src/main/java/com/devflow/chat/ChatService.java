@@ -92,7 +92,7 @@ public class ChatService {
     /** The project's channels, oldest first, with your unread counts. */
     @Transactional(readOnly = true)
     public List<ChannelSummaryResponse> channels(String projectId) {
-        projects.require(projectId);
+        projects.requireVisible(projectId);
         Map<String, MessageRepository.ConversationStats> stats = statsByConversation(projectId);
         Map<String, Long> mentions = unreadMentionsByConversation(projectId);
         return channels.findByProjectIdOrderByCreatedAtAsc(projectId).stream()
@@ -110,7 +110,7 @@ public class ChatService {
     /** Tasks in the project that have messages, most recently active first. */
     @Transactional(readOnly = true)
     public List<DiscussionResponse> discussions(String projectId) {
-        projects.require(projectId);
+        projects.requireVisible(projectId);
         Map<String, Long> mentions = unreadMentionsByConversation(projectId);
         return messages.findStats(projectId, currentUser.id()).stream()
                 .filter(stat -> Conversation.TICKET.equals(stat.conversationType()))
@@ -206,13 +206,15 @@ public class ChatService {
         return saved;
     }
 
+    /** The conversation, if the signed-in user may see its project (404 / 403 otherwise). */
     private ConversationInfo find(Conversation conversation) {
         if (Conversation.CHANNEL.equals(conversation.type())) {
             Channel channel = channels.findById(conversation.id())
                     .orElseThrow(() -> new NotFoundException("This channel no longer exists."));
+            projects.requireVisible(channel.getProjectId());
             return new ConversationInfo(conversation, channel.getProjectId(), "#" + channel.getName(), null, channel);
         }
-        Task task = tasks.require(conversation.id());
+        Task task = tasks.requireVisible(conversation.id());
         return new ConversationInfo(conversation, task.getProjectId(), task.getKey(), task, null);
     }
 

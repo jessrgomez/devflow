@@ -1,6 +1,8 @@
 package com.devflow.live;
 
+import com.devflow.auth.Permission;
 import com.devflow.auth.SessionCheck;
+import com.devflow.project.ProjectRepository;
 import com.devflow.user.User;
 import com.devflow.user.UserRepository;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -9,12 +11,14 @@ import jakarta.servlet.http.HttpSessionListener;
 import java.io.IOException;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -74,10 +78,12 @@ public class LiveConnections extends TextWebSocketHandler implements HttpSession
 
     private final Map<String, Connection> connections = new ConcurrentHashMap<>();
     private final UserRepository users;
+    private final ProjectRepository projects;
     private final JsonMapper json;
 
-    public LiveConnections(UserRepository users, JsonMapper json) {
+    public LiveConnections(UserRepository users, ProjectRepository projects, JsonMapper json) {
         this.users = users;
+        this.projects = projects;
         this.json = json;
     }
 
@@ -112,11 +118,29 @@ public class LiveConnections extends TextWebSocketHandler implements HttpSession
     @TransactionalEventListener(fallbackExecution = true)
     void deliver(LiveEvent event) {
         String frame = json.writeValueAsString(new Frame(event.type(), event.projectId(), event.data()));
+        Predicate<String> mayReceive = audience(event);
         for (Connection connection : connections.values()) {
-            if (event.recipientId() == null || event.recipientId().equals(connection.userId)) {
+            if ((event.recipientId() == null || event.recipientId().equals(connection.userId))
+                    && mayReceive.test(connection.userId)) {
                 send(connection, frame);
             }
         }
+    }
+
+    /**
+     * Who may receive a project's change: the people who can see the project (its members, and
+     * admins and managers, who see every project; see AccessPolicy). Workspace-wide changes and
+     * changes addressed to one person go to them as before.
+     */
+    private Predicate<String> audience(LiveEvent event) {
+        if (event.projectId() == null || event.recipientId() != null) {
+            return userId -> true;
+        }
+        Set<String> members = Set.copyOf(projects.findMemberIds(event.projectId()));
+        Map<String, User> accounts = users.findAllByIdAsMap(connections.values().stream()
+                .map(connection -> connection.userId).distinct().toList());
+        return userId -> members.contains(userId) || (accounts.containsKey(userId)
+                && accounts.get(userId).getRole().has(Permission.WORK_IN_ANY_PROJECT));
     }
 
     @TransactionalEventListener(fallbackExecution = true)

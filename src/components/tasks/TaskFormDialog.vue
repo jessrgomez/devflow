@@ -8,7 +8,10 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
 import FormField from '@/components/base/FormField.vue'
+import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '@/constants/taskMeta.js'
+import { useAuthStore } from '@/stores/authStore.js'
+import { allowedAssignees, isAssigneeLocked } from '@/utils/permissions.js'
 import {
   STORY_POINT_OPTIONS,
   TASK_DESCRIPTION_MAX,
@@ -72,9 +75,19 @@ const isDirty = computed(() => JSON.stringify(form) !== initialSnapshot.value)
 const selectedProject = computed(() => props.projects.find((project) => project.id === form.projectId) ?? null)
 const memberIds = computed(() => selectedProject.value?.memberIds ?? [])
 
+// Assigning work to someone else needs tasks.assign in the project (the API checks the same).
+const auth = useAuthStore()
+const assignRule = computed(() => ({
+  canAssignOthers: auth.canIn(form.projectId, PROJECT_PERMISSIONS.ASSIGN_TASKS),
+  userId: auth.user?.id,
+  currentAssigneeId: props.task?.assigneeId ?? null,
+}))
+const assigneeLocked = computed(() => isAssigneeLocked(assignRule.value))
+
 // Members of the chosen project, plus the current assignee if they've since left it.
 // Removed accounts can't be picked (the API refuses them), except as the task's current assignee.
-const assigneeOptions = computed(() => {
+const assigneeOptions = computed(() => allowedAssignees(memberAssigneeOptions.value, assignRule.value))
+const memberAssigneeOptions = computed(() => {
   const currentAssigneeId = props.task?.assigneeId
   const ids = [...memberIds.value]
   if (currentAssigneeId && !ids.includes(currentAssigneeId)) ids.push(currentAssigneeId)
@@ -342,13 +355,18 @@ function cancel() {
             </template>
           </FormField>
 
-          <FormField id="task-assignee" label="Assignee" :error="errors.assigneeId">
+          <FormField
+            id="task-assignee"
+            label="Assignee"
+            :hint="assignRule.canAssignOthers || !form.projectId ? '' : 'Only the project’s Project Manager, Team Lead or Tech Lead can assign work to someone else.'"
+            :error="errors.assigneeId"
+          >
             <template #default="{ describedBy, invalid }">
               <select
                 id="task-assignee"
                 v-model="form.assigneeId"
                 class="form-control"
-                :disabled="!form.projectId"
+                :disabled="!form.projectId || assigneeLocked"
                 :aria-describedby="describedBy"
                 :aria-invalid="invalid"
               >

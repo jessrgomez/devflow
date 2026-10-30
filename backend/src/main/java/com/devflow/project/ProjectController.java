@@ -31,6 +31,12 @@ public class ProjectController {
         return projects.list();
     }
 
+    /** Your permissions in each project you can see: { projectId: ["projects.view", "tasks.update", ...] }. */
+    @GetMapping("/permissions")
+    public Map<String, List<String>> permissions() {
+        return projects.myPermissions();
+    }
+
     @GetMapping("/stats")
     public List<ProjectStatsResponse> stats() {
         return projects.stats();

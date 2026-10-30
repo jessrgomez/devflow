@@ -31,15 +31,20 @@ class BugsIT extends ApiIntegrationTest {
             {"title": " Export button does nothing ", "description": "On the invoices page.",
              "stepsToReproduce": "1. Open Invoices\\n2. Click Export", "expectedResult": "A CSV downloads.",
              "actualResult": "Nothing happens.", "severity": "major", "priority": "high",
-             "environment": "staging", "browserDevice": "Chrome 130", "assigneeId": "u-3",
+             "environment": "staging", "browserDevice": "Chrome 130",
              "relatedTaskId": "t-142",
              "reporterId": "u-5", "key": "WEB-1", "id": "t-mine"}""";
 
+    /** Reported by Alex, then assigned to Marcus by Sofia (the Project Manager). */
     private String createBug() throws Exception {
         String body = postJson("/api/projects/p-web/bugs", NEW_BUG)
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
-        return JsonPath.read(body, "$.key");
+        String key = JsonPath.read(body, "$.key");
+        actAs(MANAGER);
+        patchJson("/api/bugs/" + key, "{\"assigneeId\": \"u-3\"}").andExpect(status().isOk());
+        actAs(MEMBER);
+        return key;
     }
 
     private ResultActions move(String key, String action, String note) throws Exception {
@@ -167,7 +172,8 @@ class BugsIT extends ApiIntegrationTest {
 
         move(key, "start", "").andExpect(status().isConflict()); // not triaged yet
         move(key, "triage", "").andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.detail").value("Only managers and admins can triage bugs."));
+                .andExpect(jsonPath("$.detail").value(
+                        "Only the project’s Project Manager, Team Lead or Tech Lead, managers and admins can triage bugs."));
         actAs(MANAGER);
         move(key, "triage", "Customers can't export: this sprint.").andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("triaged"));
@@ -216,10 +222,12 @@ class BugsIT extends ApiIntegrationTest {
                 .andExpect(jsonPath("$.closedAt").doesNotExist());
 
         getJson("/api/bugs/" + key + "/history")
-                .andExpect(jsonPath("$[*].toStatus", contains("open", "triaged", "in_progress", "ready_for_qa",
+                // reported, assigned (no status change), then each step
+                .andExpect(jsonPath("$[*].toStatus", contains("open", null, "triaged", "in_progress", "ready_for_qa",
                         "qa_testing", "in_progress", "ready_for_qa", "qa_testing", "verified", "closed", "open")))
-                .andExpect(jsonPath("$[5].note").value("Export works but the file is empty."))
-                .andExpect(jsonPath("$[5].actorId").value(PRIYA));
+                .andExpect(jsonPath("$[1].summary").value("changed the assignee"))
+                .andExpect(jsonPath("$[6].note").value("Export works but the file is empty."))
+                .andExpect(jsonPath("$[6].actorId").value(PRIYA));
         getJson("/api/projects/p-web/activity?limit=1")
                 .andExpect(jsonPath("$[0].detail").value("to Open"));
     }
@@ -337,6 +345,7 @@ class BugsIT extends ApiIntegrationTest {
 
     @Test
     void aBugFromAFailedTestStartsWithTheTestsSteps() throws Exception {
+        actAs(PRIYA); // QA Engineer
         String body = postJson("/api/test-cases/tc-311/results", """
                 {"status": "failed", "notes": "Pay now stays disabled",
                  "handoff": {"type": "create", "title": "Saved card fails", "priority": "critical"}}""")
@@ -356,15 +365,21 @@ class BugsIT extends ApiIntegrationTest {
     @Test
     void aPassingRetestOnlyVerifiesAFixThatIsReadyForQa() throws Exception {
         jdbc.update("update bug_details set status = 'in_progress' where task_id = 't-p63'");
+        actAs(PRIYA); // QA Engineer of Payments API
         postJson("/api/test-cases/tc-88/results", "{\"status\": \"passed\", \"closeBug\": true}")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.closeBug").value("PAY-63 isn’t ready for QA yet (it’s in progress), so it can’t be verified."));
 
         jdbc.update("update bug_details set status = 'ready_for_qa' where task_id = 't-p63'");
-        actAs(MARCUS); // the assignee
+        actAs(MARCUS); // the assignee, a Backend Developer: doesn't run tests at all
+        postJson("/api/test-cases/tc-88/results", "{\"status\": \"passed\", \"closeBug\": true}")
+                .andExpect(status().isForbidden());
+        actAs(ADMIN); // Tech Lead: may verify, but not a fix assigned to himself
+        jdbc.update("update tasks set assignee_id = 'u-5' where id = 't-p63'");
         postJson("/api/test-cases/tc-88/results", "{\"status\": \"passed\", \"closeBug\": true}")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.closeBug").value("You worked on this fix, so someone else has to test it."));
+        jdbc.update("update tasks set assignee_id = 'u-3' where id = 't-p63'");
 
         actAs(PRIYA);
         postJson("/api/test-cases/tc-88/results", "{\"status\": \"passed\", \"closeBug\": true}")

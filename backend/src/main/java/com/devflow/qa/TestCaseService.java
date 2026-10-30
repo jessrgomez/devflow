@@ -2,6 +2,7 @@ package com.devflow.qa;
 
 import com.devflow.activity.ActivityService;
 import com.devflow.auth.AccessPolicy;
+import com.devflow.auth.ProjectPermission;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.Ids;
 import com.devflow.common.NotFoundException;
@@ -21,6 +22,9 @@ import org.springframework.transaction.annotation.Transactional;
 /** Test cases: numbering (TC-342 -> TC-343), validation and the activity feed entries. */
 @Service
 public class TestCaseService {
+
+    /** Shown to people whose project role doesn’t include QA (see ProjectPermissions). */
+    public static final String QA_MESSAGE = "Only the project’s QA Engineers, Team Lead, Tech Lead and members without a project role can write and run tests.";
 
     private final TestCaseRepository testCases;
     private final TaskRepository tasks;
@@ -45,13 +49,13 @@ public class TestCaseService {
 
     @Transactional(readOnly = true)
     public List<TestCaseResponse> listForProject(String projectId) {
-        projects.require(projectId);
+        projects.requireVisible(projectId);
         return testCases.findByProjectIdOrderByNumberAsc(projectId).stream().map(TestCaseResponse::from).toList();
     }
 
     @Transactional
     public TestCaseResponse create(String projectId, TestCaseRequest request) {
-        access.requireWorkIn(projects.requireForUpdate(projectId));
+        access.require(projects.requireForUpdate(projectId), ProjectPermission.RUN_QA, QA_MESSAGE);
         List<TestStep> steps = request.steps() == null ? List.of()
                 : request.steps().stream().map(step -> step == null ? new TestStep("", "")
                         : new TestStep(Text.trim(step.action()), Text.trim(step.expected()))).toList();
@@ -75,7 +79,7 @@ public class TestCaseService {
     @Transactional
     public TestCaseResponse update(String testCaseId, PatchBody changes) {
         TestCase testCase = require(testCaseId);
-        access.requireWorkIn(projects.require(testCase.getProjectId()));
+        access.require(projects.require(testCase.getProjectId()), ProjectPermission.RUN_QA, QA_MESSAGE);
         TestCaseValidator.Values values = new TestCaseValidator.Values(
                 Text.trim(changes.string("title", testCase.getTitle())),
                 Text.trim(changes.string("suite", testCase.getSuite())),

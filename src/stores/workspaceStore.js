@@ -12,7 +12,8 @@ import {
   updateProject as apiUpdateProject,
   updateProjectMembers as apiUpdateProjectMembers,
 } from '@/services/projectService.js'
-import { fetchProjects, fetchUsers } from '@/services/workspaceService.js'
+import { fetchProjectPermissions, fetchProjects, fetchUsers } from '@/services/workspaceService.js'
+import { hasProjectPermission } from '@/utils/permissions.js'
 import { useAuthStore } from './authStore.js'
 import { useLiveStore } from './liveStore.js'
 
@@ -47,7 +48,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const auth = useAuthStore()
   const currentUser = computed(() => auth.user)
   const users = ref([])
+  /** The projects you can see (the API leaves the others out). */
   const projects = ref([])
+  /** Your permissions per project, from the API: { projectId: [keys] }. */
+  const permissionsByProject = ref({})
   const currentProjectId = ref(null)
   /** 'idle' | 'loading' | 'ready' | 'error' */
   const status = ref('idle')
@@ -74,9 +78,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     error.value = null
 
     try {
-      const [userList, projectList] = await Promise.all([fetchUsers(), fetchProjects()])
+      const [userList, projectList, permissions] = await Promise.all([
+        fetchUsers(),
+        fetchProjects(),
+        fetchProjectPermissions(),
+      ])
       users.value = userList
       projects.value = projectList
+      permissionsByProject.value = permissions
 
       // Restore the last selection if that project still exists, else use the first one.
       const savedId = readSavedProjectId()
@@ -90,12 +99,20 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  /** Reloads without the loading state (after the live connection was down). */
+  /**
+   * Reloads without the loading state: after the live connection was down, or when your access
+   * changed (role, project role, added to or taken off a project).
+   */
   async function refreshWorkspace() {
     try {
-      const [userList, projectList] = await Promise.all([fetchUsers(), fetchProjects()])
+      const [userList, projectList, permissions] = await Promise.all([
+        fetchUsers(),
+        fetchProjects(),
+        fetchProjectPermissions(),
+      ])
       users.value = userList
       projects.value = projectList
+      permissionsByProject.value = permissions
       if (!projectList.some((project) => project.id === currentProjectId.value)) {
         currentProjectId.value = projectList[0]?.id ?? null
       }
@@ -104,12 +121,31 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  async function refreshPermissions() {
+    try {
+      permissionsByProject.value = await fetchProjectPermissions()
+    } catch {
+      // Keep what we have; the API checks every action anyway.
+    }
+  }
+
   useLiveStore().subscribe((event) => {
     if (status.value !== 'ready') return
-    if (event.type === 'project.saved') projects.value = upsertById(projects.value, event.data)
-    else if (event.type === 'user.saved') users.value = upsertById(users.value, event.data)
-    else if (event.type === 'resync') refreshWorkspace()
+    if (event.type === 'project.saved') {
+      // Members and project roles may have changed, yours included.
+      projects.value = upsertById(projects.value, event.data)
+      refreshPermissions()
+    } else if (event.type === 'user.saved') {
+      users.value = upsertById(users.value, event.data)
+    } else if (['resync', 'access.changed', 'session.changed'].includes(event.type)) {
+      refreshWorkspace()
+    }
   })
+
+  /** Does the signed-in person have this permission (PROJECT_PERMISSIONS) in the project (or project id)? */
+  function can(project, permission) {
+    return hasProjectPermission(permissionsByProject.value, project, permission)
+  }
 
   function selectProject(projectId) {
     if (projects.value.some((project) => project.id === projectId)) {
@@ -153,6 +189,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     membersOf,
     projects,
     projectsById,
+    permissionsByProject,
+    can,
+    refreshWorkspace,
     currentProjectId,
     currentProject,
     status,

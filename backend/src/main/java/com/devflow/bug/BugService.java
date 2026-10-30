@@ -2,7 +2,6 @@ package com.devflow.bug;
 
 import com.devflow.activity.ActivityService;
 import com.devflow.auth.AccessPolicy;
-import com.devflow.auth.Permission;
 import com.devflow.bug.BugResponses.AttachmentResponse;
 import com.devflow.bug.BugResponses.BugEventResponse;
 import com.devflow.bug.BugResponses.BugPage;
@@ -139,12 +138,13 @@ public class BugService {
             String assigneeId, String sort, Integer page, Integer size) {
         FieldErrors errors = new FieldErrors();
         String scope = Text.trimToNull(projectId);
+        List<String> projectIds = List.of();
         if (scope == null) {
             errors.add("projectId", "Choose a project, or all projects.");
         } else if (ALL_PROJECTS.equals(scope)) {
-            scope = null;
+            projectIds = projects.visibleProjectIds(); // "all" means every project you can see
         } else {
-            projects.require(scope);
+            projectIds = List.of(projects.requireVisible(scope).getId());
         }
         String search = Text.trimToNull(text);
         if (search != null && search.length() > SEARCH_TEXT_MAX) {
@@ -159,13 +159,13 @@ public class BugService {
 
         int pageSize = size == null ? PAGE_SIZE_DEFAULT : Math.clamp(size, 1, PAGE_SIZE_MAX);
         int pageNumber = page == null ? 0 : Math.max(page, 0);
-        BugQuery.Result result = query.find(new BugQuery.Filters(scope, search, statusFilter, severityFilter,
+        BugQuery.Result result = query.find(new BugQuery.Filters(projectIds, search, statusFilter, severityFilter,
                 priorityFilter, Text.trimToNull(assigneeId), sortBy, pageNumber, pageSize));
         List<BugSummary> items = result.rows().stream()
                 .map(row -> BugSummary.from(row.task(), row.details()))
                 .toList();
         int totalPages = (int) ((result.total() + pageSize - 1) / pageSize);
-        return new BugPage(items, pageNumber, pageSize, result.total(), totalPages, query.count(scope));
+        return new BugPage(items, pageNumber, pageSize, result.total(), totalPages, query.count(projectIds));
     }
 
     @Transactional(readOnly = true)
@@ -187,6 +187,7 @@ public class BugService {
     public AttachmentDownload download(String attachmentId) {
         BugAttachment attachment = attachments.findById(attachmentId)
                 .orElseThrow(() -> new NotFoundException("This file no longer exists."));
+        tasks.requireVisible(attachment.getTaskId());
         BugAttachmentFile file = attachmentFiles.findById(attachmentId)
                 .orElseThrow(() -> new NotFoundException("This file no longer exists."));
         return new AttachmentDownload(attachment.getName(), attachment.getContentType(), file.getContent());
@@ -309,7 +310,7 @@ public class BugService {
             throw new ConflictException(task.getKey() + " has just been moved to "
                     + BugMeta.STATUS_LABELS.get(bug.getStatus()) + ". Check it again before you continue.");
         }
-        Denial denial = BugWorkflow.denial(action, actor(), state(task, bug), time.now());
+        Denial denial = BugWorkflow.denial(action, actor(task), state(task, bug), time.now());
         if (denial != null) {
             throw switch (denial.kind()) {
                 case STATE -> new ConflictException(denial.message());
@@ -370,7 +371,7 @@ public class BugService {
     }
 
     private void moveFromTest(Task task, BugDetails bug, Action action, String note, String field) {
-        Denial denial = BugWorkflow.denial(action, actor(), state(task, bug), time.now());
+        Denial denial = BugWorkflow.denial(action, actor(task), state(task, bug), time.now());
         if (denial != null) {
             throw ValidationException.of(field, denial.message());
         }
@@ -435,10 +436,13 @@ public class BugService {
 
     // ---------- Helpers ----------
 
+    /** The bug with this key, if the signed-in user may see its project (404 / 403 otherwise). */
     private Task requireTask(String key) {
         String normalized = Text.trim(key).toUpperCase(Locale.ROOT);
-        return details.findBugTask(normalized)
+        Task task = details.findBugTask(normalized)
                 .orElseThrow(() -> new NotFoundException("Bug " + normalized + " was not found."));
+        projects.requireVisible(task.getProjectId());
+        return task;
     }
 
     /** For reading. A bug added straight to the database without details reads as a new open bug. */
@@ -513,8 +517,9 @@ public class BugService {
         }
     }
 
-    private BugWorkflow.Actor actor() {
-        return new BugWorkflow.Actor(currentUser.id(), currentUser.can(Permission.MANAGE_PROJECTS));
+    /** The signed-in user with their permissions in the bug's project. */
+    private BugWorkflow.Actor actor(Task task) {
+        return new BugWorkflow.Actor(currentUser.id(), access.permissionsIn(projects.require(task.getProjectId())));
     }
 
     private static BugWorkflow.BugState state(Task task, BugDetails bug) {
@@ -541,7 +546,7 @@ public class BugService {
         List<AttachmentResponse> files = attachments.findByTaskIdOrderByCreatedAtAscIdAsc(task.getId()).stream()
                 .map(BugService::toResponse)
                 .toList();
-        List<String> actions = canWork ? BugWorkflow.available(actor(), state(task, bug), time.now()) : List.of();
+        List<String> actions = canWork ? BugWorkflow.available(actor(task), state(task, bug), time.now()) : List.of();
         return new BugResponse(task.getId(), task.getKey(), task.getProjectId(), task.getTitle(),
                 task.getDescription(), bug.getStatus(), task.getStatus(), bug.getSeverity(), task.getPriority(),
                 bug.getStepsToReproduce(), bug.getExpectedResult(), bug.getActualResult(), bug.getEnvironment(),

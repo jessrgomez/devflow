@@ -1,6 +1,7 @@
 package com.devflow.qa;
 
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Limit;
@@ -24,12 +25,13 @@ public interface TestCaseRepository extends JpaRepository<TestCase, String> {
     /** Global search: test cases by key, title, suite, or the key of the task they test. */
     @Query("""
             select c from TestCase c
-            where lower(c.key) like :pattern escape '!' or lower(c.title) like :pattern escape '!'
+            where (lower(c.key) like :pattern escape '!' or lower(c.title) like :pattern escape '!'
               or lower(c.suite) like :pattern escape '!'
-              or c.taskId in (select t.id from Task t where lower(t.key) like :pattern escape '!')
+              or c.taskId in (select t.id from Task t where lower(t.key) like :pattern escape '!'))
+              and c.projectId in :projectIds
             order by case when lower(c.key) = :exact then 0
                           when lower(c.key) like :prefix escape '!' then 1
                           when lower(c.title) like :pattern escape '!' then 2
                           else 3 end, c.updatedAt desc""")
-    List<TestCase> search(String pattern, String prefix, String exact, Limit limit);
+    List<TestCase> search(String pattern, String prefix, String exact, Collection<String> projectIds, Limit limit);
 }

@@ -1,36 +1,69 @@
 import { describe, expect, it } from 'vitest'
-import { PERMISSIONS } from '@/constants/roles.js'
-import { canManageProjectMembers, projectRoleOf } from './permissions.js'
-
-const ADMIN = Object.values(PERMISSIONS)
-const MANAGER = [PERMISSIONS.MANAGE_PROJECTS, PERMISSIONS.WORK_IN_ANY_PROJECT, PERMISSIONS.WORK_IN_OWN_PROJECTS]
-const MEMBER = [PERMISSIONS.WORK_IN_OWN_PROJECTS]
-const VIEWER = []
+import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
+import {
+  allowedAssignees,
+  hasProjectPermission,
+  isAssigneeLocked,
+  projectRoleOf,
+  readOnlyReason,
+} from './permissions.js'
 
 const web = {
   id: 'p-web',
-  memberIds: ['u-1', 'u-3', 'u-4', 'u-6'],
-  memberRoles: { 'u-1': 'frontend_developer', 'u-3': 'team_lead', 'u-4': 'project_manager', 'u-6': 'team_lead' },
+  memberIds: ['u-1', 'u-3', 'u-4'],
+  memberRoles: { 'u-1': 'frontend_developer', 'u-4': 'project_manager' },
 }
+
+/** As GET /api/projects/permissions sends them, for a QA Engineer on Customer Portal only. */
+const QA_IN_WEB = { 'p-web': ['projects.view', 'tasks.update', 'chat.send', 'qa.execute', 'bugs.verify'] }
 
 describe('project roles', () => {
   it('reads a member’s role in a project', () => {
     expect(projectRoleOf(web, 'u-4')).toBe('project_manager')
-    expect(projectRoleOf(web, 'u-9')).toBeNull()
+    expect(projectRoleOf(web, 'u-3')).toBeNull()
     expect(projectRoleOf({ memberIds: [] }, 'u-1')).toBeNull()
   })
+})
 
-  it('lets managers, admins and the project’s PM or Team Lead manage members', () => {
-    expect(canManageProjectMembers(ADMIN, 'u-5', web)).toBe(true)
-    expect(canManageProjectMembers(MANAGER, 'u-8', web)).toBe(true)
-    expect(canManageProjectMembers(MEMBER, 'u-4', web)).toBe(true) // Project Manager
-    expect(canManageProjectMembers(MEMBER, 'u-3', web)).toBe(true) // Team Lead
-    expect(canManageProjectMembers(MEMBER, 'u-1', web)).toBe(false) // Frontend Developer
-    expect(canManageProjectMembers(MEMBER, 'u-3', { ...web, memberRoles: {} })).toBe(false) // another project
+describe('project permissions (from the API)', () => {
+  it('answers from the permissions the API sent for that project', () => {
+    expect(hasProjectPermission(QA_IN_WEB, web, PROJECT_PERMISSIONS.VERIFY_BUGS)).toBe(true)
+    expect(hasProjectPermission(QA_IN_WEB, 'p-web', PROJECT_PERMISSIONS.RUN_QA)).toBe(true)
+    expect(hasProjectPermission(QA_IN_WEB, web, PROJECT_PERMISSIONS.ASSIGN_TASKS)).toBe(false)
   })
 
-  it('never lets a viewer manage members, whatever their project role', () => {
-    expect(canManageProjectMembers(VIEWER, 'u-6', web)).toBe(false)
-    expect(canManageProjectMembers(ADMIN, 'u-5', null)).toBe(false)
+  it('has nothing for projects the person can’t see, or before they load', () => {
+    expect(hasProjectPermission(QA_IN_WEB, { id: 'p-fld' }, PROJECT_PERMISSIONS.VIEW)).toBe(false)
+    expect(hasProjectPermission({}, web, PROJECT_PERMISSIONS.VIEW)).toBe(false)
+    expect(hasProjectPermission(QA_IN_WEB, null, PROJECT_PERMISSIONS.VIEW)).toBe(false)
+  })
+
+  it('explains read-only access by workspace role', () => {
+    expect(readOnlyReason([])).toBe('Your role (viewer) can see your projects but not make changes.')
+    expect(readOnlyReason([PERMISSIONS.WORK_IN_OWN_PROJECTS])).toBe('Only members of this project can make changes here.')
+  })
+})
+
+describe('assigning work', () => {
+  const options = [
+    { value: 'u-1', label: 'Alex' },
+    { value: 'u-3', label: 'Marcus' },
+    { value: 'u-4', label: 'Sofia' },
+  ]
+
+  it('offers everyone to leads, and only yourself to others', () => {
+    expect(allowedAssignees(options, { canAssignOthers: true, userId: 'u-1' })).toHaveLength(3)
+    expect(allowedAssignees(options, { canAssignOthers: false, userId: 'u-1' }).map((o) => o.value)).toEqual(['u-1'])
+    // The current assignee stays listed, so the form shows who has it.
+    expect(
+      allowedAssignees(options, { canAssignOthers: false, userId: 'u-1', currentAssigneeId: 'u-3' }).map((o) => o.value),
+    ).toEqual(['u-1', 'u-3'])
+  })
+
+  it('locks the assignee when the work is someone else’s and you can’t reassign it', () => {
+    expect(isAssigneeLocked({ canAssignOthers: false, userId: 'u-1', currentAssigneeId: 'u-3' })).toBe(true)
+    expect(isAssigneeLocked({ canAssignOthers: false, userId: 'u-1', currentAssigneeId: 'u-1' })).toBe(false)
+    expect(isAssigneeLocked({ canAssignOthers: false, userId: 'u-1', currentAssigneeId: null })).toBe(false)
+    expect(isAssigneeLocked({ canAssignOthers: true, userId: 'u-1', currentAssigneeId: 'u-3' })).toBe(false)
   })
 })

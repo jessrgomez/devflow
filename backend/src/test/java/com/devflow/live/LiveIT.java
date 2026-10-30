@@ -95,6 +95,26 @@ class LiveIT extends ApiIntegrationTest {
     }
 
     @Test
+    void aProjectsChangesOnlyReachThoseWhoCanSeeIt() throws Exception {
+        Browser alex = signIn(ALEX);
+        Browser hana = signIn(HANA); // member of Customer Portal and Field Service, not Payments API
+        Browser daniel = signIn(DANIEL); // admin: sees every project
+        Live hanaLive = hana.openLive(sameOrigin());
+        Live danielLive = daniel.openLive(sameOrigin());
+
+        HttpResponse<String> payChange = alex.send("PATCH", "/api/tasks/t-p55", "{\"priority\": \"low\"}");
+        assertThat(payChange.statusCode()).as(payChange.body()).isEqualTo(200);
+        assertThat(danielLive.next().get("projectId").asString()).isEqualTo("p-pay");
+
+        HttpResponse<String> webChange = alex.send("PATCH", "/api/tasks/t-142", "{\"priority\": \"low\"}");
+        assertThat(webChange.statusCode()).as(webChange.body()).isEqualTo(200);
+        // Hana's first event is the Customer Portal one: the Payments API change never reached her.
+        JsonNode first = hanaLive.next();
+        assertThat(first.get("projectId").asString()).isEqualTo("p-web");
+        assertThat(first.at("/data/key").asString()).isEqualTo("WEB-142");
+    }
+
+    @Test
     void notificationsOnlyReachTheirRecipient() throws Exception {
         Live alexLive = signIn(ALEX).openLive(sameOrigin());
         Live priyaLive = signIn(PRIYA).openLive(sameOrigin());

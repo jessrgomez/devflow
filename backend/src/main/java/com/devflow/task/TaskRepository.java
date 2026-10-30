@@ -35,6 +35,7 @@ public interface TaskRepository extends JpaRepository<Task, String> {
     @Query("""
             select t from Task t
             where ((:bugs = true and t.type = 'bug') or (:bugs = false and t.type <> 'bug'))
+              and t.projectId in :projectIds
               and (lower(t.key) like :pattern escape '!' or lower(t.title) like :pattern escape '!'
                 or lower(t.description) like :pattern escape '!'
                 or t.status in :statuses or t.priority in :priorities
@@ -44,5 +45,5 @@ public interface TaskRepository extends JpaRepository<Task, String> {
                           when lower(t.title) like :pattern escape '!' then 2
                           else 3 end, t.updatedAt desc""")
     List<Task> search(boolean bugs, String pattern, String prefix, String exact, Collection<String> statuses,
-            Collection<String> priorities, Limit limit);
+            Collection<String> priorities, Collection<String> projectIds, Limit limit);
 }

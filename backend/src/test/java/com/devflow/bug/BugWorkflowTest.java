@@ -1,22 +1,43 @@
 package com.devflow.bug;
 
+import static com.devflow.auth.ProjectPermission.ASSIGN_TASKS;
+import static com.devflow.auth.ProjectPermission.CHAT;
+import static com.devflow.auth.ProjectPermission.CLOSE_BUGS;
+import static com.devflow.auth.ProjectPermission.EDIT_TASKS;
+import static com.devflow.auth.ProjectPermission.RUN_QA;
+import static com.devflow.auth.ProjectPermission.TRIAGE_BUGS;
+import static com.devflow.auth.ProjectPermission.VERIFY_BUGS;
+import static com.devflow.auth.ProjectPermission.VIEW;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.devflow.bug.BugWorkflow.Action;
 import com.devflow.bug.BugWorkflow.Actor;
 import com.devflow.bug.BugWorkflow.BugState;
 import com.devflow.bug.BugWorkflow.Denial;
+import com.devflow.auth.ProjectPermission;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class BugWorkflowTest {
 
     private static final Instant NOW = Instant.parse("2026-10-30T12:00:00Z");
-    private static final Actor LEAD = new Actor("u-4", true);
-    private static final Actor DEVELOPER = new Actor("u-3", false);
-    private static final Actor TESTER = new Actor("u-2", false);
-    private static final Actor REPORTER = new Actor("u-1", false);
+    private static final Set<ProjectPermission> WORKER = EnumSet.of(VIEW, EDIT_TASKS, CHAT);
+    private static final Actor LEAD = new Actor("u-4", EnumSet.allOf(ProjectPermission.class));
+    private static final Actor DEVELOPER = new Actor("u-3", WORKER);
+    private static final Actor TESTER = new Actor("u-2", with(VERIFY_BUGS, RUN_QA));
+    private static final Actor REPORTER = new Actor("u-1", WORKER);
+    /** An admin with no project role: can triage and close, but not verify. */
+    private static final Actor ADMIN = new Actor("u-5", with(ASSIGN_TASKS, TRIAGE_BUGS, CLOSE_BUGS, RUN_QA));
+
+    private static Set<ProjectPermission> with(ProjectPermission... extra) {
+        Set<ProjectPermission> permissions = EnumSet.copyOf(WORKER);
+        permissions.addAll(List.of(extra));
+        return permissions;
+    }
 
     private static BugState bug(String status) {
         return new BugState(status, "u-3", "u-1", BugMeta.CLOSED.equals(status) ? NOW.minus(Duration.ofDays(5)) : null);
@@ -56,6 +77,11 @@ class BugWorkflowTest {
         BugState leadsOwnFix = new BugState(BugMeta.QA_TESTING, "u-4", "u-1", null);
         assertThat(BugWorkflow.denial(Action.PASS_QA, LEAD, leadsOwnFix, NOW)).isNotNull();
         assertThat(BugWorkflow.denial(Action.PASS_QA, TESTER, bug(BugMeta.QA_TESTING), NOW)).isNull();
+        // Testing needs bugs.verify: not every member, and not an admin without a QA or lead role.
+        assertThat(BugWorkflow.denial(Action.START_QA, REPORTER, bug(BugMeta.READY_FOR_QA), NOW).message())
+                .isEqualTo("Only the project’s QA Engineers, Team Lead or Tech Lead can test and verify fixes.");
+        assertThat(BugWorkflow.denial(Action.PASS_QA, ADMIN, bug(BugMeta.QA_TESTING), NOW)).isNotNull();
+        assertThat(BugWorkflow.denial(Action.TRIAGE, ADMIN, bug(BugMeta.OPEN), NOW)).isNull();
         // Failing QA is never blocked: finding a problem is always welcome.
         assertThat(BugWorkflow.denial(Action.FAIL_QA, DEVELOPER, bug(BugMeta.QA_TESTING), NOW)).isNull();
     }

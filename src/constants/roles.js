@@ -12,6 +12,24 @@ export const PERMISSIONS = {
   MANAGE_USERS: 'users:manage',
 }
 
+/**
+ * What someone may do inside one project (backend: auth/ProjectPermission.java). The API
+ * calculates them from the workspace role, membership and project role, and sends them per
+ * project (GET /api/projects/permissions); the UI only reads them.
+ */
+export const PROJECT_PERMISSIONS = {
+  VIEW: 'projects.view',
+  MANAGE_MEMBERS: 'projects.manage_members',
+  EDIT_TASKS: 'tasks.update',
+  ASSIGN_TASKS: 'tasks.assign',
+  TRIAGE_BUGS: 'bugs.triage',
+  VERIFY_BUGS: 'bugs.verify',
+  CLOSE_BUGS: 'bugs.close',
+  RUN_QA: 'qa.execute',
+  CHAT: 'chat.send',
+  MANAGE_RELEASES: 'releases.manage',
+}
+
 /** Most to least powerful. */
 export const ROLES = [
   {
@@ -24,19 +42,19 @@ export const ROLES = [
     key: 'manager',
     label: 'Manager',
     tone: 'blue',
-    description: 'Creates and edits projects and their teams, and works in every project.',
+    description: 'Creates and edits projects and their teams, and sees and works in every project.',
   },
   {
     key: 'member',
     label: 'Member',
     tone: 'teal',
-    description: 'Works on tasks, tests and chat in the projects they belong to.',
+    description: 'Sees and works in the projects they belong to; their project role decides the rest.',
   },
   {
     key: 'viewer',
     label: 'Viewer',
     tone: 'neutral',
-    description: 'Can see everything, but not change anything.',
+    description: 'Can see the projects they belong to, but not change anything.',
   },
 ]
 

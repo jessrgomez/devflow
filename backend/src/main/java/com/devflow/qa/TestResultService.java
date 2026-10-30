@@ -2,6 +2,7 @@ package com.devflow.qa;
 
 import com.devflow.activity.ActivityService;
 import com.devflow.auth.AccessPolicy;
+import com.devflow.auth.ProjectPermission;
 import com.devflow.bug.BugService;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.FieldErrors;
@@ -97,7 +98,7 @@ public class TestResultService {
     /** The project's results, oldest first, with their evidence. */
     @Transactional(readOnly = true)
     public List<TestResultResponse> listForProject(String projectId) {
-        projects.require(projectId);
+        projects.requireVisible(projectId);
         List<TestResult> projectResults = results.findByProjectIdOrderByExecutedAtAsc(projectId);
         Map<String, List<EvidenceResponse>> evidenceByResult = evidenceFor(
                 projectResults.stream().map(TestResult::getId).toList());
@@ -110,7 +111,7 @@ public class TestResultService {
     /** The results that refer to this bug, oldest first, with their evidence. */
     @Transactional(readOnly = true)
     public List<BugTestResult> listForBug(String taskId) {
-        Task bug = tasks.require(taskId);
+        Task bug = tasks.requireVisible(taskId);
         List<TestResult> bugResults = results.findByBugTaskIdOrderByExecutedAtAsc(bug.getId());
         Map<String, List<EvidenceResponse>> evidenceByResult = evidenceFor(
                 bugResults.stream().map(TestResult::getId).toList());
@@ -131,7 +132,7 @@ public class TestResultService {
     /** Null when nothing has been run yet. */
     @Transactional(readOnly = true)
     public QaSummary summarize(String projectId) {
-        projects.require(projectId);
+        projects.requireVisible(projectId);
         List<TestResultRepository.ResultState> states = results.findStatesByProjectId(projectId);
         if (states.isEmpty()) {
             return null;
@@ -164,7 +165,7 @@ public class TestResultService {
         TestCase testCase = testCases.findByIdForUpdate(testCaseId)
                 .orElseThrow(() -> new NotFoundException("This test case no longer exists."));
         Project project = projects.require(testCase.getProjectId());
-        access.requireWorkIn(project);
+        access.require(project, ProjectPermission.RUN_QA, TestCaseService.QA_MESSAGE);
 
         String status = request.status();
         String notes = Text.trim(request.notes());
@@ -222,6 +223,7 @@ public class TestResultService {
         Evidence item = evidence.findById(evidenceId)
                 .filter(found -> Evidence.FILE.equals(found.getType()))
                 .orElseThrow(() -> new NotFoundException("This file no longer exists."));
+        results.findById(item.getResultId()).ifPresent(result -> projects.requireVisible(result.getProjectId()));
         EvidenceFile file = evidenceFiles.findById(evidenceId)
                 .orElseThrow(() -> new NotFoundException("This file no longer exists."));
         return new EvidenceDownload(item.getName(), item.getContentType(), file.getContent());
@@ -284,6 +286,9 @@ public class TestResultService {
             String assigneeId = Text.trimToNull(handoff.assigneeId());
             if (assigneeId != null && !project.hasMember(assigneeId)) {
                 errors.add("handoff.assigneeId", "Choose someone on this project.");
+            } else if (assigneeId != null && !assigneeId.equals(currentUser.id())
+                    && !access.has(project, ProjectPermission.ASSIGN_TASKS)) {
+                errors.add("handoff.assigneeId", TaskService.ASSIGN_MESSAGE);
             }
             return null;
         }

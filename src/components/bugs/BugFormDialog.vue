@@ -13,6 +13,9 @@ import AppIcon from '@/components/base/AppIcon.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
 import FormField from '@/components/base/FormField.vue'
 import { BUG_ENVIRONMENTS, BUG_SEVERITIES } from '@/constants/bugMeta.js'
+import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
+import { useAuthStore } from '@/stores/authStore.js'
+import { allowedAssignees, isAssigneeLocked } from '@/utils/permissions.js'
 import { TASK_PRIORITIES } from '@/constants/taskMeta.js'
 import { fetchProjectTasks } from '@/services/taskService.js'
 import {
@@ -70,8 +73,18 @@ const isDirty = computed(() => JSON.stringify(form) !== initialSnapshot.value ||
 const selectedProject = computed(() => props.projects.find((project) => project.id === form.projectId) ?? null)
 const memberIds = computed(() => selectedProject.value?.memberIds ?? [])
 
+// Assigning the bug to someone else needs tasks.assign in the project (the API checks the same).
+const auth = useAuthStore()
+const assignRule = computed(() => ({
+  canAssignOthers: auth.canIn(form.projectId, PROJECT_PERMISSIONS.ASSIGN_TASKS),
+  userId: auth.user?.id,
+  currentAssigneeId: props.bug?.assigneeId ?? null,
+}))
+const assigneeLocked = computed(() => isAssigneeLocked(assignRule.value))
+const assigneeOptions = computed(() => allowedAssignees(memberAssigneeOptions.value, assignRule.value))
+
 // Members of the project, plus the current assignee if they've since left it.
-const assigneeOptions = computed(() => {
+const memberAssigneeOptions = computed(() => {
   const currentAssigneeId = props.bug?.assigneeId
   const ids = [...memberIds.value]
   if (currentAssigneeId && !ids.includes(currentAssigneeId)) ids.push(currentAssigneeId)
@@ -441,13 +454,18 @@ const counter = (value, max) => `${value.trim().length} / ${max} characters`
             </template>
           </FormField>
 
-          <FormField id="bug-assignee" label="Assignee" :error="errors.assigneeId">
+          <FormField
+            id="bug-assignee"
+            label="Assignee"
+            :hint="assignRule.canAssignOthers || !form.projectId ? '' : 'Only the project’s Project Manager, Team Lead or Tech Lead can assign work to someone else.'"
+            :error="errors.assigneeId"
+          >
             <template #default="{ describedBy, invalid }">
               <select
                 id="bug-assignee"
                 v-model="form.assigneeId"
                 class="form-control"
-                :disabled="!form.projectId"
+                :disabled="!form.projectId || assigneeLocked"
                 :aria-describedby="describedBy"
                 :aria-invalid="invalid"
               >

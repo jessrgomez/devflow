@@ -2,7 +2,7 @@
  * Permission checks for the UI (pure functions). These only decide what to
  * show; the API enforces the same rules on every request (AccessPolicy.java).
  */
-import { MEMBER_MANAGING_PROJECT_ROLES, PERMISSIONS } from '@/constants/roles.js'
+import { PERMISSIONS } from '@/constants/roles.js'
 
 /** @param {string[]} permissions  From the session. */
 export function hasPermission(permissions, permission) {
@@ -10,13 +10,12 @@ export function hasPermission(permissions, permission) {
 }
 
 /**
- * May this person change tasks, tests and chat in the project?
- * Managers and admins: every project. Members: projects they belong to. Viewers: none.
+ * Does the person have this permission in the project? `permissionsByProject` is what the API
+ * sent ({ projectId: [keys] }); a project that isn't in it is one they can't see.
  */
-export function canWorkInProject(permissions, userId, project) {
+export function hasProjectPermission(permissionsByProject, project, permission) {
   if (!project) return false
-  if (hasPermission(permissions, PERMISSIONS.WORK_IN_ANY_PROJECT)) return true
-  return hasPermission(permissions, PERMISSIONS.WORK_IN_OWN_PROJECTS) && project.memberIds.includes(userId)
+  return (permissionsByProject?.[project.id ?? project] ?? []).includes(permission)
 }
 
 /** The person's project role in the project (a PROJECT_ROLES key), or null. */
@@ -25,18 +24,17 @@ export function projectRoleOf(project, userId) {
 }
 
 /**
- * May this person change the project's members and their project roles?
- * Managers and admins: every project. The project's Project Manager or Team Lead: that project,
- * unless their workspace role is viewer. (The API also stops leads from touching the
- * Project Manager and anyone from changing their own role.)
+ * The assignee choices for someone who may (tasks.assign) or may not assign work to others:
+ * without it, only themselves, plus the current assignee so the form can show who it is.
  */
-export function canManageProjectMembers(permissions, userId, project) {
-  if (!project) return false
-  if (hasPermission(permissions, PERMISSIONS.MANAGE_PROJECTS)) return true
-  return (
-    hasPermission(permissions, PERMISSIONS.WORK_IN_OWN_PROJECTS) &&
-    MEMBER_MANAGING_PROJECT_ROLES.includes(projectRoleOf(project, userId))
-  )
+export function allowedAssignees(options, { canAssignOthers, userId, currentAssigneeId = null }) {
+  if (canAssignOthers) return options
+  return options.filter((option) => option.value === userId || option.value === currentAssigneeId)
+}
+
+/** True when the work belongs to someone else and this person may not take it from them. */
+export function isAssigneeLocked({ canAssignOthers, userId, currentAssigneeId = null }) {
+  return !canAssignOthers && Boolean(currentAssigneeId) && currentAssigneeId !== userId
 }
 
 /** A short explanation for a disabled control, e.g. in a tooltip or a notice. */
@@ -44,5 +42,5 @@ export function readOnlyReason(permissions) {
   if (hasPermission(permissions, PERMISSIONS.WORK_IN_OWN_PROJECTS)) {
     return 'Only members of this project can make changes here.'
   }
-  return 'Your role (viewer) can see everything but not make changes.'
+  return 'Your role (viewer) can see your projects but not make changes.'
 }
