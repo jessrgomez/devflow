@@ -53,6 +53,31 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
+## Role-based access, step 3: permissions per project
+
+What you can see and do now depends on your workspace role **and** your role in each project.
+
+- **Seeing projects:** admins and managers see every project; everyone else (viewers too) sees only the
+  projects they're members of. Other projects are left out of the project list, boards, My Tasks, Issues &
+  Bugs (also "All projects"), QA, chat, releases, search and live updates, and the API refuses their data
+  (403). Taking someone off a project removes it from their screen right away.
+- **Per project** (the API sends each person their permissions per project; the screens only offer those):
+
+  | | PM | Team Lead | Tech Lead | Developers | UI/UX | QA | no project role | admin / manager |
+  |---|---|---|---|---|---|---|---|---|
+  | Tasks, bugs, comments | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+  | Assign work to others | ✓ | ✓ | ✓ | | | | | ✓ |
+  | Triage and close bugs | ✓ | ✓ | ✓ | | | | | ✓ |
+  | Test and verify fixes | | ✓ | ✓ | | | ✓ | | only with one of those roles |
+  | Write and run tests | | ✓ | ✓ | | | ✓ | ✓ | ✓ |
+  | Releases and deployments | ✓ | | ✓ | | | | | ✓ |
+  | Members and project roles | ✓ | ✓ | | | | | | ✓ |
+
+  Everyone can still assign work to themselves. Viewers stay read-only whatever their project role.
+- **No approval bypass:** a fix is verified only by a QA Engineer or lead of the project who didn't make it;
+  being an admin or manager isn't enough.
+- Not in this step (documented for later): release approvals, Settings, dashboards per role.
+
 ## Role-based access, step 2: project roles
 
 Besides their workspace role (admin, manager, member, viewer, unchanged), people now have a **project role**
@@ -67,7 +92,7 @@ UI/UX Designer or QA Engineer. Someone can be a Frontend Developer in one projec
   `project.role_changed`).
 - Existing members start without a project role and keep the rights they had. The demo people get roles
   from their job titles (demo data only).
-- Project roles don't change any other permission yet: that's the next step (permission mapping).
+- Step 3 (above) turns these roles into permissions.
 
 ## What Phase 3 adds
 

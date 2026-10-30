@@ -5,9 +5,10 @@
  */
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { PERMISSIONS } from '@/constants/roles.js'
+import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import * as authService from '@/services/authService.js'
-import { canManageProjectMembers, canWorkInProject, hasPermission, readOnlyReason } from '@/utils/permissions.js'
+import { hasPermission, readOnlyReason } from '@/utils/permissions.js'
+import { useWorkspaceStore } from './workspaceStore.js'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref(null)
@@ -103,12 +104,18 @@ export const useAuthStore = defineStore('auth', () => {
     return hasPermission(permissions.value, permission)
   }
 
+  /** Tasks, bugs and comments in the project (the API's tasks.update permission there). */
   function canWorkIn(project) {
-    return canWorkInProject(permissions.value, user.value?.id, project)
+    return useWorkspaceStore().can(project, PROJECT_PERMISSIONS.EDIT_TASKS)
   }
 
   function canManageMembersOf(project) {
-    return canManageProjectMembers(permissions.value, user.value?.id, project)
+    return useWorkspaceStore().can(project, PROJECT_PERMISSIONS.MANAGE_MEMBERS)
+  }
+
+  /** Any permission in a project (PROJECT_PERMISSIONS), as the API calculated it. */
+  function canIn(project, permission) {
+    return useWorkspaceStore().can(project, permission)
   }
 
   function whyReadOnly() {
@@ -131,6 +138,7 @@ export const useAuthStore = defineStore('auth', () => {
     can,
     canWorkIn,
     canManageMembersOf,
+    canIn,
     whyReadOnly,
   }
 })

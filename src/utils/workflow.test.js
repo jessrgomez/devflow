@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { PERMISSIONS } from '@/constants/roles.js'
 import { findMentionQuery, parseMessageBody, suggestMentions } from './chatMessages.js'
 import { computeQaSummary } from './dashboardMetrics.js'
-import { canWorkInProject, readOnlyReason } from './permissions.js'
 import { isReadyForRetest, summarizeTestResults } from './qaMetrics.js'
 import { filterTasks, groupTasksByStatus } from './taskFilters.js'
 
@@ -24,18 +22,6 @@ describe('board', () => {
     const columns = groupTasksByStatus(tasks)
     expect(columns.map((column) => column.key)).toEqual(['todo', 'in_progress', 'in_review', 'qa', 'done'])
     expect(columns[0].tasks.map((task) => task.key)).toEqual(['WEB-2', 'WEB-1'])
-  })
-})
-
-describe('permissions (the UI side of AccessPolicy)', () => {
-  const project = { memberIds: ['u-1'] }
-
-  it('lets members work only in their projects, managers everywhere, viewers nowhere', () => {
-    expect(canWorkInProject([PERMISSIONS.WORK_IN_OWN_PROJECTS], 'u-1', project)).toBe(true)
-    expect(canWorkInProject([PERMISSIONS.WORK_IN_OWN_PROJECTS], 'u-2', project)).toBe(false)
-    expect(canWorkInProject([PERMISSIONS.WORK_IN_ANY_PROJECT], 'u-2', project)).toBe(true)
-    expect(canWorkInProject([], 'u-1', project)).toBe(false)
-    expect(readOnlyReason([])).toBe('Your role (viewer) can see everything but not make changes.')
   })
 })
 

@@ -6,6 +6,7 @@ import com.devflow.task.Task;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -29,8 +30,8 @@ class BugQuery {
                     + " t.updatedAt desc",
             "updated", "t.updatedAt desc");
 
-    /** Validated filters. projectId null means every project; the others are null when not used. */
-    record Filters(String projectId, String text, String status, String severity, String priority,
+    /** Validated filters. projectIds: the projects to list (those the user can see); the others are null when not used. */
+    record Filters(Collection<String> projectIds, String text, String status, String severity, String priority,
             String assigneeId, String sort, int page, int size) {
     }
 
@@ -47,6 +48,9 @@ class BugQuery {
     }
 
     Result find(Filters filters) {
+        if (filters.projectIds().isEmpty()) {
+            return new Result(List.of(), 0);
+        }
         Map<String, Object> parameters = new HashMap<>();
         String where = where(filters, parameters);
 
@@ -68,16 +72,16 @@ class BugQuery {
         return new Result(rows, count.getSingleResult());
     }
 
-    /** The summary cards for the project (or every project when projectId is null). */
-    BugCounts count(String projectId) {
+    /** The summary cards for these projects. */
+    BugCounts count(Collection<String> projectIds) {
+        if (projectIds.isEmpty()) {
+            return new BugCounts(0, 0, 0, 0);
+        }
         TypedQuery<Object[]> query = entityManager.createQuery(
                 "select b.status, count(b) from BugDetails b join Task t on t.id = b.taskId"
-                        + (projectId == null ? "" : " where t.projectId = :projectId")
-                        + " group by b.status",
+                        + " where t.projectId in :projectIds group by b.status",
                 Object[].class);
-        if (projectId != null) {
-            query.setParameter("projectId", projectId);
-        }
+        query.setParameter("projectIds", projectIds);
         long total = 0;
         long open = 0;
         long inProgress = 0;
@@ -100,10 +104,8 @@ class BugQuery {
     private static String where(Filters filters, Map<String, Object> parameters) {
         List<String> conditions = new ArrayList<>();
         conditions.add("t.type = 'bug'");
-        if (filters.projectId() != null) {
-            conditions.add("t.projectId = :projectId");
-            parameters.put("projectId", filters.projectId());
-        }
+        conditions.add("t.projectId in :projectIds");
+        parameters.put("projectIds", filters.projectIds());
         if (filters.text() != null) {
             conditions.add("(lower(t.key) like :text escape '!' or lower(t.title) like :text escape '!'"
                     + " or lower(t.description) like :text escape '!')");

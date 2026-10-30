@@ -4,7 +4,9 @@ import com.devflow.common.Like;
 import com.devflow.common.Text;
 import com.devflow.common.ValidationException;
 import com.devflow.project.Project;
+import com.devflow.auth.AccessPolicy;
 import com.devflow.project.ProjectRepository;
+import com.devflow.project.ProjectService;
 import com.devflow.qa.TestCase;
 import com.devflow.qa.TestCaseRepository;
 import com.devflow.release.Release;
@@ -51,6 +53,8 @@ public class SearchService {
     private static final int WORD_MATCH_MIN = 4;
     /** IN () can't be empty; no status or priority is "". */
     private static final List<String> NONE = List.of("");
+    /** No project has this ID: used when the user can see no project at all. */
+    private static final List<String> NO_PROJECT = List.of("-");
 
     /** One result. `key` is the visible ID (WEB-142, TC-342, 2.14.0); the frontend builds the link from it. */
     public record SearchResult(String type, String id, String key, String title, String subtitle, String status,
@@ -66,14 +70,19 @@ public class SearchService {
     private final UserRepository users;
     private final TestCaseRepository testCases;
     private final ReleaseRepository releases;
+    private final ProjectService projectService;
+    private final AccessPolicy access;
 
     public SearchService(TaskRepository tasks, ProjectRepository projects, UserRepository users,
-            TestCaseRepository testCases, ReleaseRepository releases) {
+            TestCaseRepository testCases, ReleaseRepository releases, ProjectService projectService,
+            AccessPolicy access) {
         this.tasks = tasks;
         this.projects = projects;
         this.users = users;
         this.testCases = testCases;
         this.releases = releases;
+        this.projectService = projectService;
+        this.access = access;
     }
 
     @Transactional(readOnly = true)
@@ -91,29 +100,32 @@ public class SearchService {
         String prefix = Like.startsWith(query);
         String exact = query.toLowerCase(Locale.ROOT);
 
+        // Only the projects the signed-in user can see (a placeholder ID keeps "in :projectIds" valid when none).
+        List<String> visible = projectService.visibleProjectIds();
+        List<String> projectIds = visible.isEmpty() ? NO_PROJECT : visible;
         Map<String, Project> projectsById = projects.findAll().stream()
                 .collect(Collectors.toMap(Project::getId, Function.identity()));
         List<String> statuses = matchingWords(exact, TaskMeta.STATUS_LABELS);
         List<String> priorities = matchingWords(exact,
                 TaskMeta.PRIORITIES.stream().collect(Collectors.toMap(Function.identity(), Function.identity())));
 
-        List<Task> taskHits = tasks.search(false, pattern, prefix, exact, statuses, NONE, fetch);
-        List<Task> bugHits = tasks.search(true, pattern, prefix, exact, statuses, priorities, fetch);
+        List<Task> taskHits = tasks.search(false, pattern, prefix, exact, statuses, NONE, projectIds, fetch);
+        List<Task> bugHits = tasks.search(true, pattern, prefix, exact, statuses, priorities, projectIds, fetch);
         Map<String, User> assignees = users.findAllByIdAsMap(Stream.concat(taskHits.stream(), bugHits.stream())
                 .map(Task::getAssigneeId).filter(Objects::nonNull).toList());
 
         Collector results = new Collector(perType);
         results.add("task", taskHits, task -> taskResult("task", task, projectsById, assignees));
         results.add("bug", bugHits, task -> taskResult("bug", task, projectsById, assignees));
-        results.add("project", projects.search(pattern, prefix, exact, fetch), project -> new SearchResult(
+        results.add("project", projects.search(pattern, prefix, exact, projectIds, fetch), project -> new SearchResult(
                 "project", project.getId(), project.getKey(), project.getName(),
                 Text.truncate(Text.trim(project.getDescription()), SUBTITLE_MAX), null, project.getKey()));
-        results.add("person", users.searchPeople(pattern, prefix, exact, fetch), user -> new SearchResult(
+        results.add("person", users.searchPeople(pattern, prefix, exact, access.seesEveryProject(), projectIds, fetch), user -> new SearchResult(
                 "person", user.getId(), null, user.getName(), joined(user.getTitle(), user.getEmail()),
                 user.getRole().value(), null));
-        results.add("testCase", testCases.search(pattern, prefix, exact, fetch),
+        results.add("testCase", testCases.search(pattern, prefix, exact, projectIds, fetch),
                 testCase -> testCaseResult(testCase, projectsById));
-        results.add("release", releases.search(pattern, prefix, exact, fetch),
+        results.add("release", releases.search(pattern, prefix, exact, projectIds, fetch),
                 release -> releaseResult(release, projectsById));
         return new SearchResponse(query, results.items, results.items.size(), results.truncated);
     }

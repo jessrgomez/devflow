@@ -27,14 +27,14 @@ public class GitLinkController {
     @GetMapping("/projects/{projectId}/git-links")
     @Transactional(readOnly = true)
     public List<GitLinkResponse> forProject(@PathVariable String projectId) {
-        projects.require(projectId);
+        projects.requireVisible(projectId);
         return links.findByProjectIdOrderByUpdatedAtDesc(projectId).stream().map(GitLinkResponse::from).toList();
     }
 
     @GetMapping("/tasks/{taskId}/git-links")
     @Transactional(readOnly = true)
     public List<GitLinkResponse> forTask(@PathVariable String taskId) {
-        tasks.require(taskId);
+        tasks.requireVisible(taskId);
         return links.findByTaskIdOrderByUpdatedAtDesc(taskId).stream().map(GitLinkResponse::from).toList();
     }
 }

@@ -2,6 +2,7 @@ package com.devflow.release;
 
 import com.devflow.activity.ActivityService;
 import com.devflow.auth.AccessPolicy;
+import com.devflow.auth.ProjectPermission;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.Ids;
 import com.devflow.common.NotFoundException;
@@ -24,6 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class ReleaseService {
+
+    private static final String RELEASES_MESSAGE = "Only the project’s Project Manager or Tech Lead, managers and admins can manage releases.";
 
     private final ReleaseRepository releases;
     private final DeploymentRepository deployments;
@@ -50,14 +53,14 @@ public class ReleaseService {
     /** The project's releases, newest first. */
     @Transactional(readOnly = true)
     public List<ReleaseResponse> listForProject(String projectId) {
-        projects.require(projectId);
+        projects.requireVisible(projectId);
         return releases.findByProjectIdOrderByCreatedAtDesc(projectId).stream().map(ReleaseResponse::from).toList();
     }
 
     /** The project's deployments, newest first. */
     @Transactional(readOnly = true)
     public List<DeploymentResponse> deploymentsForProject(String projectId) {
-        projects.require(projectId);
+        projects.requireVisible(projectId);
         return deployments.findByProjectIdOrderByDeployedAtDesc(projectId).stream()
                 .map(DeploymentResponse::from)
                 .toList();
@@ -72,8 +75,8 @@ public class ReleaseService {
 
     @Transactional
     public ReleaseResponse create(String projectId, ReleaseRequest request) {
-        access.requireManageProjects();
         Project project = projects.requireForUpdate(projectId); // one new version at a time per project
+        access.require(project, ProjectPermission.MANAGE_RELEASES, RELEASES_MESSAGE);
         ReleaseValidator.Values values = new ReleaseValidator.Values(Text.trim(request.version()),
                 Text.trim(request.name()), Text.trim(request.description()), Text.trimToNull(request.targetDate()));
         ReleaseValidator.validate(values, versionsIn(project.getId(), null)).throwIfAny();
@@ -88,8 +91,8 @@ public class ReleaseService {
     /** Changes any of version, name, description, targetDate. */
     @Transactional
     public ReleaseResponse update(String releaseId, PatchBody changes) {
-        access.requireManageProjects();
         Release release = require(releaseId);
+        access.require(projects.require(release.getProjectId()), ProjectPermission.MANAGE_RELEASES, RELEASES_MESSAGE);
         ReleaseValidator.Values values = new ReleaseValidator.Values(
                 Text.trim(changes.string("version", release.getVersion())),
                 Text.trim(changes.string("name", release.getName())),
@@ -106,8 +109,9 @@ public class ReleaseService {
     /** Recorded on the Releases page by a manager or admin. */
     @Transactional
     public DeploymentResponse recordDeployment(String releaseId, DeploymentRequest request) {
-        access.requireManageProjects();
-        return record(require(releaseId), request, Deployment.SOURCE_MANUAL, currentUser.id());
+        Release release = require(releaseId);
+        access.require(projects.require(release.getProjectId()), ProjectPermission.MANAGE_RELEASES, RELEASES_MESSAGE);
+        return record(release, request, Deployment.SOURCE_MANUAL, currentUser.id());
     }
 
     /** Reported by CI for a project key (WEB) and version ("2.14.0" or "v2.14.0"). */

@@ -52,6 +52,14 @@ public class LiveUpdates {
         toEveryone("bug.saved", bug.projectId(), bug);
     }
 
+    /**
+     * The user was taken off a project: they no longer receive its updates, so this tells their
+     * browsers to load their projects and permissions again.
+     */
+    public void accessChanged(String userId) {
+        toUser(userId, "access.changed", null, null);
+    }
+
     public void projectSaved(ProjectResponse project) {
         toEveryone("project.saved", project.id(), project);
     }

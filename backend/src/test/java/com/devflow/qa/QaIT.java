@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.devflow.ApiIntegrationTest;
 import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
@@ -29,6 +30,37 @@ class QaIT extends ApiIntegrationTest {
                 json.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** Daniel: an admin who is the Tech Lead of Customer Portal and Payments API (see ProjectPermissions). */
+    @BeforeEach
+    void actAsTechLead() {
+        actAs(ADMIN);
+    }
+
+    @Test
+    void testsAreWrittenAndRunByQaLeadsAndMembersWithoutARole() throws Exception {
+        String qaOnly = "Only the project’s QA Engineers, Team Lead, Tech Lead and members without a project role"
+                + " can write and run tests.";
+        actAs(MEMBER); // Frontend Developer
+        postJson("/api/projects/p-web/test-cases", """
+                {"title": "Export invoices", "suite": "Invoices", "priority": "high",
+                 "steps": [{"action": "Export", "expected": "A CSV"}]}""")
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail").value(qaOnly));
+        postJson("/api/test-cases/tc-311/results", "{\"status\": \"passed\"}").andExpect(status().isForbidden());
+
+        actAs("u-2"); // Priya, QA Engineer: runs tests and hands off bugs, but can't assign them to others
+        postJson("/api/test-cases/tc-311/results", """
+                {"status": "failed", "notes": "Broken", "handoff": {"type": "create", "title": "Saved card fails",
+                 "priority": "high", "assigneeId": "u-3"}}""")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors['handoff.assigneeId']").value(org.hamcrest.Matchers.startsWith(
+                        "Only the project’s Project Manager, Team Lead or Tech Lead can assign work")));
+        postJson("/api/test-cases/tc-311/results", """
+                {"status": "failed", "notes": "Broken", "handoff": {"type": "create", "title": "Saved card fails",
+                 "priority": "high"}}""")
+                .andExpect(status().isCreated());
+    }
+
     @Test
     void createsAndEditsTestCases() throws Exception {
         postJson("/api/projects/p-web/test-cases", """
@@ -37,7 +69,7 @@ class QaIT extends ApiIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.key").value("TC-343"))
                 .andExpect(jsonPath("$.steps[0].action").value("Open invoices"))
-                .andExpect(jsonPath("$.createdById").value("u-1"));
+                .andExpect(jsonPath("$.createdById").value(ADMIN));
 
         patchJson("/api/test-cases/tc-301", """
                 {"steps": [{"action": "a", "expected": "b"}, {"action": "c", "expected": "d"}]}""")

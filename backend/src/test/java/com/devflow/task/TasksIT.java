@@ -28,12 +28,13 @@ class TasksIT extends ApiIntegrationTest {
 
     @Test
     void createsTheNextKeyRecordsActivityAndNotifiesTheAssignee() throws Exception {
+        actAs(MANAGER); // Sofia, the Project Manager: may assign work to others
         postJson("/api/projects/p-web/tasks", newTask("u-3", LocalDate.now(ZoneOffset.UTC).plusDays(3).toString()))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.key").value("WEB-153"))
                 .andExpect(jsonPath("$.title").value("Add CSV export"))
                 .andExpect(jsonPath("$.sprintId").value(nullValue()))
-                .andExpect(jsonPath("$.reporterId").value("u-1"))
+                .andExpect(jsonPath("$.reporterId").value(MANAGER))
                 .andExpect(jsonPath("$.createdAt", matchesPattern(ISO_MILLIS)));
 
         assertThat(count("select count(*) from notifications where user_id = 'u-3' and type = 'assigned'"
@@ -43,7 +44,7 @@ class TasksIT extends ApiIntegrationTest {
                 .andExpect(jsonPath("$[0].target").value("WEB-153"))
                 .andExpect(jsonPath("$[0].detail").value("“Add CSV export”"));
 
-        postJson("/api/projects/p-web/tasks", newTask("u-1", null))
+        postJson("/api/projects/p-web/tasks", newTask(MANAGER, null))
                 .andExpect(jsonPath("$.key").value("WEB-154"));
         assertThat(count("select count(*) from notifications where target = 'WEB-154'")).isZero();
     }
@@ -88,6 +89,7 @@ class TasksIT extends ApiIntegrationTest {
 
     @Test
     void reassigningNotifiesTheNewAssigneeOnly() throws Exception {
+        actAs(ADMIN);
         patchJson("/api/tasks/t-152", "{\"assigneeId\": \"u-4\"}").andExpect(status().isOk());
         assertThat(count("select count(*) from notifications where user_id = 'u-4' and target = 'WEB-152'"))
                 .isEqualTo(1);
@@ -103,6 +105,25 @@ class TasksIT extends ApiIntegrationTest {
         patchJson("/api/tasks/t-nope", "{\"status\": \"done\"}")
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.detail").value("This task no longer exists."));
+    }
+
+    @Test
+    void membersTakeWorkButOnlyLeadsGiveItToOthers() throws Exception {
+        // Alex, a Frontend Developer: can take work and give up his own, not assign others.
+        postJson("/api/projects/p-web/tasks", newTask("u-3", null))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.assigneeId").value(
+                        "Only the project’s Project Manager, Team Lead or Tech Lead can assign work to someone else."
+                                + " You can assign it to yourself."));
+        postJson("/api/projects/p-web/tasks", newTask(MEMBER, null)).andExpect(status().isCreated());
+        patchJson("/api/tasks/t-152", "{\"assigneeId\": \"u-4\"}").andExpect(status().isBadRequest());
+        patchJson("/api/tasks/t-152", "{\"assigneeId\": \"u-1\"}").andExpect(status().isOk());
+        patchJson("/api/tasks/t-152", "{\"assigneeId\": null}").andExpect(status().isOk());
+        // Taking work away from someone else is assigning too.
+        patchJson("/api/tasks/t-147", "{\"assigneeId\": null}").andExpect(status().isBadRequest());
+
+        actAs(ADMIN); // Tech Lead of Customer Portal
+        patchJson("/api/tasks/t-147", "{\"assigneeId\": \"u-1\"}").andExpect(status().isOk());
     }
 
     @Test

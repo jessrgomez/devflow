@@ -23,7 +23,7 @@ public class ActivityController {
     @GetMapping("/api/projects/{projectId}/activity")
     public List<ActivityResponse> latest(@PathVariable String projectId,
             @RequestParam(defaultValue = "" + ActivityService.DEFAULT_LIMIT) int limit) {
-        projects.require(projectId);
+        projects.requireVisible(projectId);
         return activity.latest(projectId, limit);
     }
 }

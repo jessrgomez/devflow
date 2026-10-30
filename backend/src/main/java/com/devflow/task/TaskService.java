@@ -2,6 +2,7 @@ package com.devflow.task;
 
 import com.devflow.activity.ActivityService;
 import com.devflow.auth.AccessPolicy;
+import com.devflow.auth.ProjectPermission;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.Ids;
 import com.devflow.common.NotFoundException;
@@ -22,6 +23,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +34,9 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class TaskService {
+
+    /** Shown when someone without tasks.assign assigns work to another person (also used by the QA handoff). */
+    public static final String ASSIGN_MESSAGE = "Only the project’s Project Manager, Team Lead or Tech Lead can assign work to someone else. You can assign it to yourself.";
 
     private final TaskRepository tasks;
     private final ProjectService projects;
@@ -76,16 +81,28 @@ public class TaskService {
         return tasks.findById(taskId);
     }
 
+    /** The task, if the signed-in user may see its project (404 / 403 otherwise). */
+    @Transactional(readOnly = true)
+    public Task requireVisible(String taskId) {
+        Task task = require(taskId);
+        projects.requireVisible(task.getProjectId());
+        return task;
+    }
+
     @Transactional(readOnly = true)
     public List<TaskResponse> listForProject(String projectId) {
-        projects.require(projectId);
+        projects.requireVisible(projectId);
         return tasks.findByProjectIdOrderByNumberAsc(projectId).stream().map(TaskResponse::from).toList();
     }
 
-    /** Tasks assigned to this user in every project, most recently updated first. */
+    /** Tasks assigned to this user in the projects the signed-in user can see, most recently updated first. */
     @Transactional(readOnly = true)
     public List<TaskResponse> listAssignedTo(String userId) {
-        return tasks.findByAssigneeIdOrderByUpdatedAtDesc(userId).stream().map(TaskResponse::from).toList();
+        Set<String> visible = Set.copyOf(projects.visibleProjectIds());
+        return tasks.findByAssigneeIdOrderByUpdatedAtDesc(userId).stream()
+                .filter(task -> visible.contains(task.getProjectId()))
+                .map(TaskResponse::from)
+                .toList();
     }
 
     @Transactional
@@ -104,6 +121,7 @@ public class TaskService {
             throw ValidationException.of("status", "New bugs start in To do (Open) and move through the bug workflow.");
         }
         checkAssignee(values.assigneeId(), null);
+        checkAssignment(project, values.assigneeId(), null);
 
         int number = tasks.findMaxNumber(projectId) + 1;
         Task task = new Task(Ids.newId("t"), projectId, number, project.getKey() + "-" + number, currentUser.id(),
@@ -167,6 +185,7 @@ public class TaskService {
         TaskValidator.validate(values, false, earliestDueDate(), project.getMemberIds(), task.getAssigneeId())
                 .throwIfAny();
         checkAssignee(values.assigneeId(), task.getAssigneeId());
+        checkAssignment(project, values.assigneeId(), task.getAssigneeId());
 
         String statusBefore = task.getStatus();
         String assigneeBefore = task.getAssigneeId();
@@ -205,6 +224,23 @@ public class TaskService {
         if (isBug && !task.getStatus().equals(values.status())) {
             throw ValidationException.of("status", task.getKey()
                     + " is a bug: move it through the bug workflow in Issues & Bugs.");
+        }
+    }
+
+    /**
+     * Giving work to someone else (or taking it from them) needs tasks.assign in the project: its
+     * Project Manager, Team Lead or Tech Lead, managers and admins. Anyone can take work themselves
+     * or give up their own.
+     */
+    private void checkAssignment(Project project, String assigneeId, String previousAssigneeId) {
+        if (Objects.equals(assigneeId, previousAssigneeId) || access.has(project, ProjectPermission.ASSIGN_TASKS)) {
+            return;
+        }
+        String me = currentUser.id();
+        boolean onlyMe = (assigneeId == null || assigneeId.equals(me))
+                && (previousAssigneeId == null || previousAssigneeId.equals(me));
+        if (!onlyMe) {
+            throw ValidationException.of("assigneeId", ASSIGN_MESSAGE);
         }
     }
 

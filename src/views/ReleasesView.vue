@@ -24,7 +24,7 @@ import ReleaseReadiness from '@/components/releases/ReleaseReadiness.vue'
 import ReleaseTaskList from '@/components/releases/ReleaseTaskList.vue'
 import { useProjectReleases } from '@/composables/useProjectReleases.js'
 import { getReleaseStatusMeta } from '@/constants/releaseMeta.js'
-import { PERMISSIONS } from '@/constants/roles.js'
+import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
@@ -55,11 +55,14 @@ const projectNotFound = computed(
 )
 
 // The API checks the same: managers and admins manage releases, members plan their project's tasks.
-const canManage = computed(() => auth.can(PERMISSIONS.MANAGE_PROJECTS))
+// Releases and deployments: the project's Project Manager or Tech Lead, managers and admins (releases.manage).
+const canManage = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.MANAGE_RELEASES))
 const canWork = computed(() => auth.canWorkIn(project.value))
 const readOnlyMessage = computed(() => {
   if (canManage.value) return ''
-  if (canWork.value) return 'Only managers and admins can create releases and record deployments. You can plan tasks into planned releases.'
+  if (canWork.value) {
+    return 'Only the Project Manager, the Tech Lead, managers and admins create releases and record deployments. You can plan tasks into planned releases.'
+  }
   return auth.whyReadOnly()
 })
 

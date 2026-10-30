@@ -13,3 +13,8 @@ export function fetchUsers() {
 export function fetchProjects() {
   return api.get('/projects')
 }
+
+/** { projectId: [permission keys] } for each project you can see (see PROJECT_PERMISSIONS). */
+export function fetchProjectPermissions() {
+  return api.get('/projects/permissions', { simulatable: true })
+}

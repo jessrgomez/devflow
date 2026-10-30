@@ -117,6 +117,6 @@ class ChatIT extends ApiIntegrationTest {
         actAs(MEMBER);
         postJson("/api/channels/" + channelId + "/messages", "{\"body\": \"hello\"}")
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.detail").value("Only members of this project can post here."));
+                .andExpect(jsonPath("$.detail").value("You’re not a member of this project."));
     }
 }

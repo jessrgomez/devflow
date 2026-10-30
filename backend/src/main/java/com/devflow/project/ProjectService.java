@@ -2,6 +2,7 @@ package com.devflow.project;
 
 import com.devflow.audit.AuditService;
 import com.devflow.auth.AccessPolicy;
+import com.devflow.auth.ProjectPermission;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.FieldErrors;
 import com.devflow.common.ForbiddenException;
@@ -72,15 +73,46 @@ public class ProjectService {
                 .orElseThrow(() -> new NotFoundException("Project \"" + projectId + "\" was not found."));
     }
 
+    /** The project, if the signed-in user may see it: 404 when it doesn't exist, 403 when they're not a member. */
+    @Transactional(readOnly = true)
+    public Project requireVisible(String projectId) {
+        Project project = require(projectId);
+        access.requireView(project);
+        return project;
+    }
+
+    /** The projects the signed-in user can see: every project for admins and managers, else their own. */
+    @Transactional(readOnly = true)
+    public List<String> visibleProjectIds() {
+        return access.seesEveryProject() ? projects.findAllIds() : projects.findIdsWithMember(currentUser.id());
+    }
+
+    /** The projects the signed-in user can see, by name. */
     @Transactional(readOnly = true)
     public List<ProjectResponse> list() {
-        return projects.findAllByOrderByNameAsc().stream().map(ProjectResponse::from).toList();
+        return projects.findAllByOrderByNameAsc().stream()
+                .filter(access::canView)
+                .map(ProjectResponse::from)
+                .toList();
+    }
+
+    /** { projectId: [permission keys] } for each project the signed-in user can see (see ProjectPermissions). */
+    @Transactional(readOnly = true)
+    public Map<String, List<String>> myPermissions() {
+        Map<String, List<String>> result = new LinkedHashMap<>();
+        for (Project project : projects.findAllByOrderByNameAsc()) {
+            Set<ProjectPermission> permissions = access.permissionsIn(project);
+            if (!permissions.isEmpty()) {
+                result.put(project.getId(), permissions.stream().map(ProjectPermission::value).toList());
+            }
+        }
+        return result;
     }
 
     /** The project's members, in the project's order. */
     @Transactional(readOnly = true)
     public List<UserResponse> members(String projectId) {
-        List<String> memberIds = require(projectId).getMemberIds();
+        List<String> memberIds = requireVisible(projectId).getMemberIds();
         Map<String, User> byId = users.findAllByIdAsMap(memberIds);
         return memberIds.stream().map(byId::get).filter(Objects::nonNull).map(UserResponse::from).toList();
     }
@@ -91,6 +123,7 @@ public class ProjectService {
         Map<String, TaskCounts> counts = tasks.countByProject().stream()
                 .collect(Collectors.toMap(TaskCounts::projectId, Function.identity()));
         return projects.findAllByOrderByNameAsc().stream()
+                .filter(access::canView)
                 .map(project -> {
                     TaskCounts count = counts.get(project.getId());
                     if (count == null) {
@@ -138,6 +171,7 @@ public class ProjectService {
         List<ProjectMember> before = project.getMembers();
         apply(project, values);
         auditMembers(project, before);
+        announceRemovals(project, before);
         ProjectResponse saved = ProjectResponse.from(project);
         live.projectSaved(saved);
         return saved;
@@ -169,6 +203,7 @@ public class ProjectService {
 
         project.setMembers(after);
         auditMembers(project, before);
+        announceRemovals(project, before);
         ProjectResponse saved = ProjectResponse.from(project);
         live.projectSaved(saved);
         return saved;
@@ -237,6 +272,17 @@ public class ProjectService {
                         + roleLabel(rolesAfter.get(userId)));
             }
         }
+    }
+
+    /**
+     * People taken off the project stop receiving its live updates, so they're told separately
+     * to load their projects again (the project leaves their list).
+     */
+    private void announceRemovals(Project project, List<ProjectMember> before) {
+        before.stream()
+                .map(ProjectMember::userId)
+                .filter(userId -> !project.hasMember(userId))
+                .forEach(live::accessChanged);
     }
 
     /** userId -> project role (null for none), in member order. */
