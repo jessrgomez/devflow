@@ -290,7 +290,7 @@ public class TestResultService {
             if (assigneeId != null && !project.hasMember(assigneeId)) {
                 errors.add("handoff.assigneeId", "Choose someone on this project.");
             } else if (assigneeId != null && !assigneeId.equals(currentUser.id())
-                    && !access.has(project, ProjectPermission.ASSIGN_TASKS)) {
+                    && !access.has(project, ProjectPermission.ASSIGN_BUGS)) {
                 throw new ForbiddenException(TaskService.ASSIGN_MESSAGE);
             }
             return null;

@@ -99,9 +99,12 @@ const canWork = computed(() => auth.canWorkIn(project.value))
 const readOnlyReason = computed(() => {
   if (!bug.value) return ''
   if (!canWork.value) return auth.whyReadOnly()
+  const cantEdit = auth.whyNotIn(project.value, PROJECT_PERMISSIONS.UPDATE_BUGS)
+  if (cantEdit) return cantEdit
   if (!bug.value.canEdit) return `${bug.value.key} is closed. Reopen it to change it or add files.`
   return ''
 })
+const canComment = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.CHAT))
 const availableActions = computed(() =>
   BUG_ACTIONS.filter((action) => bug.value?.availableActions.includes(action.key)),
 )
@@ -126,7 +129,7 @@ const waitingFor = computed(() => {
   const next = NEXT_STEP[current.status]
   if (next && current.availableActions.includes(next)) return ''
   const name = (id) => workspace.usersById[id]?.name
-  const canAssign = auth.canIn(project.value, PROJECT_PERMISSIONS.ASSIGN_TASKS)
+  const canAssign = auth.canIn(project.value, PROJECT_PERMISSIONS.ASSIGN_BUGS)
   return {
     open: 'Waiting for the Project Manager, Team Lead or Tech Lead to triage it.',
     triaged: current.assigneeId
@@ -324,8 +327,8 @@ const qaEvidence = computed(() =>
               :members="workspace.membersOf(project)"
               :users-by-id="workspace.usersById"
               :current-user-id="auth.user?.id"
-              :can-comment="canWork"
-              :read-only-reason="auth.whyReadOnly()"
+              :can-comment="canComment"
+              :read-only-reason="project ? auth.whyNotIn(project, PROJECT_PERMISSIONS.CHAT) : ''"
             />
           </BasePanel>
 

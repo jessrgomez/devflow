@@ -107,12 +107,17 @@ const openTaskProject = computed(() =>
   actions.openTask.value ? workspace.projectsById[actions.openTask.value.projectId] : null,
 )
 // What may be changed depends on each task's project (the API enforces the same rules).
-const workableProjects = computed(() => workspace.projects.filter((project) => auth.canWorkIn(project)))
-// Bugs move through the bug workflow (Issues & Bugs), so they can't be dragged to another column.
-const canMoveTask = (task) => task.type !== 'bug' && auth.canWorkIn(workspace.projectsById[task.projectId])
-const openTaskReadOnlyReason = computed(() =>
-  !openTaskProject.value || auth.canWorkIn(openTaskProject.value) ? '' : auth.whyReadOnly(),
+const workableProjects = computed(() =>
+  workspace.projects.filter((project) => auth.canIn(project, PROJECT_PERMISSIONS.CREATE_TASKS)),
 )
+// Bugs move through the bug workflow (Issues & Bugs), so they can't be dragged to another column.
+const canMoveTask = (task) =>
+  task.type !== 'bug' && auth.canIn(workspace.projectsById[task.projectId], PROJECT_PERMISSIONS.UPDATE_TASKS)
+const openTaskReadOnlyReason = computed(() => {
+  if (!openTaskProject.value) return ''
+  const isBug = actions.openTask.value?.type === 'bug'
+  return auth.whyNotIn(openTaskProject.value, isBug ? PROJECT_PERMISSIONS.UPDATE_BUGS : PROJECT_PERMISSIONS.UPDATE_TASKS)
+})
 
 // New tasks default to the project in the filter, else the project selected in the top bar.
 const defaultProjectId = computed(() => {

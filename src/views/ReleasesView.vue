@@ -55,13 +55,15 @@ const projectNotFound = computed(
 )
 
 // The API checks the same: managers and admins manage releases, members plan their project's tasks.
-// Releases and deployments: the project's Project Manager or Tech Lead, managers and admins (releases.manage).
+// Planning releases: the project's Project Manager or Tech Lead, managers and admins (releases.manage).
+// Recording deployments: the Tech Lead, managers and admins (releases.deploy).
 const canManage = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.MANAGE_RELEASES))
+const canDeploy = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.DEPLOY))
 const canWork = computed(() => auth.canWorkIn(project.value))
 const readOnlyMessage = computed(() => {
-  if (canManage.value) return ''
+  if (canManage.value || canDeploy.value) return ''
   if (canWork.value) {
-    return 'Only the Project Manager, the Tech Lead, managers and admins create releases and record deployments. You can plan tasks into planned releases.'
+    return 'Only the Project Manager, the Tech Lead, managers and admins create releases, and the Tech Lead, managers and admins record deployments. You can plan tasks into planned releases.'
   }
   return auth.whyReadOnly()
 })
@@ -325,17 +327,17 @@ async function removeTask(task) {
               </p>
               <p v-if="selected.description" class="release-head__description">{{ selected.description }}</p>
             </div>
-            <div v-if="canManage" class="release-head__actions">
-              <button type="button" class="btn btn--secondary btn--sm" @click="openEditRelease">
+            <div v-if="canManage || canDeploy" class="release-head__actions">
+              <button v-if="canManage" type="button" class="btn btn--secondary btn--sm" @click="openEditRelease">
                 <AppIcon name="pencil" :size="16" />
                 Edit
               </button>
-              <button type="button" class="btn btn--secondary btn--sm" @click="openDeployment('staging')">
+              <button v-if="canDeploy" type="button" class="btn btn--secondary btn--sm" @click="openDeployment('staging')">
                 <AppIcon name="rocket" :size="16" />
                 Record deployment
               </button>
               <button
-                v-if="!isReleased"
+                v-if="canDeploy && !isReleased"
                 type="button"
                 class="btn btn--primary btn--sm"
                 :title="readiness.ready ? '' : 'The checklist isn’t complete yet, but you can still release.'"

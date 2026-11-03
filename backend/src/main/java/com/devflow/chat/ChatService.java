@@ -2,6 +2,7 @@ package com.devflow.chat;
 
 import com.devflow.activity.ActivityService;
 import com.devflow.auth.AccessPolicy;
+import com.devflow.auth.ProjectPermission;
 import com.devflow.chat.ChatResponses.ChannelResponse;
 import com.devflow.chat.ChatResponses.ChannelSummaryResponse;
 import com.devflow.chat.ChatResponses.ConversationResponse;
@@ -145,6 +146,7 @@ public class ChatService {
         ConversationInfo info = find(conversation);
         Project project = projects.require(info.projectId());
         access.requireWorkIn(project, "Only members of this project can post here.");
+        access.require(project, ProjectPermission.CHAT, "You can’t post in this project.");
         String body = Text.trim(text);
         if (body.isEmpty()) {
             throw ValidationException.of("body", "Write a message first.");
@@ -210,6 +212,7 @@ public class ChatService {
             List<String> memberIds) {
         Project project = projects.requireForUpdate(projectId);
         access.requireWorkIn(project, "Only members of this project can add channels.");
+        access.require(project, ProjectPermission.MANAGE_CHANNELS, "You can’t add channels in this project.");
         String name = Text.trim(rawName);
         String description = Text.trim(rawDescription);
         List<String> existingNames = channels.findByProjectIdOrderByCreatedAtAsc(projectId).stream()
@@ -250,6 +253,15 @@ public class ChatService {
         }
         FieldErrors errors = new FieldErrors();
         Set<String> members = validMembers(project, memberIds, errors);
+        Set<String> withoutMe = new LinkedHashSet<>(channel.getMemberIds());
+        withoutMe.remove(currentUser.id());
+        boolean onlyLeaving = members.equals(withoutMe) && !members.isEmpty();
+        // Anyone in the channel may leave it (not a permission, so no restriction stops it); changing who
+        // else is in it needs chat.manage_channels.
+        if (!onlyLeaving) {
+            access.require(project, ProjectPermission.MANAGE_CHANNELS,
+                    "You can’t change who is in channels in this project.");
+        }
         if (errors.isEmpty() && members.isEmpty()) {
             errors.add("memberIds", "A private channel needs at least one member.");
         }

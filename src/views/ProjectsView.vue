@@ -8,7 +8,7 @@ import ProjectFormDialog from '@/components/projects/ProjectFormDialog.vue'
 import ProjectMembersDialog from '@/components/projects/ProjectMembersDialog.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
-import { PERMISSIONS } from '@/constants/roles.js'
+import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { fetchProjectStats } from '@/services/projectService.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
@@ -19,7 +19,8 @@ const toast = useToastStore()
 const auth = useAuthStore()
 
 // Creating and editing projects is for managers and admins (the API checks the same).
-const canManageProjects = computed(() => auth.can(PERMISSIONS.MANAGE_PROJECTS))
+const canCreateProjects = computed(() => auth.can(PERMISSIONS.CREATE_PROJECTS))
+const seesEveryProject = computed(() => auth.can(PERMISSIONS.WORK_IN_ANY_PROJECT))
 
 const { data: stats, status, error, reload, refresh, refreshSoon } = useAsyncData('all-projects', () =>
   fetchProjectStats(),
@@ -83,13 +84,13 @@ async function saveProject(values) {
     <PageHeader
       title="Projects"
       :subtitle="
-        canManageProjects
+        seesEveryProject
           ? 'Every project in the workspace, with its team and progress.'
           : 'The projects you’re a member of, with their team and progress.'
       "
     >
       <template #actions>
-        <button v-if="canManageProjects" type="button" class="btn btn--primary" :disabled="isLoading" @click="openCreateDialog">
+        <button v-if="canCreateProjects" type="button" class="btn btn--primary" :disabled="isLoading" @click="openCreateDialog">
           <AppIcon name="plus" :size="16" />
           New project
         </button>
@@ -119,10 +120,10 @@ async function saveProject(values) {
       v-else-if="workspace.projects.length === 0"
       icon="folder"
       title="No projects yet"
-      :description="canManageProjects ? 'Create a project to start planning tasks with your team.' : 'A manager or admin can create the first project.'"
+      :description="canCreateProjects ? 'Create a project to start planning tasks with your team.' : 'A manager or admin can create the first project.'"
       class="projects-page__state"
     >
-      <button v-if="canManageProjects" type="button" class="btn btn--primary btn--sm" @click="openCreateDialog">
+      <button v-if="canCreateProjects" type="button" class="btn btn--primary btn--sm" @click="openCreateDialog">
         <AppIcon name="plus" :size="14" />
         Create a project
       </button>
@@ -135,7 +136,7 @@ async function saveProject(values) {
         :project="project"
         :stats="statsByProjectId[project.id] ?? null"
         :members="membersOf(project)"
-        :editable="canManageProjects"
+        :editable="auth.canIn(project, PROJECT_PERMISSIONS.UPDATE_PROJECT)"
         @edit="openEditDialog"
         @members="openMembersDialog"
       />
@@ -148,7 +149,7 @@ async function saveProject(values) {
       :people="workspace.people"
       :current-user-id="workspace.currentUser?.id"
       :can-manage="auth.canManageMembersOf(membersProject)"
-      :can-manage-project-manager="canManageProjects"
+      :can-manage-project-manager="auth.can(PERMISSIONS.MANAGE_ALL_PROJECTS)"
       :submit="saveMembers"
       @close="membersDialog.open = false"
     />

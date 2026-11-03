@@ -34,6 +34,51 @@ export function projectRoleOf(project, userId) {
   return project?.memberRoles?.[userId] ?? null
 }
 
+/** The permission keys restricted for this member of the project ([] for none). */
+export function restrictionsOf(project, userId) {
+  return project?.memberRestrictions?.[userId] ?? []
+}
+
+/**
+ * Can the workspace role and membership change anything in the project at all (not a viewer,
+ * not an outsider)? Restrictions don't change this; each action has its own permission.
+ */
+export function canWorkInProject(permissions, project, userId) {
+  if (!project) return false
+  if (hasPermission(permissions, PERMISSIONS.WORK_IN_ANY_PROJECT)) return true
+  return hasPermission(permissions, PERMISSIONS.WORK_IN_OWN_PROJECTS) && (project.memberIds ?? []).includes(userId)
+}
+
+const WORKER = ['tasks.create', 'tasks.update', 'bugs.create', 'bugs.update', 'bugs.reopen', 'chat.send', 'chat.manage_channels']
+const LEAD = ['tasks.assign', 'bugs.assign', 'bugs.triage', 'bugs.close']
+const LEADS = ['project_manager', 'team_lead', 'tech_lead']
+const TESTERS = ['team_lead', 'tech_lead', 'qa_engineer']
+const NO_QA = ['project_manager', 'frontend_developer', 'backend_developer', 'ui_ux_designer']
+
+/**
+ * What a workspace role (admin, manager, member, viewer) and project role give in a project,
+ * before restrictions: the mirror of ProjectPermissions.granted (backend), tested against the same
+ * table (backend/src/test/resources/permission-matrix.json). Only for previews, such as which
+ * permissions the Members & roles dialog offers to restrict; the API decides.
+ */
+export function projectPermissionsFor({ workspaceRole, isMember, projectRole = null }) {
+  const everyProject = workspaceRole === 'admin' || workspaceRole === 'manager'
+  if (!everyProject && !isMember) return []
+  const granted = new Set(['projects.view'])
+  if (!everyProject && workspaceRole !== 'member') return [...granted]
+  const role = isMember ? projectRole : null
+  const add = (keys) => keys.forEach((key) => granted.add(key))
+  add(WORKER)
+  if (everyProject || LEADS.includes(role)) add(LEAD)
+  if (TESTERS.includes(role)) granted.add('bugs.verify')
+  if (everyProject || !role || !NO_QA.includes(role)) add(['qa.create', 'qa.execute'])
+  if (everyProject || role === 'project_manager' || role === 'tech_lead') granted.add('releases.manage')
+  if (everyProject || role === 'tech_lead') granted.add('releases.deploy')
+  if (everyProject) granted.add('projects.update')
+  if (everyProject || role === 'project_manager' || role === 'team_lead') granted.add('projects.manage_members')
+  return [...granted].sort()
+}
+
 /**
  * The assignee choices for someone who may (tasks.assign) or may not assign work to others:
  * without it, only themselves, plus the current assignee so the form can show who it is.

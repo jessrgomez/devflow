@@ -53,6 +53,52 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
+## Granular permissions (Phase 5)
+
+Every action checks its own permission key, and a lead can turn a permission off for one member of one
+project.
+
+- **Keys.** Workspace (from the workspace role, sent with the session): `projects.create`,
+  `projects.manage_all`, `projects.work_in_any`, `projects.work_in_own`, `users.view`, `users.manage`,
+  `users.deactivate`, `users.remove`, `users.restore`. Per project (`GET /api/projects/permissions`):
+
+  | | PM | Team Lead | Tech Lead | Developers | UI/UX | QA | no project role | admin / manager |
+  |---|---|---|---|---|---|---|---|---|
+  | `projects.view` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (every project) |
+  | `tasks.create`, `tasks.update`, `bugs.create`, `bugs.update`, `bugs.reopen` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+  | `chat.send`, `chat.manage_channels` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+  | `tasks.assign`, `bugs.assign`, `bugs.triage`, `bugs.close` | ✓ | ✓ | ✓ | | | | | ✓ |
+  | `bugs.verify` | | ✓ | ✓ | | | ✓ | | only with one of those roles |
+  | `qa.create`, `qa.execute` | | ✓ | ✓ | | | ✓ | ✓ | ✓ |
+  | `releases.manage` (plan releases) | ✓ | | ✓ | | | | | ✓ |
+  | `releases.deploy` (record deployments) | | | ✓ | | | | | ✓ |
+  | `projects.manage_members` | ✓ | ✓ | | | | | | ✓ |
+  | `projects.update` | | | | | | | | ✓ |
+
+  Viewers only get `projects.view`. Seeing a project means seeing all of its modules, so there are no separate
+  `tasks.view`, `bugs.view`, `qa.view`, `chat.view` or `releases.view` keys. Documented for later and not
+  built yet: `releases.approve_technical`, `releases.approve_qa` and `releases.approve_business` (step 4c),
+  `settings.manage_system` and `settings.manage_project` (step 4d), and `qa.verify` (fix verification is
+  `bugs.verify`).
+- **How effective permissions are worked out** (`auth/ProjectPermissions.java`):
+  1. the workspace role
+  2. membership
+  3. the project role (several roles add up)
+  4. ownership of the record: anyone can take work themselves; the assignee starts and sends their own fix;
+     the reporter closes their own bug; anyone in a private channel can leave it
+  5. explicit restrictions on the membership, which only take away and also switch off the ownership paths
+
+  The same table is checked by the backend and frontend tests (`backend/src/test/resources/permission-matrix.json`).
+- **Restrictions.** In **Members & roles**, each member has a **Permissions** panel listing what their roles
+  give. Turning one off applies in that project only and is audited. Nobody changes their own restrictions.
+  Only managers and admins restrict a Project Manager, a manager or an admin. `projects.view` can't be
+  restricted: take the person off the project instead. A restricted action answers 403 with the reason
+  ("“Assign tasks” is turned off for you in Customer Portal…"), and the screens hide or explain it.
+- **No admin bypass.** Restrictions apply to admins and managers who are members, like anyone else.
+  `bugs.verify` still needs a QA or lead project role, and no one verifies a fix they worked on.
+- **Changed behaviour:** a Project Manager plans releases (`releases.manage`) but recording deployments is
+  now the Tech Lead's (`releases.deploy`), plus managers and admins.
+
 ## Module access, step 4a: dashboards, team workload and Team & roles
 
 Same sidebar and pages; what each page puts first now follows your role in the selected project.
@@ -81,7 +127,7 @@ Same sidebar and pages; what each page puts first now follows your role in the s
   included, doesn't see it at all: it isn't listed, a link to it reads as "no such channel", its messages
   aren't sent to them live, only its members can be @mentioned in it, and it stays out of the activity feed.
   Demo: `#leads` in the Customer Portal (Sofia and Daniel).
-- Next steps: release approvals (4c), Settings (4d).
+- Next steps: release approvals (4c), Settings (4d), on top of the Phase 5 permission keys above.
 
 ## Role-based access, step 3: permissions per project
 

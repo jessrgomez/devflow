@@ -3,6 +3,7 @@ package com.devflow.user;
 import com.devflow.audit.AuditService;
 import com.devflow.auth.AccessPolicy;
 import com.devflow.auth.PasswordRules;
+import com.devflow.auth.Permission;
 import com.devflow.auth.Role;
 import com.devflow.common.ConflictException;
 import com.devflow.common.CurrentUser;
@@ -85,7 +86,7 @@ public class AccountService {
      */
     @Transactional(readOnly = true)
     public AccountPage list(String status, String query, String role, boolean eligibleOnly, int page, int size) {
-        access.requireManageUsers();
+        access.requireWorkspace(Permission.VIEW_USERS, "Only admins can see every account.");
         if (!STATUSES.contains(status)) {
             throw ValidationException.of("status", "Choose active, deactivated or removed.");
         }
@@ -139,10 +140,15 @@ public class AccountService {
         return announce(user);
     }
 
-    /** Changes role and/or active. Fields left out of the body keep their value. */
+    /** Changes role (users.manage) and/or active (users.deactivate). Fields left out of the body keep their value. */
     @Transactional
     public AccountResponse update(String userId, PatchBody changes) {
-        access.requireManageUsers();
+        if (changes.has("role") || !changes.has("active")) {
+            access.requireManageUsers();
+        }
+        if (changes.has("active")) {
+            access.requireWorkspace(Permission.DEACTIVATE_USERS, "Only admins can deactivate or reactivate accounts.");
+        }
         User user = require(userId);
         requireNotRemoved(user);
         Role role = Role.fromValue(changes.string("role", user.getRole().value())).orElse(null);
@@ -202,7 +208,7 @@ public class AccountService {
      */
     @Transactional
     public AccountResponse remove(String userId) {
-        access.requireManageUsers();
+        access.requireWorkspace(Permission.REMOVE_USERS, "Only admins can remove accounts.");
         User user = require(userId);
         Instant now = time.now();
         if (user.getId().equals(currentUser.id())) {
@@ -233,7 +239,7 @@ public class AccountService {
     /** Brings a removed account back as deactivated; an admin can then reactivate it. */
     @Transactional
     public AccountResponse restore(String userId) {
-        access.requireManageUsers();
+        access.requireWorkspace(Permission.RESTORE_USERS, "Only admins can restore accounts.");
         User user = require(userId);
         if (!user.isRemoved()) {
             throw new ConflictException(user.getName() + " isn't removed.");

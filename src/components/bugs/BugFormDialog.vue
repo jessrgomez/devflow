@@ -73,10 +73,10 @@ const isDirty = computed(() => JSON.stringify(form) !== initialSnapshot.value ||
 const selectedProject = computed(() => props.projects.find((project) => project.id === form.projectId) ?? null)
 const memberIds = computed(() => selectedProject.value?.memberIds ?? [])
 
-// Assigning the bug to someone else needs tasks.assign in the project (the API checks the same).
+// Assigning the bug to someone else needs bugs.assign in the project (the API checks the same).
 const auth = useAuthStore()
 const assignRule = computed(() => ({
-  canAssignOthers: auth.canIn(form.projectId, PROJECT_PERMISSIONS.ASSIGN_TASKS),
+  canAssignOthers: auth.canIn(form.projectId, PROJECT_PERMISSIONS.ASSIGN_BUGS),
   userId: auth.user?.id,
   currentAssigneeId: props.bug?.assigneeId ?? null,
 }))

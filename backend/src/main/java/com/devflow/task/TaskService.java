@@ -4,7 +4,6 @@ import com.devflow.activity.ActivityService;
 import com.devflow.auth.AccessPolicy;
 import com.devflow.auth.ProjectPermission;
 import com.devflow.common.CurrentUser;
-import com.devflow.common.ForbiddenException;
 import com.devflow.common.Ids;
 import com.devflow.common.NotFoundException;
 import com.devflow.common.PatchBody;
@@ -117,12 +116,17 @@ public class TaskService {
         Project project = projects.requireForUpdate(projectId);
         access.requireWorkIn(project);
         TaskValidator.Values values = TaskValidator.Values.of(request);
+        if (TaskMeta.BUG.equals(values.type())) {
+            access.require(project, ProjectPermission.CREATE_BUGS, "You can’t report bugs in this project.");
+        } else {
+            access.require(project, ProjectPermission.CREATE_TASKS, "You can’t create tasks in this project.");
+        }
         TaskValidator.validate(values, true, earliestDueDate(), project.getMemberIds(), null).throwIfAny();
         if (TaskMeta.BUG.equals(values.type()) && !TaskMeta.TODO.equals(values.status())) {
             throw ValidationException.of("status", "New bugs start in To do (Open) and move through the bug workflow.");
         }
         checkAssignee(values.assigneeId(), null);
-        checkAssignment(project, values.assigneeId(), null);
+        checkAssignment(project, values.type(), values.assigneeId(), null);
 
         int number = tasks.findMaxNumber(projectId) + 1;
         Task task = new Task(Ids.newId("t"), projectId, number, project.getKey() + "-" + number, currentUser.id(),
@@ -144,7 +148,9 @@ public class TaskService {
     @Transactional
     public TaskResponse update(String taskId, PatchBody changes) {
         Task task = require(taskId);
-        access.requireWorkIn(projects.require(task.getProjectId()));
+        Project project = projects.require(task.getProjectId());
+        access.requireWorkIn(project);
+        requireUpdate(project, task.getType());
         TaskValidator.Values current = TaskValidator.Values.of(task);
         TaskValidator.Values values = new TaskValidator.Values(
                 Text.trim(changes.string("title", current.title())),
@@ -155,6 +161,9 @@ public class TaskService {
                 Text.trimToNull(changes.string("assigneeId", current.assigneeId())),
                 Text.trimToNull(changes.string("dueDate", current.dueDate())),
                 changes.integer("storyPoints", current.storyPoints()));
+        if (!Objects.equals(values.type(), task.getType())) {
+            requireUpdate(project, values.type());
+        }
         checkBugWorkflow(task, values);
         String releaseId = Text.trimToNull(changes.string("releaseId", task.getReleaseId()));
         if (!Objects.equals(releaseId, task.getReleaseId())) {
@@ -186,7 +195,7 @@ public class TaskService {
         TaskValidator.validate(values, false, earliestDueDate(), project.getMemberIds(), task.getAssigneeId())
                 .throwIfAny();
         checkAssignee(values.assigneeId(), task.getAssigneeId());
-        checkAssignment(project, values.assigneeId(), task.getAssigneeId());
+        checkAssignment(project, values.type(), values.assigneeId(), task.getAssigneeId());
 
         String statusBefore = task.getStatus();
         String assigneeBefore = task.getAssigneeId();
@@ -228,21 +237,31 @@ public class TaskService {
         }
     }
 
+    /** Editing a task needs tasks.update, editing a bug bugs.update. */
+    private void requireUpdate(Project project, String type) {
+        if (TaskMeta.BUG.equals(type)) {
+            access.require(project, ProjectPermission.UPDATE_BUGS, "You can’t edit bugs in this project.");
+        } else {
+            access.require(project, ProjectPermission.UPDATE_TASKS, "You can’t edit tasks in this project.");
+        }
+    }
+
     /**
-     * Giving work to someone else (or taking it from them) needs tasks.assign in the project: its
-     * Project Manager, Team Lead or Tech Lead, managers and admins. Anyone can take work themselves
-     * or give up their own.
+     * Giving work to someone else (or taking it from them) needs tasks.assign (bugs.assign for a
+     * bug) in the project: its Project Manager, Team Lead or Tech Lead, managers and admins.
+     * Ownership: anyone who can edit it can take work themselves or give up their own, unless
+     * assigning is restricted for them.
      */
-    private void checkAssignment(Project project, String assigneeId, String previousAssigneeId) {
-        if (Objects.equals(assigneeId, previousAssigneeId) || access.has(project, ProjectPermission.ASSIGN_TASKS)) {
+    private void checkAssignment(Project project, String type, String assigneeId, String previousAssigneeId) {
+        if (Objects.equals(assigneeId, previousAssigneeId)) {
             return;
         }
         String me = currentUser.id();
         boolean onlyMe = (assigneeId == null || assigneeId.equals(me))
                 && (previousAssigneeId == null || previousAssigneeId.equals(me));
-        if (!onlyMe) {
-            throw new ForbiddenException(ASSIGN_MESSAGE);
-        }
+        boolean bug = TaskMeta.BUG.equals(type);
+        access.requireOrOwns(project, bug ? ProjectPermission.ASSIGN_BUGS : ProjectPermission.ASSIGN_TASKS, onlyMe,
+                bug ? ProjectPermission.UPDATE_BUGS : ProjectPermission.UPDATE_TASKS, ASSIGN_MESSAGE);
     }
 
     /** Removed people can't be given tasks; a task they already have keeps its assignee (history). */
