@@ -28,9 +28,11 @@ import java.util.Set;
  * Who may do what (permissions in the bug's project, see ProjectPermissions):
  *   triage                bugs.triage: the Project Manager, Team Lead or Tech Lead, managers, admins
  *   start, submit_for_qa  the assignee, or someone with bugs.triage
- *   start_qa, pass_qa     bugs.verify: QA Engineers, the Team Lead or Tech Lead, and never the
- *                         fix's assignee, so a fix is always tested by someone else. Admins and
- *                         managers only with one of those project roles: no bypass.
+ *   start_qa, pass_qa     bugs.verify: QA Engineers, the Team Lead or Tech Lead, and never someone
+ *                         who worked on the fix (the assignee, or anyone who started the work or sent
+ *                         a fix to QA, even if the bug was reassigned since), so a fix is always tested
+ *                         by someone else. Admins and managers only with one of those project roles:
+ *                         no bypass.
  *   close                 bugs.close, or the bug's reporter
  *   fail_qa, reopen       anyone working in the project
  * Viewers and people outside the project can do none of it (checked by AccessPolicy first).
@@ -97,7 +99,16 @@ public final class BugWorkflow {
         }
     }
 
-    public record BugState(String status, String assigneeId, String reporterId, Instant closedAt) {
+    /**
+     * @param fixerIds who started work on the bug or sent a fix to QA, from its history: like the
+     *                 assignee, they can't test its fixes
+     */
+    public record BugState(String status, String assigneeId, String reporterId, Instant closedAt,
+            Set<String> fixerIds) {
+
+        public BugState(String status, String assigneeId, String reporterId, Instant closedAt) {
+            this(status, assigneeId, reporterId, closedAt, Set.of());
+        }
     }
 
     private BugWorkflow() {
@@ -127,6 +138,7 @@ public final class BugWorkflow {
                     + " now, so you can’t " + action.verb + ".");
         }
         boolean isAssignee = actor.userId().equals(bug.assigneeId());
+        boolean workedOnFix = isAssignee || bug.fixerIds().contains(actor.userId());
         return switch (action) {
             case TRIAGE -> actor.can(ProjectPermission.TRIAGE_BUGS) ? null : Denial.notAllowed(
                     "Only the project’s Project Manager, Team Lead or Tech Lead, managers and admins can triage bugs.");
@@ -140,7 +152,7 @@ public final class BugWorkflow {
             case SUBMIT_FOR_QA -> isAssignee || actor.can(ProjectPermission.TRIAGE_BUGS) ? null
                     : Denial.notAllowed("Only the assignee or a lead can send this fix to QA.");
             case START_QA, PASS_QA -> {
-                if (isAssignee) {
+                if (workedOnFix) {
                     yield Denial.notAllowed("You worked on this fix, so someone else has to test it.");
                 }
                 yield actor.can(ProjectPermission.VERIFY_BUGS) ? null : Denial.notAllowed(

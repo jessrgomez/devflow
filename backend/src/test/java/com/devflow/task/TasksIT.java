@@ -111,16 +111,16 @@ class TasksIT extends ApiIntegrationTest {
     void membersTakeWorkButOnlyLeadsGiveItToOthers() throws Exception {
         // Alex, a Frontend Developer: can take work and give up his own, not assign others.
         postJson("/api/projects/p-web/tasks", newTask("u-3", null))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errors.assigneeId").value(
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail").value(
                         "Only the project’s Project Manager, Team Lead or Tech Lead can assign work to someone else."
                                 + " You can assign it to yourself."));
         postJson("/api/projects/p-web/tasks", newTask(MEMBER, null)).andExpect(status().isCreated());
-        patchJson("/api/tasks/t-152", "{\"assigneeId\": \"u-4\"}").andExpect(status().isBadRequest());
+        patchJson("/api/tasks/t-152", "{\"assigneeId\": \"u-4\"}").andExpect(status().isForbidden());
         patchJson("/api/tasks/t-152", "{\"assigneeId\": \"u-1\"}").andExpect(status().isOk());
         patchJson("/api/tasks/t-152", "{\"assigneeId\": null}").andExpect(status().isOk());
         // Taking work away from someone else is assigning too.
-        patchJson("/api/tasks/t-147", "{\"assigneeId\": null}").andExpect(status().isBadRequest());
+        patchJson("/api/tasks/t-147", "{\"assigneeId\": null}").andExpect(status().isForbidden());
 
         actAs(ADMIN); // Tech Lead of Customer Portal
         patchJson("/api/tasks/t-147", "{\"assigneeId\": \"u-1\"}").andExpect(status().isOk());

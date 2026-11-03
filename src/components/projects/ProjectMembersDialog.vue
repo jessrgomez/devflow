@@ -141,6 +141,9 @@ function cancel() {
     <p class="members__intro">
       A project role says what someone does in this project; it can differ from project to project.
       It never goes beyond their workspace role: viewers stay read-only.
+      <template v-if="!canManage">
+        Only managers, admins and the project’s Project Manager or Team Lead can change members and roles.
+      </template>
     </p>
 
     <div v-if="error" class="form-alert" role="alert">

@@ -4,6 +4,7 @@ import com.devflow.activity.ActivityService;
 import com.devflow.auth.AccessPolicy;
 import com.devflow.auth.ProjectPermission;
 import com.devflow.common.CurrentUser;
+import com.devflow.common.ForbiddenException;
 import com.devflow.common.Ids;
 import com.devflow.common.NotFoundException;
 import com.devflow.common.PatchBody;
@@ -240,7 +241,7 @@ public class TaskService {
         boolean onlyMe = (assigneeId == null || assigneeId.equals(me))
                 && (previousAssigneeId == null || previousAssigneeId.equals(me));
         if (!onlyMe) {
-            throw ValidationException.of("assigneeId", ASSIGN_MESSAGE);
+            throw new ForbiddenException(ASSIGN_MESSAGE);
         }
     }
 

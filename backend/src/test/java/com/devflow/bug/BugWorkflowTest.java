@@ -87,6 +87,14 @@ class BugWorkflowTest {
     }
 
     @Test
+    void whoeverWorkedOnTheFixCantTestItEvenIfNoLongerAssigned() {
+        BugState reassigned = new BugState(BugMeta.QA_TESTING, "u-1", "u-1", null, Set.of("u-2"));
+        assertThat(BugWorkflow.denial(Action.PASS_QA, TESTER, reassigned, NOW).message())
+                .isEqualTo("You worked on this fix, so someone else has to test it.");
+        assertThat(BugWorkflow.denial(Action.PASS_QA, LEAD, reassigned, NOW)).isNull();
+    }
+
+    @Test
     void closingIsForTheReporterOrALead() {
         assertThat(BugWorkflow.denial(Action.CLOSE, REPORTER, bug(BugMeta.VERIFIED), NOW)).isNull();
         assertThat(BugWorkflow.denial(Action.CLOSE, LEAD, bug(BugMeta.VERIFIED), NOW)).isNull();

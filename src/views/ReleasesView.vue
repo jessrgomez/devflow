@@ -287,7 +287,7 @@ async function removeTask(task) {
         :description="
           canManage
             ? 'Create a release, plan tasks into it, and check it is ready before you ship.'
-            : 'Managers and admins create releases. They will be listed here.'
+            : 'The Project Manager, the Tech Lead, managers and admins create releases. They will be listed here.'
         "
         class="releases-page__state"
       >

@@ -22,7 +22,8 @@ import org.springframework.stereotype.Component;
  * type; the frontend handles them in src/services/liveService.js and in the
  * views that show the data.
  *
- * Everyone signed in may read every project, so project changes go to everyone.
+ * A project's changes go to the people who can see it (its members, admins and managers;
+ * LiveConnections filters them).
  * Notifications and read state go only to the user they belong to (their other tabs).
  * Nothing is sent until the transaction commits, so a change that fails is never announced.
  */
