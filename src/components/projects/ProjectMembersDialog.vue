@@ -1,18 +1,21 @@
 <script setup>
 /*
- * A project's members and their project roles. Everyone can see them; managers, admins and
- * the project's Project Manager or Team Lead can change them (`canManage`). The API enforces
- * the same rules and a few more, which the form shows up front:
- *   - nobody changes their own project role
- *   - only managers and admins add, change or remove a Project Manager
- * `submit(members)` saves [{ userId, projectRole }] and throws on failure.
+ * A project's members, their project roles and permission restrictions. Everyone can see them;
+ * managers, admins and the project's Project Manager or Team Lead can change them (`canManage`).
+ * The API enforces the same rules and a few more, which the form shows up front:
+ *   - nobody changes their own project role or restrictions
+ *   - only managers and admins add, change or remove a Project Manager, and restrict a Project
+ *     Manager, a manager or an admin
+ * `submit(members)` saves [{ userId, projectRole, restrictions }] and throws on failure.
  */
 import { computed, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
+import MemberPermissions from '@/components/projects/MemberPermissions.vue'
 import { PROJECT_ROLES, getProjectRoleMeta, getRoleMeta } from '@/constants/roles.js'
+import { projectPermissionsFor } from '@/utils/permissions.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -23,7 +26,7 @@ const props = defineProps({
   currentUserId: { type: String, default: null },
   /** May this person change members and roles? */
   canManage: { type: Boolean, default: false },
-  /** Managers and admins: may also add, change or remove the Project Manager. */
+  /** Managers and admins: may also add, change or remove the Project Manager, and restrict the protected. */
   canManageProjectManager: { type: Boolean, default: false },
   submit: { type: Function, required: true },
 })
@@ -35,6 +38,8 @@ const PROJECT_MANAGER = 'project_manager'
 const rows = ref([])
 const original = ref({})
 const personToAdd = ref('')
+/** userId -> is their permissions panel open? */
+const expanded = ref({})
 const saving = ref(false)
 const error = ref('')
 const initialSnapshot = ref('')
@@ -44,7 +49,13 @@ watch(
   (open) => {
     if (!open || !props.project) return
     const roles = props.project.memberRoles ?? {}
-    rows.value = props.project.memberIds.map((userId) => ({ userId, projectRole: roles[userId] ?? '' }))
+    const restrictions = props.project.memberRestrictions ?? {}
+    rows.value = props.project.memberIds.map((userId) => ({
+      userId,
+      projectRole: roles[userId] ?? '',
+      restrictions: [...(restrictions[userId] ?? [])],
+    }))
+    expanded.value = {}
     original.value = Object.fromEntries(rows.value.map((row) => [row.userId, row.projectRole]))
     personToAdd.value = ''
     error.value = ''
@@ -65,6 +76,45 @@ function roleLock(row) {
     return 'Only managers and admins can change the Project Manager.'
   }
   return ''
+}
+
+/** What this row's roles give in the project, before restrictions (a preview; the API decides). */
+function grantedFor(row) {
+  return projectPermissionsFor({
+    workspaceRole: props.usersById[row.userId]?.role ?? 'member',
+    isMember: true,
+    projectRole: row.projectRole || null,
+  }).filter((key) => key !== 'projects.view')
+}
+
+/** The restrictions that take something away now (ones the roles don't give change nothing). */
+function activeRestrictions(row) {
+  const granted = grantedFor(row)
+  return row.restrictions.filter((key) => granted.includes(key))
+}
+
+/** Why this row's restrictions can't be changed, or ''. */
+function restrictionLock(row) {
+  if (row.userId === props.currentUserId) return 'You can’t change your own restrictions.'
+  const workspaceRole = props.usersById[row.userId]?.role
+  const isProtected =
+    original.value[row.userId] === PROJECT_MANAGER ||
+    row.projectRole === PROJECT_MANAGER ||
+    workspaceRole === 'admin' ||
+    workspaceRole === 'manager'
+  if (!props.canManageProjectManager && isProtected) {
+    return 'Only managers and admins can restrict a Project Manager, a manager or an admin.'
+  }
+  return ''
+}
+
+function permissionsSummary(row) {
+  const off = activeRestrictions(row).length
+  return off === 0 ? 'All permissions' : `${off} turned off`
+}
+
+function toggleExpanded(userId) {
+  expanded.value = { ...expanded.value, [userId]: !expanded.value[userId] }
 }
 
 /** Why this row can't be removed, or ''. */
@@ -94,7 +144,7 @@ function describePerson(userId) {
 
 function addPerson() {
   if (!personToAdd.value) return
-  rows.value = [...rows.value, { userId: personToAdd.value, projectRole: '' }]
+  rows.value = [...rows.value, { userId: personToAdd.value, projectRole: '', restrictions: [] }]
   personToAdd.value = ''
 }
 
@@ -110,7 +160,13 @@ async function save() {
   }
   saving.value = true
   try {
-    await props.submit(rows.value.map((row) => ({ userId: row.userId, projectRole: row.projectRole || null })))
+    await props.submit(
+      rows.value.map((row) => ({
+        userId: row.userId,
+        projectRole: row.projectRole || null,
+        restrictions: row.restrictions,
+      })),
+    )
     initialSnapshot.value = JSON.stringify(rows.value)
     emit('close')
   } catch (err) {
@@ -140,7 +196,8 @@ function cancel() {
   >
     <p class="members__intro">
       A project role says what someone does in this project; it can differ from project to project.
-      It never goes beyond their workspace role: viewers stay read-only.
+      It never goes beyond their workspace role: viewers stay read-only. Under Permissions you can turn
+      off something a member’s roles allow, in this project only.
       <template v-if="!canManage">
         Only managers, admins and the project’s Project Manager or Team Lead can change members and roles.
       </template>
@@ -189,6 +246,17 @@ function cancel() {
               </option>
             </select>
             <span v-if="roleLock(row)" :id="`member-lock-${row.userId}`" class="member__lock">{{ roleLock(row) }}</span>
+            <button
+              type="button"
+              class="member__permissions-toggle"
+              :aria-expanded="Boolean(expanded[row.userId])"
+              :aria-controls="`member-permissions-${row.userId}`"
+              @click="toggleExpanded(row.userId)"
+            >
+              <AppIcon :name="activeRestrictions(row).length ? 'lock' : 'shield'" :size="14" />
+              <span>Permissions: {{ permissionsSummary(row) }}</span>
+              <span class="visually-hidden"> for {{ describePerson(row.userId).name }}</span>
+            </button>
           </div>
           <button
             type="button"
@@ -203,7 +271,23 @@ function cancel() {
         </template>
         <span v-else class="member__role-text">
           {{ getProjectRoleMeta(row.projectRole)?.label ?? 'No project role' }}
+          <template v-if="activeRestrictions(row).length"> · {{ permissionsSummary(row) }}</template>
         </span>
+
+        <div
+          v-if="canManage && expanded[row.userId]"
+          :id="`member-permissions-${row.userId}`"
+          class="member__permissions"
+        >
+          <MemberPermissions
+            v-model="row.restrictions"
+            :granted="grantedFor(row)"
+            :person-name="describePerson(row.userId).name"
+            :id-prefix="`member-permissions-${row.userId}`"
+            :lock-reason="restrictionLock(row)"
+            :disabled="saving"
+          />
+        </div>
       </li>
     </ul>
 
@@ -306,6 +390,30 @@ function cancel() {
 .member__lock {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
+}
+
+.member__permissions-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-1);
+  margin-top: 2px;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--color-text-link, var(--color-primary));
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.member__permissions-toggle:hover {
+  text-decoration: underline;
+}
+
+.member__permissions {
+  grid-column: 1 / -1;
+  min-width: 0;
 }
 
 .members__add {

@@ -4,30 +4,107 @@
  * can show the right buttons and explain why something isn't available.
  */
 
-/** Permission strings sent by GET /api/auth/session. */
+/** Workspace permission strings sent by GET /api/auth/session (backend: auth/Permission.java). */
 export const PERMISSIONS = {
-  MANAGE_PROJECTS: 'projects:manage',
-  WORK_IN_ANY_PROJECT: 'work:any-project',
-  WORK_IN_OWN_PROJECTS: 'work:own-projects',
-  MANAGE_USERS: 'users:manage',
+  CREATE_PROJECTS: 'projects.create',
+  MANAGE_ALL_PROJECTS: 'projects.manage_all',
+  WORK_IN_ANY_PROJECT: 'projects.work_in_any',
+  WORK_IN_OWN_PROJECTS: 'projects.work_in_own',
+  VIEW_USERS: 'users.view',
+  MANAGE_USERS: 'users.manage',
+  DEACTIVATE_USERS: 'users.deactivate',
+  REMOVE_USERS: 'users.remove',
+  RESTORE_USERS: 'users.restore',
 }
 
 /**
  * What someone may do inside one project (backend: auth/ProjectPermission.java). The API
- * calculates them from the workspace role, membership and project role, and sends them per
- * project (GET /api/projects/permissions); the UI only reads them.
+ * calculates them from the workspace role, membership, project role and restrictions, and sends
+ * them per project (GET /api/projects/permissions); the UI only reads them.
  */
 export const PROJECT_PERMISSIONS = {
   VIEW: 'projects.view',
+  UPDATE_PROJECT: 'projects.update',
   MANAGE_MEMBERS: 'projects.manage_members',
-  EDIT_TASKS: 'tasks.update',
+  CREATE_TASKS: 'tasks.create',
+  UPDATE_TASKS: 'tasks.update',
   ASSIGN_TASKS: 'tasks.assign',
+  CREATE_BUGS: 'bugs.create',
+  UPDATE_BUGS: 'bugs.update',
+  ASSIGN_BUGS: 'bugs.assign',
   TRIAGE_BUGS: 'bugs.triage',
   VERIFY_BUGS: 'bugs.verify',
   CLOSE_BUGS: 'bugs.close',
+  REOPEN_BUGS: 'bugs.reopen',
+  CREATE_TESTS: 'qa.create',
   RUN_QA: 'qa.execute',
   CHAT: 'chat.send',
+  MANAGE_CHANNELS: 'chat.manage_channels',
   MANAGE_RELEASES: 'releases.manage',
+  DEPLOY: 'releases.deploy',
+}
+
+/**
+ * The project permissions a restriction can take away (all but seeing the project), grouped as
+ * the Members & roles dialog shows them. Labels match the API's messages.
+ */
+export const RESTRICTABLE_PERMISSIONS = [
+  {
+    group: 'Project',
+    items: [
+      { key: 'projects.update', label: 'Edit the project' },
+      { key: 'projects.manage_members', label: 'Manage members' },
+    ],
+  },
+  {
+    group: 'Tasks',
+    items: [
+      { key: 'tasks.create', label: 'Create tasks' },
+      { key: 'tasks.update', label: 'Edit tasks' },
+      { key: 'tasks.assign', label: 'Assign tasks' },
+    ],
+  },
+  {
+    group: 'Bugs',
+    items: [
+      { key: 'bugs.create', label: 'Report bugs' },
+      { key: 'bugs.update', label: 'Edit bugs' },
+      { key: 'bugs.assign', label: 'Assign bugs' },
+      { key: 'bugs.triage', label: 'Triage bugs' },
+      { key: 'bugs.verify', label: 'Verify fixes' },
+      { key: 'bugs.close', label: 'Close bugs' },
+      { key: 'bugs.reopen', label: 'Reopen bugs' },
+    ],
+  },
+  {
+    group: 'QA',
+    items: [
+      { key: 'qa.create', label: 'Write test cases' },
+      { key: 'qa.execute', label: 'Run tests' },
+    ],
+  },
+  {
+    group: 'Chat',
+    items: [
+      { key: 'chat.send', label: 'Post messages' },
+      { key: 'chat.manage_channels', label: 'Manage channels' },
+    ],
+  },
+  {
+    group: 'Releases',
+    items: [
+      { key: 'releases.manage', label: 'Plan releases' },
+      { key: 'releases.deploy', label: 'Record deployments' },
+    ],
+  },
+]
+
+export function getPermissionLabel(key) {
+  for (const group of RESTRICTABLE_PERMISSIONS) {
+    const item = group.items.find((entry) => entry.key === key)
+    if (item) return item.label
+  }
+  return key
 }
 
 /** Most to least powerful. */

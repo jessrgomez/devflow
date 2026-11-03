@@ -22,6 +22,7 @@ import { useConversation } from '@/composables/useConversation.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { MEDIA_QUERIES, useMediaQuery } from '@/composables/useMediaQuery.js'
 import { createChannel, fetchProjectChat, markConversationRead, updateChannelMembers } from '@/services/chatService.js'
+import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useNotificationStore } from '@/stores/notificationStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
@@ -39,9 +40,10 @@ const isTabletUp = useMediaQuery(MEDIA_QUERIES.tabletUp)
 // ---------- Project (from the URL) ----------
 const project = computed(() => workspace.findProjectByKey(route.params.projectKey))
 
-// Posting and adding channels needs work access to the project (the API checks the same).
+// Posting needs chat.send, adding channels and changing who is in one chat.manage_channels (the API checks the same).
 const auth = useAuthStore()
-const canWork = computed(() => auth.canWorkIn(project.value))
+const canPost = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.CHAT))
+const canManageChannels = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.MANAGE_CHANNELS))
 const currentUserId = computed(() => workspace.currentUser?.id ?? null)
 const isWorkspaceLoading = computed(() => workspace.status === 'idle' || workspace.status === 'loading')
 const hasNoProjects = computed(() => workspace.status === 'ready' && workspace.projects.length === 0)
@@ -427,7 +429,7 @@ function dropChannel(channelId) {
           :discussions="discussions"
           :active-key="activeKey"
           :loading="isChatLoading"
-          :can-create-channel="canWork"
+          :can-create-channel="canManageChannels"
           @create-channel="channelDialog.open = true"
         />
 
@@ -508,7 +510,7 @@ function dropChannel(channelId) {
             </MessageList>
 
             <MessageComposer
-              v-if="canWork"
+              v-if="canPost"
               :conversation-key="activeKey"
               :label="`Message ${conversationLabel}`"
               :placeholder="composerPlaceholder"
@@ -519,7 +521,7 @@ function dropChannel(channelId) {
             />
             <p v-else class="chat__read-only" role="note">
               <AppIcon name="shield" :size="16" />
-              {{ auth.whyReadOnly() }} You can still read the conversation.
+              {{ auth.whyNotIn(project, PROJECT_PERMISSIONS.CHAT) }} You can still read the conversation.
             </p>
           </template>
         </section>
@@ -541,7 +543,8 @@ function dropChannel(channelId) {
         :members="members"
         :users-by-id="workspace.usersById"
         :current-user-id="currentUserId"
-        :can-edit="canWork"
+        :can-edit="canManageChannels"
+        :can-leave="canPost"
         :submit="submitChannelMembers"
         @close="membersDialog.open = false"
       />

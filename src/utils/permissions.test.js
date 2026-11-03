@@ -3,11 +3,16 @@ import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import {
   allowedAssignees,
   canOpenTeamPage,
+  canWorkInProject,
   hasProjectPermission,
   isAssigneeLocked,
+  projectPermissionsFor,
   projectRoleOf,
   readOnlyReason,
+  restrictionsOf,
 } from './permissions.js'
+// The same table the backend is tested against (ProjectPermissionsTest).
+import matrix from '../../backend/src/test/resources/permission-matrix.json'
 
 const web = {
   id: 'p-web',
@@ -23,6 +28,32 @@ describe('project roles', () => {
     expect(projectRoleOf(web, 'u-4')).toBe('project_manager')
     expect(projectRoleOf(web, 'u-3')).toBeNull()
     expect(projectRoleOf({ memberIds: [] }, 'u-1')).toBeNull()
+  })
+})
+
+describe('the permission matrix (mirror of ProjectPermissions.java)', () => {
+  it.each(matrix.cases)('$note ($role, $projectRole)', ({ role, member, projectRole, permissions }) => {
+    expect(projectPermissionsFor({ workspaceRole: role, isMember: member, projectRole })).toEqual(
+      [...permissions].sort(),
+    )
+  })
+})
+
+describe('working in a project and restrictions', () => {
+  const withRestrictions = { ...web, memberRestrictions: { 'u-1': ['tasks.create'] } }
+
+  it('works from the workspace role and membership, whatever is restricted', () => {
+    expect(canWorkInProject([PERMISSIONS.WORK_IN_OWN_PROJECTS], withRestrictions, 'u-1')).toBe(true)
+    expect(canWorkInProject([PERMISSIONS.WORK_IN_OWN_PROJECTS], web, 'u-9')).toBe(false)
+    expect(canWorkInProject([PERMISSIONS.WORK_IN_ANY_PROJECT, PERMISSIONS.WORK_IN_OWN_PROJECTS], web, 'u-9')).toBe(true)
+    expect(canWorkInProject([], web, 'u-1')).toBe(false)
+    expect(canWorkInProject([PERMISSIONS.WORK_IN_OWN_PROJECTS], null, 'u-1')).toBe(false)
+  })
+
+  it('reads a member’s restrictions', () => {
+    expect(restrictionsOf(withRestrictions, 'u-1')).toEqual(['tasks.create'])
+    expect(restrictionsOf(withRestrictions, 'u-3')).toEqual([])
+    expect(restrictionsOf(null, 'u-1')).toEqual([])
   })
 })
 

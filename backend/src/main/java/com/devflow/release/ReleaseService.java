@@ -28,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ReleaseService {
 
     private static final String RELEASES_MESSAGE = "Only the project’s Project Manager or Tech Lead, managers and admins can manage releases.";
+    private static final String DEPLOY_MESSAGE = "Only the project’s Tech Lead, managers and admins can record deployments.";
 
     private final ReleaseRepository releases;
     private final DeploymentRepository deployments;
@@ -107,11 +108,11 @@ public class ReleaseService {
         return announce(release);
     }
 
-    /** Recorded on the Releases page by a manager or admin. */
+    /** Recorded on the Releases page by someone with releases.deploy (the Tech Lead, managers, admins). */
     @Transactional
     public DeploymentResponse recordDeployment(String releaseId, DeploymentRequest request) {
         Release release = require(releaseId);
-        access.require(projects.require(release.getProjectId()), ProjectPermission.MANAGE_RELEASES, RELEASES_MESSAGE);
+        access.require(projects.require(release.getProjectId()), ProjectPermission.DEPLOY, DEPLOY_MESSAGE);
         return record(release, request, Deployment.SOURCE_MANUAL, currentUser.id());
     }
 

@@ -82,9 +82,14 @@ Everyone signs in with their email and password. Passwords are stored only as sa
 
 **Project roles and permissions.** Each project member can have a project role (Project Manager, Team Lead,
 Tech Lead, Frontend/Backend Developer, UI/UX Designer, QA Engineer). `auth/ProjectPermissions.java` turns
-the workspace role, membership and project role into permissions per project (`projects.view`,
-`tasks.update`, `tasks.assign`, `bugs.triage`, `bugs.verify`, `bugs.close`, `qa.execute`, `chat.send`,
-`releases.manage`, `projects.manage_members`); the table is in that class. `auth/AccessPolicy.java` checks
+the workspace role, membership, project roles and the membership's **restrictions**
+(`project_members.restrictions`) into effective permissions per project (`projects.view`,
+`projects.update`, `projects.manage_members`, `tasks.create|update|assign`,
+`bugs.create|update|assign|triage|verify|close|reopen`, `qa.create|execute`, `chat.send|manage_channels`,
+`releases.manage|deploy`). The table is in that class. Ownership (assignee, reporter, channel member) is
+checked by the services through `ProjectPermissions.Result#hasOrOwns`. Workspace permissions
+(`auth/Permission.java`): `projects.create`, `projects.manage_all`, `projects.work_in_any|own`,
+`users.view|manage|deactivate|remove|restore`. `auth/AccessPolicy.java` checks
 them before every read of a project's data and every change: someone who can't see a project gets **403**
 ("You're not a member of this project."), and its records are left out of lists, search and live updates.
 Verifying a fix (`bugs.verify`) is never given by the workspace role alone. Roles and memberships are read
@@ -161,7 +166,7 @@ endpoints it maps to.
 | GET    | `/projects/permissions` | Your permissions in each project you can see: `{ projectId: ["projects.view", "tasks.update", ...] }` | `workspaceService.fetchProjectPermissions` |
 | POST   | `/projects` | Creates a project (`{ name, key, description, color, memberIds }`), id `p-<key>` | `projectService.createProject` |
 | PATCH  | `/projects/{projectId}` | Changes name, description, color or memberIds (the key can't change). Members who stay keep their project role; new ones have none | `projectService.updateProject` |
-| PUT    | `/projects/{projectId}/members` | `{ members: [{ userId, projectRole }] }`, the whole list in order. Managers, admins and the project's Project Manager or Team Lead. **403** when changing your own role, or (not a manager/admin) adding, changing or removing a Project Manager. Audited | `projectService.updateProjectMembers` |
+| PUT    | `/projects/{projectId}/members` | `{ members: [{ userId, projectRole, restrictions? }] }`, the whole list in order; `restrictions` are permission keys turned off for that member (left out: unchanged; not `projects.view`). Managers, admins and the project's Project Manager or Team Lead. **403** when changing your own role or restrictions, or (not a manager/admin) adding, changing or removing a Project Manager, or restricting a Project Manager, manager or admin. Audited | `projectService.updateProjectMembers` |
 | GET    | `/projects/stats` | Task counts per project | `projectService.fetchProjectStats` |
 | GET    | `/projects/{projectId}/members` | The project's members, in order | dashboard |
 | GET    | `/projects/{projectId}/tasks` | The project's tasks | `taskService.fetchProjectTasks`, dashboard |
@@ -320,6 +325,7 @@ src/main/resources/
   db/migration/V5__bug_tracking.sql    bug_details, bug_attachments(+files), bug_events; existing bugs join the workflow
   db/migration/V6__project_roles.sql   project_members.project_role (nullable: existing members keep their rights)
   db/migration/V7__private_channels.sql channels.is_private and channel_members (existing channels stay public)
+  db/migration/V8__member_restrictions.sql project_members.restrictions (permission keys turned off; NULL: none)
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links

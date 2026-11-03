@@ -1,7 +1,8 @@
 <script setup>
 /*
- * Who is in a private channel. Its members (who can post in the project) add or take people
- * off, or leave it; viewers only see the list. `submit(memberIds)` saves and throws on failure.
+ * Who is in a private channel. Its members add or take people off (with chat.manage_channels) or
+ * leave it (anyone who can post); the others only see the list. `submit(memberIds)` saves and
+ * throws on failure.
  */
 import { computed, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
@@ -17,6 +18,8 @@ const props = defineProps({
   usersById: { type: Object, default: () => ({}) },
   currentUserId: { type: String, default: null },
   canEdit: { type: Boolean, default: false },
+  /** Anyone in the channel who can post may leave it, even without canEdit. */
+  canLeave: { type: Boolean, default: false },
   submit: { type: Function, required: true },
 })
 
@@ -95,7 +98,7 @@ function leave() {
 
     <template #footer>
       <button
-        v-if="canEdit && channel?.memberIds.includes(currentUserId)"
+        v-if="(canEdit || canLeave) && channel?.memberIds.includes(currentUserId)"
         type="button"
         class="btn btn--secondary channel-members__leave"
         :disabled="saving"

@@ -55,7 +55,7 @@ public class TestCaseService {
 
     @Transactional
     public TestCaseResponse create(String projectId, TestCaseRequest request) {
-        access.require(projects.requireForUpdate(projectId), ProjectPermission.RUN_QA, QA_MESSAGE);
+        access.require(projects.requireForUpdate(projectId), ProjectPermission.CREATE_TESTS, QA_MESSAGE);
         List<TestStep> steps = request.steps() == null ? List.of()
                 : request.steps().stream().map(step -> step == null ? new TestStep("", "")
                         : new TestStep(Text.trim(step.action()), Text.trim(step.expected()))).toList();
@@ -79,7 +79,7 @@ public class TestCaseService {
     @Transactional
     public TestCaseResponse update(String testCaseId, PatchBody changes) {
         TestCase testCase = require(testCaseId);
-        access.require(projects.require(testCase.getProjectId()), ProjectPermission.RUN_QA, QA_MESSAGE);
+        access.require(projects.require(testCase.getProjectId()), ProjectPermission.CREATE_TESTS, QA_MESSAGE);
         TestCaseValidator.Values values = new TestCaseValidator.Values(
                 Text.trim(changes.string("title", testCase.getTitle())),
                 Text.trim(changes.string("suite", testCase.getSuite())),

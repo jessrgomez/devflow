@@ -2,6 +2,7 @@ package com.devflow.bug;
 
 import com.devflow.activity.ActivityService;
 import com.devflow.auth.AccessPolicy;
+import com.devflow.auth.ProjectPermission;
 import com.devflow.bug.BugResponses.AttachmentResponse;
 import com.devflow.bug.BugResponses.BugEventResponse;
 import com.devflow.bug.BugResponses.BugPage;
@@ -218,6 +219,7 @@ public class BugService {
         Task task = requireTask(key);
         Project project = projects.require(task.getProjectId());
         access.requireWorkIn(project);
+        access.require(project, ProjectPermission.UPDATE_BUGS, "You can’t edit bugs in this project.");
         BugDetails bug = detailsForUpdate(task);
         requireNotLocked(task, bug);
 
@@ -257,7 +259,9 @@ public class BugService {
     @Transactional
     public BugResponse attach(String key, List<MultipartFile> files) {
         Task task = requireTask(key);
-        access.requireWorkIn(projects.require(task.getProjectId()));
+        Project project = projects.require(task.getProjectId());
+        access.requireWorkIn(project);
+        access.require(project, ProjectPermission.UPDATE_BUGS, "You can’t edit bugs in this project.");
         BugDetails bug = detailsForUpdate(task);
         requireNotLocked(task, bug);
 
@@ -522,7 +526,7 @@ public class BugService {
 
     /** The signed-in user with their permissions in the bug's project. */
     private BugWorkflow.Actor actor(Task task) {
-        return new BugWorkflow.Actor(currentUser.id(), access.permissionsIn(projects.require(task.getProjectId())));
+        return new BugWorkflow.Actor(currentUser.id(), access.accessIn(projects.require(task.getProjectId())));
     }
 
     private BugWorkflow.BugState state(Task task, BugDetails bug) {
@@ -555,7 +559,8 @@ public class BugService {
                 bug.getStepsToReproduce(), bug.getExpectedResult(), bug.getActualResult(), bug.getEnvironment(),
                 bug.getBrowserDevice(), task.getAssigneeId(), task.getReporterId(), bug.getQaTesterId(), related,
                 bug.getReopenCount(), bug.getStatusChangedAt(), bug.getClosedAt(), task.getCreatedAt(),
-                task.getUpdatedAt(), files, actions, canWork && !BugMeta.isLocked(bug.getStatus()));
+                task.getUpdatedAt(), files, actions,
+                access.has(project, ProjectPermission.UPDATE_BUGS) && !BugMeta.isLocked(bug.getStatus()));
     }
 
     /** A file's url is where it can be downloaded, on the address the client called. */

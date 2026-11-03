@@ -92,7 +92,7 @@ async function saveMembers(members) {
     :people="workspace.people"
     :current-user-id="workspace.currentUser?.id"
     :can-manage="auth.canManageMembersOf(dialogProject)"
-    :can-manage-project-manager="auth.can(PERMISSIONS.MANAGE_PROJECTS)"
+    :can-manage-project-manager="auth.can(PERMISSIONS.MANAGE_ALL_PROJECTS)"
     :submit="saveMembers"
     @close="dialog.open = false"
   />

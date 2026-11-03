@@ -9,6 +9,7 @@ import static com.devflow.bug.BugMeta.TRIAGED;
 import static com.devflow.bug.BugMeta.VERIFIED;
 
 import com.devflow.auth.ProjectPermission;
+import com.devflow.auth.ProjectPermissions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
@@ -25,16 +26,18 @@ import java.util.Set;
  *   READY FOR QA / QA TESTING -fail_qa-> IN PROGRESS
  *   VERIFIED / CLOSED -reopen-> OPEN (a closed bug for up to 90 days)
  *
- * Who may do what (permissions in the bug's project, see ProjectPermissions):
+ * Who may do what (effective permissions in the bug's project, see ProjectPermissions; the
+ * owner paths need bugs.update and are off when the permission is restricted for the person):
  *   triage                bugs.triage: the Project Manager, Team Lead or Tech Lead, managers, admins
- *   start, submit_for_qa  the assignee, or someone with bugs.triage
+ *   start, submit_for_qa  bugs.triage, or the assignee
  *   start_qa, pass_qa     bugs.verify: QA Engineers, the Team Lead or Tech Lead, and never someone
  *                         who worked on the fix (the assignee, or anyone who started the work or sent
  *                         a fix to QA, even if the bug was reassigned since), so a fix is always tested
  *                         by someone else. Admins and managers only with one of those project roles:
  *                         no bypass.
  *   close                 bugs.close, or the bug's reporter
- *   fail_qa, reopen       anyone working in the project
+ *   fail_qa               bugs.update or bugs.verify
+ *   reopen                bugs.reopen
  * Viewers and people outside the project can do none of it (checked by AccessPolicy first).
  * The frontend offers only the actions the API lists as available (BugService), and the API
  * checks again when one is taken.
@@ -92,10 +95,28 @@ public final class BugWorkflow {
     }
 
     /** The signed-in user, already known to work in the bug's project, with their permissions there. */
-    public record Actor(String userId, Set<ProjectPermission> permissions) {
+    public record Actor(String userId, ProjectPermissions.Result access) {
+
+        /** Someone with exactly these permissions and no restrictions. */
+        public Actor(String userId, Set<ProjectPermission> permissions) {
+            this(userId, new ProjectPermissions.Result(Set.copyOf(permissions), Set.of()));
+        }
 
         boolean can(ProjectPermission permission) {
-            return permissions.contains(permission);
+            return access.has(permission);
+        }
+
+        /** Ownership: the assignee or reporter, with bugs.update and the permission not restricted. */
+        boolean canOrOwns(ProjectPermission permission, boolean isOwner) {
+            return access.hasOrOwns(permission, isOwner, ProjectPermission.UPDATE_BUGS);
+        }
+
+        /** The message for someone without the permission: restricted for them, or {@code message}. */
+        String why(ProjectPermission permission, String message) {
+            return access.granted().contains(permission) && access.isRestricted(permission)
+                    ? "“" + permission.label() + "” is turned off for you in this project. Ask its Project Manager"
+                            + " or Team Lead if you need it."
+                    : message;
         }
     }
 
@@ -140,32 +161,44 @@ public final class BugWorkflow {
         boolean isAssignee = actor.userId().equals(bug.assigneeId());
         boolean workedOnFix = isAssignee || bug.fixerIds().contains(actor.userId());
         return switch (action) {
-            case TRIAGE -> actor.can(ProjectPermission.TRIAGE_BUGS) ? null : Denial.notAllowed(
-                    "Only the project’s Project Manager, Team Lead or Tech Lead, managers and admins can triage bugs.");
+            case TRIAGE -> actor.can(ProjectPermission.TRIAGE_BUGS) ? null : Denial.notAllowed(actor.why(
+                    ProjectPermission.TRIAGE_BUGS,
+                    "Only the project’s Project Manager, Team Lead or Tech Lead, managers and admins can triage bugs."));
             case START -> {
                 if (bug.assigneeId() == null) {
                     yield new Denial(Denial.Kind.MISSING_INFO, "Assign someone to this bug before starting work.");
                 }
-                yield isAssignee || actor.can(ProjectPermission.TRIAGE_BUGS) ? null
-                        : Denial.notAllowed("Only the assignee or a lead can start work on this bug.");
+                yield actor.canOrOwns(ProjectPermission.TRIAGE_BUGS, isAssignee) ? null
+                        : Denial.notAllowed(actor.why(ProjectPermission.TRIAGE_BUGS,
+                                "Only the assignee or a lead can start work on this bug."));
             }
-            case SUBMIT_FOR_QA -> isAssignee || actor.can(ProjectPermission.TRIAGE_BUGS) ? null
-                    : Denial.notAllowed("Only the assignee or a lead can send this fix to QA.");
+            case SUBMIT_FOR_QA -> actor.canOrOwns(ProjectPermission.TRIAGE_BUGS, isAssignee) ? null
+                    : Denial.notAllowed(actor.why(ProjectPermission.TRIAGE_BUGS,
+                            "Only the assignee or a lead can send this fix to QA."));
             case START_QA, PASS_QA -> {
                 if (workedOnFix) {
                     yield Denial.notAllowed("You worked on this fix, so someone else has to test it.");
                 }
-                yield actor.can(ProjectPermission.VERIFY_BUGS) ? null : Denial.notAllowed(
-                        "Only the project’s QA Engineers, Team Lead or Tech Lead can test and verify fixes.");
+                yield actor.can(ProjectPermission.VERIFY_BUGS) ? null : Denial.notAllowed(actor.why(
+                        ProjectPermission.VERIFY_BUGS,
+                        "Only the project’s QA Engineers, Team Lead or Tech Lead can test and verify fixes."));
             }
-            case CLOSE -> actor.can(ProjectPermission.CLOSE_BUGS) || actor.userId().equals(bug.reporterId()) ? null
-                    : Denial.notAllowed("Only the reporter or a lead can close this bug.");
-            case REOPEN -> CLOSED.equals(bug.status()) && bug.closedAt() != null
-                    && Duration.between(bug.closedAt(), now).toDays() >= REOPEN_DAYS
-                            ? Denial.state("This bug was closed more than " + REOPEN_DAYS
-                                    + " days ago. Report a new bug and mention this one instead.")
-                            : null;
-            case FAIL_QA -> null;
+            case CLOSE -> actor.canOrOwns(ProjectPermission.CLOSE_BUGS, actor.userId().equals(bug.reporterId()))
+                    ? null
+                    : Denial.notAllowed(actor.why(ProjectPermission.CLOSE_BUGS,
+                            "Only the reporter or a lead can close this bug."));
+            case REOPEN -> {
+                if (CLOSED.equals(bug.status()) && bug.closedAt() != null
+                        && Duration.between(bug.closedAt(), now).toDays() >= REOPEN_DAYS) {
+                    yield Denial.state("This bug was closed more than " + REOPEN_DAYS
+                            + " days ago. Report a new bug and mention this one instead.");
+                }
+                yield actor.can(ProjectPermission.REOPEN_BUGS) ? null : Denial.notAllowed(actor.why(
+                        ProjectPermission.REOPEN_BUGS, "You can’t reopen bugs in this project."));
+            }
+            case FAIL_QA -> actor.can(ProjectPermission.UPDATE_BUGS) || actor.can(ProjectPermission.VERIFY_BUGS) ? null
+                    : Denial.notAllowed(actor.why(ProjectPermission.UPDATE_BUGS,
+                            "You can’t send fixes back in this project."));
         };
     }
 

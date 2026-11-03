@@ -47,16 +47,21 @@ const project = computed(() => workspace.findProjectByKey(route.params.projectKe
 
 // Writing test cases and recording results needs work access to the project (the API checks the same).
 const auth = useAuthStore()
-// Writing tests and recording results needs qa.execute in the project: QA Engineers, the Team Lead
-// and Tech Lead, members without a project role, managers and admins (the API checks the same).
-const canWork = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.RUN_QA))
+// Writing test cases needs qa.create and recording results qa.execute in the project: QA Engineers,
+// the Team Lead and Tech Lead, members without a project role, managers and admins (the API checks the same).
+const canWrite = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.CREATE_TESTS))
+const canRun = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.RUN_QA))
 const readOnlyReason = computed(() => {
-  if (canWork.value || !project.value) return ''
-  if (!auth.canWorkIn(project.value)) return auth.whyReadOnly()
-  return 'Your project role doesn’t include QA: you can follow the tests and results here, and QA Engineers or leads run them.'
+  if ((canWrite.value && canRun.value) || !project.value) return ''
+  const fallback =
+    'Your project role doesn’t include QA: you can follow the tests and results here, and QA Engineers or leads run them.'
+  return (
+    auth.whyNotIn(project.value, PROJECT_PERMISSIONS.RUN_QA, fallback) ||
+    auth.whyNotIn(project.value, PROJECT_PERMISSIONS.CREATE_TESTS, fallback)
+  )
 })
-// Handing a failure to someone else needs tasks.assign; without it, a new bug goes to you or nobody.
-const canAssignOthers = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.ASSIGN_TASKS))
+// Handing a failure to someone else needs bugs.assign; without it, a new bug goes to you or nobody.
+const canAssignOthers = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.ASSIGN_BUGS))
 const isWorkspaceLoading = computed(() => workspace.status === 'idle' || workspace.status === 'loading')
 const hasNoProjects = computed(() => workspace.status === 'ready' && workspace.projects.length === 0)
 const projectNotFound = computed(
@@ -294,7 +299,7 @@ async function submitResult(payload) {
         </template>
         <template #actions>
           <button
-            v-if="canWork"
+            v-if="canWrite"
             type="button"
             class="btn btn--primary"
             :disabled="isLoading || qa.status.value === 'error'"
@@ -330,7 +335,7 @@ async function submitResult(payload) {
           description="Write the first test case: the steps to run and what should happen. Then record results as you test."
           class="qa-page__state"
         >
-          <button v-if="canWork" type="button" class="btn btn--primary btn--sm" @click="openCreateCase">
+          <button v-if="canWrite" type="button" class="btn btn--primary btn--sm" @click="openCreateCase">
             <AppIcon name="plus" :size="14" />
             Create a test case
           </button>
@@ -365,7 +370,7 @@ async function submitResult(payload) {
               :project-key="project.key"
               :case-link="caseLink"
               :loading="isLoading"
-              :can-run="canWork"
+              :can-run="canRun"
               @run="openRecordResult"
             />
           </BasePanel>

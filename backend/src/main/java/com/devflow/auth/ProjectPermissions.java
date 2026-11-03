@@ -1,13 +1,22 @@
 package com.devflow.auth;
 
+import static com.devflow.auth.ProjectPermission.ASSIGN_BUGS;
 import static com.devflow.auth.ProjectPermission.ASSIGN_TASKS;
 import static com.devflow.auth.ProjectPermission.CHAT;
 import static com.devflow.auth.ProjectPermission.CLOSE_BUGS;
-import static com.devflow.auth.ProjectPermission.EDIT_TASKS;
+import static com.devflow.auth.ProjectPermission.CREATE_BUGS;
+import static com.devflow.auth.ProjectPermission.CREATE_TASKS;
+import static com.devflow.auth.ProjectPermission.CREATE_TESTS;
+import static com.devflow.auth.ProjectPermission.DEPLOY;
+import static com.devflow.auth.ProjectPermission.MANAGE_CHANNELS;
 import static com.devflow.auth.ProjectPermission.MANAGE_MEMBERS;
 import static com.devflow.auth.ProjectPermission.MANAGE_RELEASES;
+import static com.devflow.auth.ProjectPermission.REOPEN_BUGS;
 import static com.devflow.auth.ProjectPermission.RUN_QA;
 import static com.devflow.auth.ProjectPermission.TRIAGE_BUGS;
+import static com.devflow.auth.ProjectPermission.UPDATE_BUGS;
+import static com.devflow.auth.ProjectPermission.UPDATE_PROJECT;
+import static com.devflow.auth.ProjectPermission.UPDATE_TASKS;
 import static com.devflow.auth.ProjectPermission.VERIFY_BUGS;
 import static com.devflow.auth.ProjectPermission.VIEW;
 import static com.devflow.project.ProjectRole.BACKEND_DEVELOPER;
@@ -19,31 +28,56 @@ import static com.devflow.project.ProjectRole.TECH_LEAD;
 import static com.devflow.project.ProjectRole.UI_UX_DESIGNER;
 
 import com.devflow.project.ProjectRole;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.EnumSet;
+import java.util.Objects;
 import java.util.Set;
 
 /**
- * The permission map: what a person may do in a project, from
- *   - their workspace role (users.role): admins and managers work in every project, members only
- *     in their own, viewers nowhere (and a project role never changes that)
- *   - whether they're a member of the project
- *   - their project role in it (project_members.project_role; none is fine)
+ * The permission map: what a person may do in one project. Their effective permissions are
+ * calculated, in this order, from
  *
- *   permission       PM  Team lead  Tech lead  Developers  UI/UX  QA  no role  admin/manager
- *   view             ✓   ✓          ✓          ✓           ✓      ✓   ✓        ✓ (every project)
- *   tasks.update     ✓   ✓          ✓          ✓           ✓      ✓   ✓        ✓
- *   chat.send        ✓   ✓          ✓          ✓           ✓      ✓   ✓        ✓
- *   tasks.assign     ✓   ✓          ✓                                           ✓
- *   bugs.triage      ✓   ✓          ✓                                           ✓
- *   bugs.close       ✓   ✓          ✓                                           ✓
- *   bugs.verify          ✓          ✓                              ✓            only with one of these roles
- *   qa.execute           ✓          ✓                              ✓   ✓        ✓
- *   releases.manage  ✓              ✓                                           ✓
- *   manage_members   ✓   ✓                                                      ✓
+ *   1. their workspace role (users.role): admins and managers work in every project, members only
+ *      in their own, viewers nowhere; a project role never lifts that
+ *   2. whether they're a member of the project (project_members)
+ *   3. their project role(s) there (project_members.project_role; none is fine)
+ *   4. resource ownership or assignment: checked where the record is (see "Ownership" below)
+ *   5. explicit restrictions on their membership (project_members.restrictions), which only take
+ *      permissions away, never add them, and win over ownership
+ *
+ *   permission               PM  Team lead  Tech lead  Developers  UI/UX  QA  no role  admin/manager
+ *   projects.view            ✓   ✓          ✓          ✓           ✓      ✓   ✓        ✓ (every project)
+ *   tasks.create, .update    ✓   ✓          ✓          ✓           ✓      ✓   ✓        ✓
+ *   bugs.create, .update     ✓   ✓          ✓          ✓           ✓      ✓   ✓        ✓
+ *   bugs.reopen              ✓   ✓          ✓          ✓           ✓      ✓   ✓        ✓
+ *   chat.send                ✓   ✓          ✓          ✓           ✓      ✓   ✓        ✓
+ *   chat.manage_channels     ✓   ✓          ✓          ✓           ✓      ✓   ✓        ✓
+ *   tasks.assign, bugs.assign✓   ✓          ✓                                           ✓
+ *   bugs.triage, bugs.close  ✓   ✓          ✓                                           ✓
+ *   bugs.verify                  ✓          ✓                              ✓            only with one of these roles
+ *   qa.create, qa.execute        ✓          ✓                              ✓   ✓        ✓
+ *   releases.manage          ✓              ✓                                           ✓
+ *   releases.deploy                         ✓                                           ✓
+ *   projects.manage_members  ✓   ✓                                                      ✓
+ *   projects.update                                                                     ✓
+ *
+ * Someone with several project roles gets everything each of them gets.
+ *
+ * Ownership (checked by the services, with the record at hand, see Result.hasOrOwns: it needs
+ * the base permission, and a restriction on either one switches it off):
+ *   - anyone with tasks.update / bugs.update can take work themselves or give up their own
+ *   - a bug's assignee starts the work and sends the fix to QA without bugs.triage
+ *   - a bug's reporter closes it without bugs.close
+ *   - nobody who worked on a fix verifies it, whatever their permissions
+ *   - a private channel's members change who is in it (with chat.manage_channels)
+ * Leaving a private channel you're in isn't a permission: anyone in it can, restricted or not.
  *
  * Verifying a fix is never granted by the workspace role alone, so an admin can't approve QA
- * without being one of the project's testers or leads. Pure function: unit tested in
- * ProjectPermissionsTest; mirrored for display in src/utils/permissions.js.
+ * without being one of the project's testers or leads, and restrictions apply to admins and
+ * managers who are members like to anyone else: being an admin bypasses no workflow check.
+ * Pure functions: unit tested in ProjectPermissionsTest against the same table as the frontend
+ * mirror (src/utils/permissions.js), backend/src/test/resources/permission-matrix.json.
  */
 public final class ProjectPermissions {
 
@@ -51,43 +85,129 @@ public final class ProjectPermissions {
     private static final Set<ProjectRole> TESTERS = EnumSet.of(TEAM_LEAD, TECH_LEAD, QA_ENGINEER);
     private static final Set<ProjectRole> NO_QA = EnumSet.of(PROJECT_MANAGER, FRONTEND_DEVELOPER,
             BACKEND_DEVELOPER, UI_UX_DESIGNER);
+    private static final Set<ProjectRole> RELEASE_PLANNERS = EnumSet.of(PROJECT_MANAGER, TECH_LEAD);
+    private static final Set<ProjectRole> DEPLOYERS = EnumSet.of(TECH_LEAD);
+    private static final Set<ProjectRole> MEMBER_MANAGERS = EnumSet.of(PROJECT_MANAGER, TEAM_LEAD);
 
     private ProjectPermissions() {
     }
 
+    /** Someone's place in a project: are they a member, with which project roles and restrictions. */
+    public record Membership(boolean isMember, Set<ProjectRole> projectRoles, Set<ProjectPermission> restrictions) {
+
+        public Membership {
+            projectRoles = isMember ? copy(projectRoles, ProjectRole.class) : Set.of();
+            restrictions = isMember ? copy(restrictions, ProjectPermission.class) : Set.of();
+        }
+
+        public static Membership none() {
+            return new Membership(false, Set.of(), Set.of());
+        }
+
+        public static Membership of(ProjectRole projectRole, Set<ProjectPermission> restrictions) {
+            return new Membership(true, projectRole == null ? Set.of() : Set.of(projectRole), restrictions);
+        }
+
+        private static <E extends Enum<E>> Set<E> copy(Collection<E> items, Class<E> type) {
+            EnumSet<E> set = EnumSet.noneOf(type);
+            if (items != null) {
+                items.stream().filter(Objects::nonNull).forEach(set::add);
+            }
+            return Collections.unmodifiableSet(set);
+        }
+    }
+
     /**
-     * @param projectRole the person's project role, or null (no role, or not a member)
+     * granted: what roles and membership give; restricted: what the membership's restrictions take
+     * away from that; effective(): what's left, which is what every check uses.
      */
+    public record Result(Set<ProjectPermission> granted, Set<ProjectPermission> restricted) {
+
+        public Set<ProjectPermission> effective() {
+            EnumSet<ProjectPermission> effective = granted.isEmpty() ? EnumSet.noneOf(ProjectPermission.class)
+                    : EnumSet.copyOf(granted);
+            effective.removeAll(restricted);
+            return effective;
+        }
+
+        public boolean has(ProjectPermission permission) {
+            return granted.contains(permission) && !restricted.contains(permission);
+        }
+
+        /** Restricted for this member (whether or not their roles would give it). */
+        public boolean isRestricted(ProjectPermission permission) {
+            return restricted.contains(permission);
+        }
+
+        /**
+         * Ownership: the owner of a record (its assignee, reporter...) may take an action they
+         * don't have the permission for, as long as they have {@code base} (e.g. bugs.update) and
+         * {@code permission} isn't restricted for them.
+         */
+        public boolean hasOrOwns(ProjectPermission permission, boolean isOwner, ProjectPermission base) {
+            return has(permission) || (isOwner && has(base) && !isRestricted(permission));
+        }
+    }
+
+    /** True if the workspace role and membership let the person change anything here at all. */
+    public static boolean works(Role role, boolean isMember) {
+        return role.has(Permission.WORK_IN_ANY_PROJECT) || (isMember && role.has(Permission.WORK_IN_OWN_PROJECTS));
+    }
+
+    public static Result calculate(Role role, Membership membership) {
+        Set<ProjectPermission> granted = granted(role, membership.isMember(), membership.projectRoles());
+        EnumSet<ProjectPermission> restricted = EnumSet.noneOf(ProjectPermission.class);
+        membership.restrictions().stream()
+                .filter(ProjectPermission::isRestrictable)
+                .forEach(restricted::add); // kept even if not granted: they also switch ownership off
+        return new Result(Collections.unmodifiableSet(granted), Collections.unmodifiableSet(restricted));
+    }
+
+    /** The effective permissions of someone with at most one project role and no restrictions. */
     public static Set<ProjectPermission> of(Role role, boolean isMember, ProjectRole projectRole) {
+        return granted(role, isMember, projectRole == null ? Set.of() : Set.of(projectRole));
+    }
+
+    /** What the workspace role, membership and project roles give, before restrictions. */
+    public static Set<ProjectPermission> granted(Role role, boolean isMember, Set<ProjectRole> projectRoles) {
         boolean everyProject = role.has(Permission.WORK_IN_ANY_PROJECT);
         if (!everyProject && !isMember) {
             return EnumSet.noneOf(ProjectPermission.class);
         }
-        Set<ProjectPermission> permissions = EnumSet.of(VIEW);
-        boolean works = everyProject || role.has(Permission.WORK_IN_OWN_PROJECTS);
-        if (!works) {
+        EnumSet<ProjectPermission> permissions = EnumSet.of(VIEW);
+        if (!works(role, isMember)) {
             return permissions; // viewers: read-only, whatever their project role
         }
-        ProjectRole inProject = isMember ? projectRole : null;
-        permissions.add(EDIT_TASKS);
-        permissions.add(CHAT);
-        if (everyProject || LEADS.contains(inProject)) {
-            permissions.add(ASSIGN_TASKS);
-            permissions.add(TRIAGE_BUGS);
-            permissions.add(CLOSE_BUGS);
+        Set<ProjectRole> roles = isMember ? projectRoles : Set.of();
+        permissions.addAll(EnumSet.of(CREATE_TASKS, UPDATE_TASKS, CREATE_BUGS, UPDATE_BUGS, REOPEN_BUGS, CHAT,
+                MANAGE_CHANNELS));
+        if (everyProject || any(roles, LEADS)) {
+            permissions.addAll(EnumSet.of(ASSIGN_TASKS, ASSIGN_BUGS, TRIAGE_BUGS, CLOSE_BUGS));
         }
-        if (TESTERS.contains(inProject)) {
+        if (any(roles, TESTERS)) {
             permissions.add(VERIFY_BUGS);
         }
-        if (everyProject || !NO_QA.contains(inProject)) {
+        if (everyProject || roles.isEmpty() || roles.stream().anyMatch(projectRole -> !NO_QA.contains(projectRole))) {
+            permissions.add(CREATE_TESTS);
             permissions.add(RUN_QA);
         }
-        if (everyProject || inProject == PROJECT_MANAGER || inProject == TECH_LEAD) {
+        if (everyProject || any(roles, RELEASE_PLANNERS)) {
             permissions.add(MANAGE_RELEASES);
         }
-        if (role.has(Permission.MANAGE_PROJECTS) || inProject == PROJECT_MANAGER || inProject == TEAM_LEAD) {
+        if (everyProject || any(roles, DEPLOYERS)) {
+            permissions.add(DEPLOY);
+        }
+        boolean managesAll = role.has(Permission.MANAGE_ALL_PROJECTS);
+        if (managesAll) {
+            permissions.add(UPDATE_PROJECT);
+        }
+        if (managesAll || any(roles, MEMBER_MANAGERS)) {
             permissions.add(MANAGE_MEMBERS);
         }
         return permissions;
+    }
+
+    private static boolean any(Set<ProjectRole> roles, Set<ProjectRole> wanted) {
+        return roles.stream().anyMatch(wanted::contains);
     }
 }

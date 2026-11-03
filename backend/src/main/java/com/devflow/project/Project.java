@@ -1,5 +1,7 @@
 package com.devflow.project;
 
+import com.devflow.auth.ProjectPermission;
+import com.devflow.auth.ProjectPermissions;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
@@ -9,10 +11,12 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OrderColumn;
 import jakarta.persistence.Table;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 @Entity
 @Table(name = "projects")
@@ -57,6 +61,25 @@ public class Project {
                 .flatMap(member -> ProjectRole.fromValue(member.projectRole()));
     }
 
+    /** The project permissions restricted for this member here (none for non-members). */
+    public Set<ProjectPermission> restrictionsOf(String userId) {
+        Set<ProjectPermission> restrictions = EnumSet.noneOf(ProjectPermission.class);
+        members.stream()
+                .filter(member -> member.userId().equals(userId))
+                .findFirst()
+                .ifPresent(member -> member.restrictions().forEach(key ->
+                        ProjectPermission.fromValue(key).ifPresent(restrictions::add)));
+        return restrictions;
+    }
+
+    /** The signed-in person's place in this project, for ProjectPermissions. */
+    public ProjectPermissions.Membership membershipOf(String userId) {
+        if (!hasMember(userId)) {
+            return ProjectPermissions.Membership.none();
+        }
+        return ProjectPermissions.Membership.of(roleOf(userId).orElse(null), restrictionsOf(userId));
+    }
+
     public String getId() {
         return id;
     }
@@ -97,11 +120,13 @@ public class Project {
         return List.copyOf(members);
     }
 
-    /** New members without a role; people who stay keep theirs. */
+    /** New members without a role or restrictions; people who stay keep theirs. */
     public void setMemberIds(List<String> memberIds) {
-        Map<String, String> roles = new HashMap<>();
-        members.forEach(member -> roles.put(member.userId(), member.projectRole()));
-        setMembers(memberIds.stream().map(id -> new ProjectMember(id, roles.get(id))).toList());
+        Map<String, ProjectMember> current = new HashMap<>();
+        members.forEach(member -> current.put(member.userId(), member));
+        setMembers(memberIds.stream()
+                .map(id -> current.getOrDefault(id, new ProjectMember(id, null)))
+                .toList());
     }
 
     /** Replaces the whole list, so Hibernate rewrites the rows instead of shuffling positions. */
