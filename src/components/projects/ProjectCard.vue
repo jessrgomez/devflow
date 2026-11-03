@@ -9,8 +9,10 @@ const props = defineProps({
   /** { totalCount, openCount, doneCount, openBugCount } or null while loading */
   stats: { type: Object, default: null },
   members: { type: Array, default: () => [] },
-  /** Shows the edit button (managers and admins). */
+  /** Shows the edit button (projects.update: managers and admins). */
   editable: { type: Boolean, default: false },
+  /** projects.manage_members: the members button reads "Members & roles", otherwise "Members" (view only). */
+  canManageMembers: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['edit', 'members'])
@@ -72,12 +74,12 @@ const percentDone = computed(() => {
       <button
         type="button"
         class="project-card__members"
-        :aria-label="`Members and project roles of ${project.name}`"
-        title="Members & roles"
+        :aria-label="canManageMembers ? `Members and project roles of ${project.name}` : `Members of ${project.name}`"
+        :title="canManageMembers ? 'Members & roles' : 'Members'"
         @click="emit('members', project)"
       >
         <AvatarStack :users="members" :size="26" />
-        <span class="project-card__members-label">Members &amp; roles</span>
+        <span class="project-card__members-label">{{ canManageMembers ? 'Members & roles' : 'Members' }}</span>
       </button>
       <RouterLink :to="boardLink" class="btn btn--secondary btn--sm">
         Open board

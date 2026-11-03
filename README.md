@@ -53,6 +53,38 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
+## Navigation and access in the UI (Phase 6)
+
+The screens follow the same permissions as the API, from one place. Hiding a button is not a security
+control: the API still checks every request (`AccessPolicy`).
+
+- **One rule for modules.** Each module in `src/constants/modules.js` says who it is for (`access`): everyone
+  (Dashboard, Settings), people on at least one project (My Tasks, Projects, Issues & Bugs, QA Center, Team
+  Chat, Releases; admins and managers always), or Team & roles (admins, and whoever manages some project's
+  members). `canOpenModule` (`src/utils/permissions.js`) is the only place this is decided. The sidebar, the
+  user menu, the router guard (`meta.module` on each route) and the layout all ask it, so a hidden link is
+  also a refused URL (**No access** page).
+- **One helper for actions.** Components ask `usePermissions(project)` (`src/composables/usePermissions.js`):
+  `can` for workspace keys, `canIn` and `whyNot` per project, `canWork` and `readOnlyReason`. Buttons a person
+  can't use aren't shown:
+  - New task, Edit project and Edit test case
+  - Record result, Record deployment and Mark as released
+  - assigning to others, the members of private channels
+  - on Team & roles, Add person, the role picker and Reset password (`users.manage`), Deactivate
+    (`users.deactivate`), Remove (`users.remove`) and Restore (`users.restore`)
+
+  Project cards say **Members** (view only) instead of **Members & roles** for people who can't manage them.
+- **Permissions stay current.** They're loaded again:
+  - when another project is chosen in the project selector or by URL
+  - after any **403** from the API (the screen offered something no longer allowed)
+  - when the tab comes back into view
+  - on the live events that already did so (project or role changes)
+- **Revoked access.** Taken off the project a page shows: you're moved to the module's page for a project you
+  still have, with "You no longer have access to WEB." Role changed so a page is no longer yours (e.g. Team &
+  roles after becoming a viewer): back to the dashboard, with a notice. Session ended elsewhere (password
+  reset, deactivated, timed out): the sign-in page says so and returns you afterwards.
+- The layout, the responsive sidebar (drawer, rail, full) and the project selector are unchanged.
+
 ## Granular permissions (Phase 5)
 
 Every action checks its own permission key, and a lead can turn a permission off for one member of one

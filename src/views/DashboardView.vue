@@ -229,7 +229,7 @@ const workspaceOverview = computed(() => {
     { label: 'Deactivated', value: people.filter((user) => !user.active).length },
   ]
 })
-const canManageUsers = computed(() => auth.can(PERMISSIONS.MANAGE_USERS))
+const canManageUsers = computed(() => auth.can(PERMISSIONS.VIEW_USERS))
 
 const firstName = computed(() => workspace.currentUser?.name.split(' ')[0] ?? '')
 

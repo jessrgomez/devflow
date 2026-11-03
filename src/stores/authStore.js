@@ -7,7 +7,9 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { PERMISSIONS, PROJECT_PERMISSIONS, getPermissionLabel } from '@/constants/roles.js'
 import * as authService from '@/services/authService.js'
+import { getModule } from '@/constants/modules.js'
 import {
+  canOpenModule as canOpenModuleFor,
   canOpenTeamPage,
   canWorkInProject,
   hasPermission,
@@ -147,6 +149,19 @@ export const useAuthStore = defineStore('auth', () => {
     return useWorkspaceStore().can(project, permission)
   }
 
+  /**
+   * May the person open this module (a MODULES name or entry)? Sidebar, router guard and layout
+   * all ask this, so the rule lives in one place (canOpenModule in utils/permissions.js).
+   */
+  function canOpenModule(module) {
+    const workspace = useWorkspaceStore()
+    return canOpenModuleFor(typeof module === 'string' ? getModule(module) : module, {
+      permissions: permissions.value,
+      permissionsByProject: workspace.permissionsByProject,
+      workspaceLoaded: workspace.status === 'ready',
+    })
+  }
+
   /** Team & roles: admins, and anyone who may change some project's members (once the workspace loaded). */
   function canOpenTeam() {
     return canOpenTeamPage(permissions.value, useWorkspaceStore().permissionsByProject)
@@ -174,6 +189,7 @@ export const useAuthStore = defineStore('auth', () => {
     canManageMembersOf,
     canIn,
     whyNotIn,
+    canOpenModule,
     canOpenTeam,
     whyReadOnly,
   }

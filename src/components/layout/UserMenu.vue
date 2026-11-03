@@ -81,7 +81,7 @@ async function signOut() {
         <AppIcon name="settings" :size="16" />
         Change password
       </button>
-      <RouterLink v-if="auth.isAdmin" to="/team" class="menu-item" @click="close">
+      <RouterLink v-if="auth.canOpenModule('team')" to="/team" class="menu-item" @click="close">
         <AppIcon name="shield" :size="16" />
         Team &amp; roles
       </RouterLink>

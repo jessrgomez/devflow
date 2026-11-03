@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { MODULES, getModule } from '@/constants/modules.js'
 import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import {
   allowedAssignees,
+  canOpenModule,
   canOpenTeamPage,
   canWorkInProject,
   hasProjectPermission,
@@ -36,6 +38,40 @@ describe('the permission matrix (mirror of ProjectPermissions.java)', () => {
     expect(projectPermissionsFor({ workspaceRole: role, isMember: member, projectRole })).toEqual(
       [...permissions].sort(),
     )
+  })
+})
+
+describe('which modules a person can open (sidebar, router guard, layout)', () => {
+  const MEMBER = [PERMISSIONS.WORK_IN_OWN_PROJECTS]
+  const open = (permissions, permissionsByProject, extra = {}) =>
+    MODULES.filter((module) => canOpenModule(module, { permissions, permissionsByProject, ...extra })).map(
+      (module) => module.name,
+    )
+
+  it('every module says who it is for', () => {
+    expect(MODULES.every((module) => ['everyone', 'projects', 'team'].includes(module.access))).toBe(true)
+  })
+
+  it('shows project modules to people on a project, Team & roles to those who manage members', () => {
+    expect(open(MEMBER, QA_IN_WEB)).toEqual(['dashboard', 'my-tasks', 'projects', 'issues', 'qa', 'chat', 'releases', 'settings'])
+    expect(open(MEMBER, { 'p-web': ['projects.view', PROJECT_PERMISSIONS.MANAGE_MEMBERS] })).toContain('team')
+    expect(open([PERMISSIONS.MANAGE_USERS, PERMISSIONS.WORK_IN_ANY_PROJECT], {})).toContain('team')
+  })
+
+  it('leaves project modules out for someone on no project', () => {
+    expect(open(MEMBER, {})).toEqual(['dashboard', 'settings'])
+    expect(open([], {})).toEqual(['dashboard', 'settings'])
+    // Managers and admins see every project, even before there is one.
+    expect(open([PERMISSIONS.WORK_IN_ANY_PROJECT], {})).toContain('projects')
+  })
+
+  it('keeps project modules while the workspace is still loading (the router waits for it)', () => {
+    expect(open(MEMBER, {}, { workspaceLoaded: false })).toContain('issues')
+    expect(canOpenModule(getModule('team'), { permissions: MEMBER, permissionsByProject: {}, workspaceLoaded: false })).toBe(false)
+  })
+
+  it('lets anyone open a page that belongs to no module', () => {
+    expect(canOpenModule(undefined, { permissions: [], permissionsByProject: {} })).toBe(true)
   })
 })
 

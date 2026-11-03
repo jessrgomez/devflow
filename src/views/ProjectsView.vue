@@ -10,17 +10,17 @@ import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { fetchProjectStats } from '@/services/projectService.js'
-import { useAuthStore } from '@/stores/authStore.js'
+import { usePermissions } from '@/composables/usePermissions.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 
 const workspace = useWorkspaceStore()
 const toast = useToastStore()
-const auth = useAuthStore()
 
 // Creating and editing projects is for managers and admins (the API checks the same).
-const canCreateProjects = computed(() => auth.can(PERMISSIONS.CREATE_PROJECTS))
-const seesEveryProject = computed(() => auth.can(PERMISSIONS.WORK_IN_ANY_PROJECT))
+const perms = usePermissions()
+const canCreateProjects = computed(() => perms.can(PERMISSIONS.CREATE_PROJECTS))
+const seesEveryProject = computed(() => perms.can(PERMISSIONS.WORK_IN_ANY_PROJECT))
 
 const { data: stats, status, error, reload, refresh, refreshSoon } = useAsyncData('all-projects', () =>
   fetchProjectStats(),
@@ -136,7 +136,8 @@ async function saveProject(values) {
         :project="project"
         :stats="statsByProjectId[project.id] ?? null"
         :members="membersOf(project)"
-        :editable="auth.canIn(project, PROJECT_PERMISSIONS.UPDATE_PROJECT)"
+        :editable="perms.canIn(PROJECT_PERMISSIONS.UPDATE_PROJECT, project)"
+        :can-manage-members="perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEMBERS, project)"
         @edit="openEditDialog"
         @members="openMembersDialog"
       />
@@ -148,8 +149,8 @@ async function saveProject(values) {
       :users-by-id="workspace.usersById"
       :people="workspace.people"
       :current-user-id="workspace.currentUser?.id"
-      :can-manage="auth.canManageMembersOf(membersProject)"
-      :can-manage-project-manager="auth.can(PERMISSIONS.MANAGE_ALL_PROJECTS)"
+      :can-manage="perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEMBERS, membersProject)"
+      :can-manage-project-manager="perms.can(PERMISSIONS.MANAGE_ALL_PROJECTS)"
       :submit="saveMembers"
       @close="membersDialog.open = false"
     />

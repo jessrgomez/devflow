@@ -28,7 +28,8 @@ import ProjectMemberships from '@/components/team/ProjectMemberships.vue'
 import ResetPasswordDialog from '@/components/team/ResetPasswordDialog.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
-import { ROLES, getRoleMeta } from '@/constants/roles.js'
+import { usePermissions } from '@/composables/usePermissions.js'
+import { PERMISSIONS, ROLES, getRoleMeta } from '@/constants/roles.js'
 import * as accountService from '@/services/accountService.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useConfirmStore } from '@/stores/confirmStore.js'
@@ -52,7 +53,13 @@ const confirm = useConfirmStore()
 const workspace = useWorkspaceStore()
 
 // ---------- Section ----------
-const canManageUsers = computed(() => auth.isAdmin)
+// Each account action shows only to whoever has its permission (all admins today); the API checks the same.
+const perms = usePermissions()
+const canManageUsers = computed(() => perms.can(PERMISSIONS.VIEW_USERS))
+const canEditAccounts = computed(() => perms.can(PERMISSIONS.MANAGE_USERS))
+const canDeactivate = computed(() => perms.can(PERMISSIONS.DEACTIVATE_USERS))
+const canRemove = computed(() => perms.can(PERMISSIONS.REMOVE_USERS))
+const canRestore = computed(() => perms.can(PERMISSIONS.RESTORE_USERS))
 const section = computed(() => (!canManageUsers.value || route.query.section === 'projects' ? 'projects' : 'people'))
 
 // ---------- Tab, filters and page (from the URL) ----------
@@ -288,7 +295,7 @@ const emptyState = computed(() => {
         <template v-else-if="counts">{{ counts.active }} people can sign in.</template>
         <template v-else>Who can sign in to this workspace, and what they can do.</template>
       </template>
-      <template v-if="section === 'people'" #actions>
+      <template v-if="section === 'people' && canEditAccounts" #actions>
         <button type="button" class="btn btn--primary" :disabled="status === 'error'" @click="accountDialog.open = true">
           <AppIcon name="plus" :size="16" />
           Add person
@@ -422,7 +429,7 @@ const emptyState = computed(() => {
             </div>
 
             <div class="person__role">
-              <label v-if="!account.removedAt">
+              <label v-if="!account.removedAt && canEditAccounts">
                 <span class="visually-hidden">Role of {{ account.name }}</span>
                 <select
                   class="form-control"
@@ -439,6 +446,7 @@ const emptyState = computed(() => {
             <div class="person__actions">
               <template v-if="account.removedAt">
                 <button
+                  v-if="canRestore"
                   type="button"
                   class="btn btn--secondary btn--sm"
                   :disabled="busyIds.has(account.id)"
@@ -449,6 +457,7 @@ const emptyState = computed(() => {
               </template>
               <template v-else>
                 <button
+                  v-if="canEditAccounts"
                   type="button"
                   class="btn btn--secondary btn--sm"
                   :disabled="busyIds.has(account.id)"
@@ -457,6 +466,7 @@ const emptyState = computed(() => {
                   Reset password
                 </button>
                 <button
+                  v-if="canDeactivate"
                   type="button"
                   class="btn btn--sm"
                   :class="account.active ? 'btn--ghost person__danger' : 'btn--secondary'"
@@ -467,7 +477,7 @@ const emptyState = computed(() => {
                   {{ account.active ? 'Deactivate' : 'Reactivate' }}
                 </button>
                 <button
-                  v-if="!account.active"
+                  v-if="!account.active && canRemove"
                   type="button"
                   class="btn btn--ghost btn--sm person__danger"
                   :disabled="busyIds.has(account.id) || !account.eligibleForRemoval"

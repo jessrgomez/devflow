@@ -23,7 +23,7 @@ import { useTaskFilters } from '@/composables/useTaskFilters.js'
 import { RESULT_FILTERS, getResultMeta } from '@/constants/qaMeta.js'
 import { getStatusMeta } from '@/constants/taskMeta.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
-import { useAuthStore } from '@/stores/authStore.js'
+import { usePermissions } from '@/composables/usePermissions.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { computeQaSummary } from '@/utils/dashboardMetrics.js'
@@ -46,22 +46,21 @@ const toast = useToastStore()
 const project = computed(() => workspace.findProjectByKey(route.params.projectKey))
 
 // Writing test cases and recording results needs work access to the project (the API checks the same).
-const auth = useAuthStore()
 // Writing test cases needs qa.create and recording results qa.execute in the project: QA Engineers,
 // the Team Lead and Tech Lead, members without a project role, managers and admins (the API checks the same).
-const canWrite = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.CREATE_TESTS))
-const canRun = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.RUN_QA))
+const perms = usePermissions(project)
+const canWrite = computed(() => perms.canIn(PROJECT_PERMISSIONS.CREATE_TESTS))
+const canRun = computed(() => perms.canIn(PROJECT_PERMISSIONS.RUN_QA))
 const readOnlyReason = computed(() => {
   if ((canWrite.value && canRun.value) || !project.value) return ''
   const fallback =
     'Your project role doesn’t include QA: you can follow the tests and results here, and QA Engineers or leads run them.'
   return (
-    auth.whyNotIn(project.value, PROJECT_PERMISSIONS.RUN_QA, fallback) ||
-    auth.whyNotIn(project.value, PROJECT_PERMISSIONS.CREATE_TESTS, fallback)
+    perms.whyNot(PROJECT_PERMISSIONS.RUN_QA, fallback) || perms.whyNot(PROJECT_PERMISSIONS.CREATE_TESTS, fallback)
   )
 })
 // Handing a failure to someone else needs bugs.assign; without it, a new bug goes to you or nobody.
-const canAssignOthers = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.ASSIGN_BUGS))
+const canAssignOthers = computed(() => perms.canIn(PROJECT_PERMISSIONS.ASSIGN_BUGS))
 const isWorkspaceLoading = computed(() => workspace.status === 'idle' || workspace.status === 'loading')
 const hasNoProjects = computed(() => workspace.status === 'ready' && workspace.projects.length === 0)
 const projectNotFound = computed(
@@ -387,6 +386,8 @@ async function submitResult(payload) {
         :tasks-by-id="tasksById"
         :feedback="detailsFeedback"
         :read-only-reason="readOnlyReason"
+        :can-edit="canWrite"
+        :can-run="canRun"
         @close="closeCaseDetails"
         @edit="openEditCase"
         @record="openRecordResult"

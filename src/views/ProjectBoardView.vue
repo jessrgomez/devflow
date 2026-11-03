@@ -20,14 +20,13 @@ import { useTaskFilters } from '@/composables/useTaskFilters.js'
 import { useTaskList } from '@/composables/useTaskList.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { fetchProjectTasks } from '@/services/taskService.js'
-import { useAuthStore } from '@/stores/authStore.js'
+import { usePermissions } from '@/composables/usePermissions.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { filterTasks } from '@/utils/taskFilters.js'
 
 const route = useRoute()
 const workspace = useWorkspaceStore()
-const auth = useAuthStore()
 const toast = useToastStore()
 
 const project = computed(() => workspace.findProjectByKey(route.params.projectKey))
@@ -80,14 +79,14 @@ const assigneeOptions = computed(() => [
 ])
 
 // ---------- What this person may change (the API enforces the same rules) ----------
-const canEditProject = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.UPDATE_PROJECT))
-const canWork = computed(() => auth.canWorkIn(project.value))
-const canCreateTasks = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.CREATE_TASKS))
-const canUpdateTasks = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.UPDATE_TASKS))
-const readOnlyReason = computed(() => (canWork.value ? '' : auth.whyReadOnly()))
+const perms = usePermissions(project)
+const canEditProject = computed(() => perms.canIn(PROJECT_PERMISSIONS.UPDATE_PROJECT))
+const canCreateTasks = computed(() => perms.canIn(PROJECT_PERMISSIONS.CREATE_TASKS))
+const canUpdateTasks = computed(() => perms.canIn(PROJECT_PERMISSIONS.UPDATE_TASKS))
+const readOnlyReason = perms.readOnlyReason
 // The task drawer: editing needs tasks.update (restrictions can take it away).
 const taskReadOnlyReason = computed(() =>
-  project.value ? auth.whyNotIn(project.value, PROJECT_PERMISSIONS.UPDATE_TASKS) : '',
+  perms.whyNot(PROJECT_PERMISSIONS.UPDATE_TASKS),
 )
 // Bugs move through the bug workflow (Issues & Bugs), so they can't be dragged to another column.
 const canMoveTask = (task) => canUpdateTasks.value && task.type !== 'bug'
