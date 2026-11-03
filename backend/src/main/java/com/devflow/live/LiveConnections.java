@@ -140,8 +140,11 @@ public class LiveConnections extends TextWebSocketHandler implements HttpSession
         Set<String> members = Set.copyOf(projects.findMemberIds(event.projectId()));
         Map<String, User> accounts = users.findAllByIdAsMap(connections.values().stream()
                 .map(connection -> connection.userId).distinct().toList());
-        return userId -> accounts.containsKey(userId) && ProjectPermissions.of(accounts.get(userId).getRole(),
-                members.contains(userId), null).contains(ProjectPermission.VIEW);
+        Predicate<String> seesProject = userId -> accounts.containsKey(userId) && ProjectPermissions.of(
+                accounts.get(userId).getRole(), members.contains(userId), null).contains(ProjectPermission.VIEW);
+        // A private channel's messages: its members only, and only while they can see the project.
+        return event.audienceIds() == null ? seesProject
+                : userId -> event.audienceIds().contains(userId) && seesProject.test(userId);
     }
 
     @TransactionalEventListener(fallbackExecution = true)

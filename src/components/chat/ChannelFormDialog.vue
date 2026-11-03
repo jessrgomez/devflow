@@ -3,11 +3,15 @@
  * Create a channel in the current project. The name is turned into a channel
  * name while typing ("Release Notes" -> release-notes). `submit` is an async
  * function from the parent that saves and throws on failure.
+ *
+ * Public: everyone on the project. Private: only the people chosen here (you're always in it);
+ * nobody else sees it, admins included.
  */
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
 import FormField from '@/components/base/FormField.vue'
+import MemberChecklist from '@/components/base/MemberChecklist.vue'
 import {
   CHANNEL_DESCRIPTION_MAX,
   CHANNEL_NAME_MAX,
@@ -21,26 +25,30 @@ const props = defineProps({
   projectName: { type: String, required: true },
   /** Names already used in the project. */
   existingNames: { type: Array, default: () => [] },
+  /** The project's members (users), who can be added to a private channel. */
+  members: { type: Array, default: () => [] },
+  currentUserId: { type: String, default: null },
   submit: { type: Function, required: true },
 })
 
 const emit = defineEmits(['close'])
 
-const FIELD_ELEMENT_IDS = { name: 'channel-name', description: 'channel-description' }
+const FIELD_ELEMENT_IDS = { name: 'channel-name', description: 'channel-description', memberIds: 'channel-members-first' }
 
-const form = reactive({ name: '', description: '' })
+const emptyForm = () => ({ name: '', description: '', isPrivate: false, memberIds: [props.currentUserId].filter(Boolean) })
+const form = reactive(emptyForm())
 const errors = ref({})
 const submitted = ref(false)
 const saving = ref(false)
 const saveError = ref('')
 
-const isDirty = computed(() => Boolean(form.name || form.description))
+const isDirty = computed(() => Boolean(form.name || form.description || form.isPrivate))
 
 watch(
   () => props.open,
   (open) => {
     if (!open) return
-    Object.assign(form, { name: '', description: '' })
+    Object.assign(form, emptyForm())
     errors.value = {}
     submitted.value = false
     saveError.value = ''
@@ -79,7 +87,7 @@ async function handleSubmit() {
   saveError.value = ''
   try {
     await props.submit(toChannelPayload(form))
-    Object.assign(form, { name: '', description: '' })
+    Object.assign(form, emptyForm())
     emit('close')
   } catch (err) {
     saveError.value = err?.message || 'Something went wrong. Please try again.'
@@ -101,7 +109,10 @@ function cancel() {
 <template>
   <BaseDialog :open="open" title="New channel" :before-close="confirmClose" @close="emit('close')">
     <form id="channel-form" novalidate @submit.prevent="handleSubmit">
-      <p class="channel-form__intro">Everyone on {{ projectName }} can read and post in it.</p>
+      <p class="channel-form__intro">
+        <template v-if="form.isPrivate">Only the people you choose can see it, read it and post in it.</template>
+        <template v-else>Everyone on {{ projectName }} can read and post in it.</template>
+      </p>
       <p class="form-required-note">Fields marked <span aria-hidden="true">*</span> are required.</p>
 
       <div v-if="saveError" class="form-alert" role="alert">
@@ -158,6 +169,34 @@ function cancel() {
               />
             </template>
           </FormField>
+
+          <fieldset class="form-fieldset form-grid__full">
+            <legend class="field-legend">Who can see it</legend>
+            <div class="channel-visibility">
+              <label class="channel-visibility__option">
+                <input v-model="form.isPrivate" type="radio" name="channel-visibility" :value="false" />
+                <AppIcon name="hash" :size="16" />
+                <span><strong>Public</strong> Everyone on the project</span>
+              </label>
+              <label class="channel-visibility__option">
+                <input v-model="form.isPrivate" type="radio" name="channel-visibility" :value="true" />
+                <AppIcon name="lock" :size="16" />
+                <span><strong>Private</strong> Only the people you choose</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset v-if="form.isPrivate" class="form-fieldset form-grid__full">
+            <legend class="field-legend">Members</legend>
+            <MemberChecklist
+              v-model="form.memberIds"
+              :users="members"
+              :current-user-id="currentUserId"
+              :locked-ids="[currentUserId]"
+              first-id="channel-members-first"
+            />
+            <p class="channel-form__hint">You're always in channels you create. Members can add people or leave later.</p>
+          </fieldset>
         </div>
       </fieldset>
     </form>
@@ -175,6 +214,45 @@ function cancel() {
 .channel-form__intro {
   margin-bottom: var(--space-2);
   color: var(--color-text-secondary);
+}
+
+.channel-form__hint {
+  margin-top: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.channel-visibility {
+  display: grid;
+  gap: var(--space-2);
+}
+
+@media (min-width: 560px) {
+  .channel-visibility {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.channel-visibility__option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.channel-visibility__option:has(input:checked) {
+  border-color: var(--color-primary-600);
+  background: var(--color-bg-subtle);
+}
+
+.channel-visibility__option strong {
+  display: block;
+  color: var(--color-text);
 }
 
 .channel-name {

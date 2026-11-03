@@ -9,19 +9,25 @@ public final class ChatResponses {
     private ChatResponses() {
     }
 
-    public record ChannelResponse(String id, String projectId, String name, String description, String createdById,
-            Instant createdAt) {
+    /** memberIds: who is in a private channel (sorted; empty for a public channel, which is open to the project). */
+    public record ChannelResponse(String id, String projectId, String name, String description, boolean isPrivate,
+            List<String> memberIds, String createdById, Instant createdAt) {
 
         static ChannelResponse from(Channel channel) {
             return new ChannelResponse(channel.getId(), channel.getProjectId(), channel.getName(),
-                    channel.getDescription(), channel.getCreatedById(), channel.getCreatedAt());
+                    channel.getDescription(), channel.isPrivate(), sortedMembers(channel), channel.getCreatedById(),
+                    channel.getCreatedAt());
         }
     }
 
     /** A channel with the signed-in user's view of it. Unread means newer than your read marker and by someone else. */
     public record ChannelSummaryResponse(String id, String projectId, String name, String description,
-            String createdById, Instant createdAt, long messageCount, Instant lastMessageAt, long unreadCount,
-            long unreadMentionCount) {
+            boolean isPrivate, List<String> memberIds, String createdById, Instant createdAt, long messageCount,
+            Instant lastMessageAt, long unreadCount, long unreadMentionCount) {
+    }
+
+    static List<String> sortedMembers(Channel channel) {
+        return channel.getMemberIds().stream().sorted().toList();
     }
 
     /** A ticket discussion: the conversation of one task that has messages. */

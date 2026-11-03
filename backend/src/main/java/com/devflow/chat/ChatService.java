@@ -10,6 +10,7 @@ import com.devflow.chat.ChatResponses.MessageResponse;
 import com.devflow.chat.ChatResponses.PostedMessageResponse;
 import com.devflow.chat.ChatResponses.ReadResponse;
 import com.devflow.common.CurrentUser;
+import com.devflow.common.FieldErrors;
 import com.devflow.common.Ids;
 import com.devflow.common.NotFoundException;
 import com.devflow.common.Text;
@@ -40,6 +41,12 @@ import org.springframework.transaction.annotation.Transactional;
  * works out who a message mentions and notifies:
  *   - everyone mentioned
  *   - in a ticket discussion, the task's assignee too (unless already notified)
+ *
+ * Who sees what: everyone who can see the project reads its public channels and ticket
+ * discussions. A private channel is only for its members, whatever their workspace role (an
+ * admin who isn't a member doesn't see it): to anyone else it doesn't exist (404), it isn't
+ * listed, its messages aren't sent to them live, it isn't in the activity feed, and only its
+ * members can be mentioned in it. Its members change who is in it.
  */
 @Service
 public class ChatService {
@@ -89,18 +96,20 @@ public class ChatService {
         this.live = live;
     }
 
-    /** The project's channels, oldest first, with your unread counts. */
+    /** The project's channels you can see (public ones, and private ones you're in), oldest first, with your unread counts. */
     @Transactional(readOnly = true)
     public List<ChannelSummaryResponse> channels(String projectId) {
         projects.requireVisible(projectId);
         Map<String, MessageRepository.ConversationStats> stats = statsByConversation(projectId);
         Map<String, Long> mentions = unreadMentionsByConversation(projectId);
         return channels.findByProjectIdOrderByCreatedAtAsc(projectId).stream()
+                .filter(channel -> channel.isOpenTo(currentUser.id()))
                 .map(channel -> {
                     String key = key(Conversation.channel(channel.getId()));
                     MessageRepository.ConversationStats stat = stats.get(key);
                     return new ChannelSummaryResponse(channel.getId(), channel.getProjectId(), channel.getName(),
-                            channel.getDescription(), channel.getCreatedById(), channel.getCreatedAt(),
+                            channel.getDescription(), channel.isPrivate(), ChatResponses.sortedMembers(channel),
+                            channel.getCreatedById(), channel.getCreatedAt(),
                             stat == null ? 0 : stat.messageCount(), stat == null ? null : stat.lastMessageAt(),
                             stat == null ? 0 : stat.unreadCount(), mentions.getOrDefault(key, 0L));
                 })
@@ -146,13 +155,17 @@ public class ChatService {
 
         Map<String, User> membersById = users.findAllByIdAsMap(project.getMemberIds());
         // Removed people stay on old messages but can't be mentioned (or notified) any more.
+        // In a private channel, only its members can be mentioned: nobody else is told what it says.
         List<User> members = project.getMemberIds().stream().map(membersById::get)
-                .filter(member -> member != null && !member.isRemoved()).toList();
+                .filter(member -> member != null && !member.isRemoved())
+                .filter(member -> info.channel() == null || info.channel().isOpenTo(member.getId()))
+                .toList();
         List<String> mentionIds = Mentions.find(body, members, User::getName).stream().map(User::getId).toList();
         Message message = messages.save(new Message(Ids.newId("m"), info.projectId(), conversation, currentUser.id(),
                 body, mentionIds, time.now()));
         setReadMarker(conversation, message.getCreatedAt());
-        live.messagePosted(MessageResponse.from(message));
+        live.messagePosted(MessageResponse.from(message),
+                info.channel() == null ? null : ChannelResponse.from(info.channel()));
 
         String excerpt = Text.truncate(body, EXCERPT_LENGTH);
         NotificationSubject subject = info.subject(message.getId());
@@ -188,30 +201,92 @@ public class ChatService {
         return new ReadResponse(now);
     }
 
+    /**
+     * Adds a channel. A private one starts with its creator and the chosen project members
+     * (memberIds is ignored for a public channel, which is open to the whole project).
+     */
     @Transactional
-    public ChannelResponse createChannel(String projectId, String rawName, String rawDescription) {
-        access.requireWorkIn(projects.requireForUpdate(projectId), "Only members of this project can add channels.");
+    public ChannelResponse createChannel(String projectId, String rawName, String rawDescription, boolean isPrivate,
+            List<String> memberIds) {
+        Project project = projects.requireForUpdate(projectId);
+        access.requireWorkIn(project, "Only members of this project can add channels.");
         String name = Text.trim(rawName);
         String description = Text.trim(rawDescription);
         List<String> existingNames = channels.findByProjectIdOrderByCreatedAtAsc(projectId).stream()
                 .map(Channel::getName).toList();
-        ChannelValidator.validate(name, description, existingNames).throwIfAny();
+        FieldErrors errors = ChannelValidator.validate(name, description, existingNames);
+        Set<String> members = new LinkedHashSet<>();
+        if (isPrivate) {
+            members.add(currentUser.id());
+            members.addAll(validMembers(project, memberIds, errors));
+        }
+        errors.throwIfAny();
 
-        Channel channel = channels.save(new Channel(Ids.newId("c"), projectId, name, description, currentUser.id(),
-                time.now()));
+        String id = Ids.newId("c");
+        Channel channel = channels.save(isPrivate
+                ? Channel.privateChannel(id, projectId, name, description, currentUser.id(), time.now(), members)
+                : new Channel(id, projectId, name, description, currentUser.id(), time.now()));
         setReadMarker(Conversation.channel(channel.getId()), channel.getCreatedAt());
-        activity.record(projectId, "created", "created the channel", "#" + channel.getName(), null);
+        if (!isPrivate) {
+            activity.record(projectId, "created", "created the channel", "#" + channel.getName(), null);
+        }
         ChannelResponse saved = ChannelResponse.from(channel);
         live.channelCreated(saved);
         return saved;
     }
 
-    /** The conversation, if the signed-in user may see its project (404 / 403 otherwise). */
+    /**
+     * Changes who is in a private channel (its members do; anyone can leave by leaving themselves
+     * out). Everyone added must be on the project, and someone has to stay.
+     */
+    @Transactional
+    public ChannelResponse updateChannelMembers(String channelId, List<String> memberIds) {
+        ConversationInfo info = find(Conversation.channel(channelId));
+        Channel channel = info.channel();
+        Project project = projects.require(info.projectId());
+        access.requireWorkIn(project, "Only members of this project can change who is in a channel.");
+        if (!channel.isPrivate()) {
+            throw ValidationException.of("memberIds", "Public channels are open to everyone on the project.");
+        }
+        FieldErrors errors = new FieldErrors();
+        Set<String> members = validMembers(project, memberIds, errors);
+        if (errors.isEmpty() && members.isEmpty()) {
+            errors.add("memberIds", "A private channel needs at least one member.");
+        }
+        errors.throwIfAny();
+
+        Set<String> removed = new LinkedHashSet<>(channel.getMemberIds());
+        removed.removeAll(members);
+        channel.setMemberIds(members);
+        ChannelResponse saved = ChannelResponse.from(channel);
+        live.channelMembersChanged(saved, removed);
+        return saved;
+    }
+
+    /** The chosen people, if each is on the project (and not removed); an error on memberIds otherwise. */
+    private Set<String> validMembers(Project project, List<String> memberIds, FieldErrors errors) {
+        Set<String> chosen = new LinkedHashSet<>(memberIds == null ? List.of() : memberIds);
+        Map<String, User> accounts = users.findAllByIdAsMap(List.copyOf(chosen));
+        boolean allOnProject = chosen.stream().allMatch(id -> project.getMemberIds().contains(id)
+                && accounts.containsKey(id) && !accounts.get(id).isRemoved());
+        if (!allOnProject) {
+            errors.add("memberIds", "Choose people on this project.");
+        }
+        return chosen;
+    }
+
+    /**
+     * The conversation, if the signed-in user may see it (404 / 403 otherwise). A private channel
+     * you're not in answers 404, as if it didn't exist.
+     */
     private ConversationInfo find(Conversation conversation) {
         if (Conversation.CHANNEL.equals(conversation.type())) {
             Channel channel = channels.findById(conversation.id())
                     .orElseThrow(() -> new NotFoundException("This channel no longer exists."));
             projects.requireVisible(channel.getProjectId());
+            if (!channel.isOpenTo(currentUser.id())) {
+                throw new NotFoundException("This channel no longer exists.");
+            }
             return new ConversationInfo(conversation, channel.getProjectId(), "#" + channel.getName(), null, channel);
         }
         Task task = tasks.requireVisible(conversation.id());
