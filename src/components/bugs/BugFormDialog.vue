@@ -11,6 +11,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
+import { useDiscardConfirm } from '@/composables/useDiscardConfirm.js'
 import FormField from '@/components/base/FormField.vue'
 import { BUG_ENVIRONMENTS, BUG_SEVERITIES } from '@/constants/bugMeta.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
@@ -227,13 +228,15 @@ async function focusFirstError() {
   return true
 }
 
-function confirmClose() {
+const confirmDiscard = useDiscardConfirm()
+
+async function confirmClose() {
   if (saving.value) return false
-  return !isDirty.value || window.confirm(isEdit.value ? 'Discard your changes to this bug?' : 'Discard this bug report?')
+  return !isDirty.value || (await confirmDiscard(isEdit.value ? 'Discard your changes to this bug?' : 'Discard this bug report?'))
 }
 
-function cancel() {
-  if (confirmClose()) emit('close')
+async function cancel() {
+  if (await confirmClose()) emit('close')
 }
 
 const counter = (value, max) => `${value.trim().length} / ${max} characters`
