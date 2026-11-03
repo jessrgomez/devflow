@@ -91,6 +91,7 @@ const percentDone = computed(() => {
 
 <style scoped>
 .project-card {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -203,11 +204,41 @@ const percentDone = computed(() => {
   white-space: nowrap;
 }
 
+/*
+ * Narrow card (phones, three cards side by side): the members on their own line, then a
+ * full-width Open board. From 340px inside the card, side by side again. A container query, so it
+ * follows the card's width rather than the screen's.
+ */
 .project-card__footer {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: stretch;
   gap: var(--space-3);
   margin-top: auto;
+}
+
+.project-card__footer .project-card__members {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.project-card__footer .btn {
+  justify-content: center;
+}
+
+@container (min-width: 340px) {
+  .project-card__footer {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .project-card__footer .project-card__members {
+    align-self: auto;
+  }
+
+  .project-card__footer .btn {
+    flex: none;
+  }
 }
 </style>
