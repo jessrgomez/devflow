@@ -15,6 +15,7 @@ export const PERMISSIONS = {
   DEACTIVATE_USERS: 'users.deactivate',
   REMOVE_USERS: 'users.remove',
   RESTORE_USERS: 'users.restore',
+  MANAGE_SYSTEM_SETTINGS: 'settings.manage_system',
 }
 
 /**
@@ -26,6 +27,7 @@ export const PROJECT_PERMISSIONS = {
   VIEW: 'projects.view',
   UPDATE_PROJECT: 'projects.update',
   MANAGE_MEMBERS: 'projects.manage_members',
+  MANAGE_PROJECT_SETTINGS: 'settings.manage_project',
   CREATE_TASKS: 'tasks.create',
   UPDATE_TASKS: 'tasks.update',
   ASSIGN_TASKS: 'tasks.assign',
@@ -56,6 +58,7 @@ export const RESTRICTABLE_PERMISSIONS = [
     items: [
       { key: 'projects.update', label: 'Edit the project' },
       { key: 'projects.manage_members', label: 'Manage members' },
+      { key: 'settings.manage_project', label: 'Edit project settings' },
     ],
   },
   {

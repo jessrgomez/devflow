@@ -81,7 +81,9 @@ const assigneeOptions = computed(() => [
 
 // ---------- What this person may change (the API enforces the same rules) ----------
 const perms = usePermissions(project)
-const canEditProject = computed(() => perms.canIn(PROJECT_PERMISSIONS.UPDATE_PROJECT))
+const canEditProject = computed(
+  () => perms.canIn(PROJECT_PERMISSIONS.UPDATE_PROJECT) || perms.canIn(PROJECT_PERMISSIONS.MANAGE_PROJECT_SETTINGS),
+)
 const canCreateTasks = computed(() => perms.canIn(PROJECT_PERMISSIONS.CREATE_TASKS))
 const canUpdateTasks = computed(() => perms.canIn(PROJECT_PERMISSIONS.UPDATE_TASKS))
 const readOnlyReason = perms.readOnlyReason

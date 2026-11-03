@@ -53,6 +53,24 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
+## Settings (step 4d)
+
+**Settings** replaces the "planned" page. Every section is checked again by the API.
+
+| Section | Who | What |
+|---|---|---|
+| Profile | everyone | Name, job title, avatar color (initials follow the name). Email and workspace role stay with an admin. |
+| Notifications | everyone | Work assigned to me, mentions, replies on my work, bug updates. A kind that's off isn't created at all. |
+| Password & security | everyone | Change password, the password rules, how long a session lasts. |
+| Projects | admins, managers on the project, its Project Manager (`settings.manage_project`) | The project's name, description and color. The key never changes; members stay in Team & roles. |
+| Workspace | admins (`settings.manage_system`) | Workspace name (shown under DevFlow in the sidebar, live) and the session timeout (1–24 hours, from the next sign-in). Changes are in the audit log. Also a read-only security overview: password rules, sign-in pauses, CSRF, secure cookies, account removal, webhooks. |
+
+- **New permission keys:** `settings.manage_system` (workspace) and `settings.manage_project` (project,
+  restrictable). The Project Manager now edits their project's details too, from Settings or **Edit project**.
+- **Migration** `V9__settings.sql` only adds tables: `notification_preferences` (no row means everything on, as
+  before) and `workspace_settings` (one row: name "DevFlow", 8 hours, the session timeout used until now).
+- Still to come: release approvals (step 4c).
+
 ## Testing and regression (Phase 9)
 
 **Managers now see only their projects.** Admins see and run every project. Managers create projects and
@@ -65,7 +83,7 @@ What was run, and where each scenario is checked:
 
 | Scenario | Checked by |
 |---|---|
-| Admin: every project, people, audit log | `RoleScenariosIT`, `EndpointSecurityIT`, browser sweep |
+| Admin: every project, people, audit log, workspace settings | `RoleScenariosIT`, `SettingsIT`, `EndpointSecurityIT`, browser (sweep, Settings) |
 | Manager: assigned projects only | `RoleScenariosIT`, `ProjectAccessIT`, `AccessIT`, browser (project list, `/projects/PAY`) |
 | Tech Lead runs work only where they lead | `RoleScenariosIT` (Marcus: Tech Lead in PAY, developer in WEB) |
 | Developer works on their own assignments | `RoleScenariosIT`, `WorkflowRbacIT`, browser (Phase 8) |
@@ -84,7 +102,6 @@ What was run, and where each scenario is checked:
 | Desktop, tablet, mobile | browser sweep: 5 people × 10 pages at 1280, 820 and 375 px (layout, sidebar mode, no sideways scroll) |
 
 Not tested, and why:
-- **Admin access to global settings:** Settings isn't built yet (step 4d), so it is still the "planned" page.
 - **Release approvals:** not built yet (step 4c).
 - **Real phones, tablets and other browsers:** the checks use headless Microsoft Edge (Chromium) at phone
   and tablet sizes, not real devices, Safari or Firefox.
@@ -201,8 +218,8 @@ project.
 
   Viewers only get `projects.view`. Seeing a project means seeing all of its modules, so there are no separate
   `tasks.view`, `bugs.view`, `qa.view`, `chat.view` or `releases.view` keys. Documented for later and not
-  built yet: `releases.approve_technical`, `releases.approve_qa` and `releases.approve_business` (step 4c),
-  `settings.manage_system` and `settings.manage_project` (step 4d).
+  built yet: `releases.approve_technical`, `releases.approve_qa` and `releases.approve_business` (step 4c).
+  `settings.manage_system` and `settings.manage_project` came with Settings (step 4d).
 - **How effective permissions are worked out** (`auth/ProjectPermissions.java`):
   1. the workspace role
   2. membership
@@ -250,7 +267,7 @@ Same sidebar and pages; what each page puts first now follows your role in the s
   included, doesn't see it at all: it isn't listed, a link to it reads as "no such channel", its messages
   aren't sent to them live, only its members can be @mentioned in it, and it stays out of the activity feed.
   Demo: `#leads` in the Customer Portal (Sofia and Daniel).
-- Next steps: release approvals (4c), Settings (4d), on top of the Phase 5 permission keys above.
+- Next step: release approvals (4c). Settings (4d) is done, see above.
 
 ## Role-based access, step 3: permissions per project
 

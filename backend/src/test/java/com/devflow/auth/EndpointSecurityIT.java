@@ -173,6 +173,13 @@ class EndpointSecurityIT extends ApiIntegrationTest {
             e("DELETE", "/api/admin/users/{userId}", "/api/admin/users/u-7", null, Scope.ADMIN),
             e("POST", "/api/admin/users/{userId}/restore", "/api/admin/users/u-7/restore", null, Scope.ADMIN),
             e("GET", "/api/me", "/api/me", null, Scope.PERSONAL),
+            e("PATCH", "/api/me", "/api/me", "{\"title\": \"Engineer\"}", Scope.PERSONAL),
+            e("GET", "/api/me/preferences", "/api/me/preferences", null, Scope.PERSONAL),
+            e("PATCH", "/api/me/preferences", "/api/me/preferences", "{\"mentions\": false}", Scope.PERSONAL),
+            e("GET", "/api/workspace", "/api/workspace", null, Scope.PERSONAL),
+            e("GET", "/api/admin/settings", "/api/admin/settings", null, Scope.ADMIN),
+            e("PATCH", "/api/admin/settings", "/api/admin/settings", "{\"workspaceName\": \"Taken over\"}",
+                    Scope.ADMIN),
             e("GET", "/api/users", "/api/users", null, Scope.PERSONAL));
 
     @Autowired

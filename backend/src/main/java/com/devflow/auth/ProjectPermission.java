@@ -16,7 +16,6 @@ import java.util.Set;
  *
  * Documented for later, not implemented:
  *   releases.approve_technical, releases.approve_qa, releases.approve_business (release approvals)
- *   settings.manage_project (project settings)
  */
 public enum ProjectPermission {
 
@@ -27,6 +26,8 @@ public enum ProjectPermission {
     UPDATE_PROJECT("projects.update", "Edit the project"),
     /** Add and remove members, change their project roles and restrictions. */
     MANAGE_MEMBERS("projects.manage_members", "Manage members"),
+    /** Change the project's settings in Settings: its name, description and color. */
+    MANAGE_PROJECT_SETTINGS("settings.manage_project", "Edit project settings"),
 
     // ---------- Tasks ----------
     /** Add tasks (stories, features, chores). */

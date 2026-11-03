@@ -10,6 +10,7 @@ import static com.devflow.auth.ProjectPermission.CREATE_TESTS;
 import static com.devflow.auth.ProjectPermission.DEPLOY;
 import static com.devflow.auth.ProjectPermission.MANAGE_CHANNELS;
 import static com.devflow.auth.ProjectPermission.MANAGE_MEMBERS;
+import static com.devflow.auth.ProjectPermission.MANAGE_PROJECT_SETTINGS;
 import static com.devflow.auth.ProjectPermission.MANAGE_RELEASES;
 import static com.devflow.auth.ProjectPermission.REOPEN_BUGS;
 import static com.devflow.auth.ProjectPermission.REVIEW_TASKS;
@@ -65,6 +66,7 @@ import java.util.Set;
  *   releases.deploy                         ✓                                           ✓
  *   projects.manage_members  ✓   ✓                                                      ✓
  *   projects.update                                                                     ✓
+ *   settings.manage_project  ✓                                                          ✓
  *
  * Someone with several project roles gets everything each of them gets.
  *
@@ -210,6 +212,9 @@ public final class ProjectPermissions {
         }
         if (everyProject) {
             permissions.add(UPDATE_PROJECT);
+        }
+        if (everyProject || roles.contains(PROJECT_MANAGER)) {
+            permissions.add(MANAGE_PROJECT_SETTINGS);
         }
         if (everyProject || any(roles, MEMBER_MANAGERS)) {
             permissions.add(MANAGE_MEMBERS);

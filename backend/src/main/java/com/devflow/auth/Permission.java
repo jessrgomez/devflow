@@ -5,8 +5,7 @@ package com.devflow.auth;
  * What they may do inside one project is a {@link ProjectPermission}. The frontend receives the
  * same strings (GET /api/auth/session) to decide which buttons and pages to offer.
  *
- * Only features that exist have a key. Documented for later, not implemented:
- * settings.manage_system (workspace configuration and security).
+ * Only features that exist have a key.
  */
 public enum Permission {
 
@@ -39,7 +38,10 @@ public enum Permission {
     REMOVE_USERS("users.remove"),
 
     /** Bring removed accounts back. */
-    RESTORE_USERS("users.restore");
+    RESTORE_USERS("users.restore"),
+
+    /** Change the workspace settings (name, session timeout) and see its security overview. */
+    MANAGE_SYSTEM_SETTINGS("settings.manage_system");
 
     private final String value;
 

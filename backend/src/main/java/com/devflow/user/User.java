@@ -97,6 +97,14 @@ public class User {
         return Role.fromValue(role).orElse(Role.VIEWER);
     }
 
+    /** Settings > Profile: what someone may change about themselves. */
+    public void setProfile(String name, String initials, String title, String avatarColor) {
+        this.name = name;
+        this.initials = initials;
+        this.title = title;
+        this.avatarColor = avatarColor;
+    }
+
     public void setRole(Role role) {
         this.role = role.value();
     }

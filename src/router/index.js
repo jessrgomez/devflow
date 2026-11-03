@@ -100,6 +100,13 @@ const routes = [
         meta: { title: 'Team & roles', module: 'team' },
       },
       {
+        // Your profile, notifications and password; project settings; the workspace (admins).
+        path: 'settings',
+        name: 'settings',
+        component: () => import('@/views/SettingsView.vue'),
+        meta: { title: 'Settings', module: 'settings' },
+      },
+      {
         path: 'forbidden',
         name: 'forbidden',
         component: () => import('@/views/ForbiddenView.vue'),

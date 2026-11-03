@@ -127,6 +127,7 @@ export const MODULES = [
     icon: 'settings',
     section: 'footer',
     phase: null,
+    available: true,
     access: 'everyone',
     summary: 'Personal preferences and workspace settings.',
     planned: ['Profile', 'Notification preferences', 'Workspace settings'],

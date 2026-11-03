@@ -164,7 +164,11 @@ public class ProjectService {
     @Transactional
     public ProjectResponse update(String projectId, PatchBody changes) {
         Project project = require(projectId);
-        access.require(project, ProjectPermission.UPDATE_PROJECT, "Only managers and admins can change projects.");
+        if (!access.has(project, ProjectPermission.UPDATE_PROJECT)) {
+            // The project's own settings (Settings > Projects): its Project Manager may change them too.
+            access.require(project, ProjectPermission.MANAGE_PROJECT_SETTINGS,
+                    "Only managers, admins and the project’s Project Manager can change its settings.");
+        }
         if (changes.has("memberIds")) {
             access.requireManageMembers(project);
         }

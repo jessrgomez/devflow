@@ -136,7 +136,10 @@ async function saveProject(values) {
         :project="project"
         :stats="statsByProjectId[project.id] ?? null"
         :members="membersOf(project)"
-        :editable="perms.canIn(PROJECT_PERMISSIONS.UPDATE_PROJECT, project)"
+        :editable="
+          perms.canIn(PROJECT_PERMISSIONS.UPDATE_PROJECT, project) ||
+            perms.canIn(PROJECT_PERMISSIONS.MANAGE_PROJECT_SETTINGS, project)
+        "
         :can-manage-members="perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEMBERS, project)"
         @edit="openEditDialog"
         @members="openMembersDialog"

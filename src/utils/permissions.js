@@ -104,6 +104,7 @@ export function projectPermissionsFor({ workspaceRole, isMember, projectRole = n
   if (everyProject || role === 'project_manager' || role === 'tech_lead') granted.add('releases.manage')
   if (everyProject || role === 'tech_lead') granted.add('releases.deploy')
   if (everyProject) granted.add('projects.update')
+  if (everyProject || role === 'project_manager') granted.add('settings.manage_project')
   if (everyProject || role === 'project_manager' || role === 'team_lead') granted.add('projects.manage_members')
   return [...granted].sort()
 }
