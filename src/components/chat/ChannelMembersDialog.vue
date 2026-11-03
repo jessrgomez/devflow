@@ -9,6 +9,7 @@ import AppIcon from '@/components/base/AppIcon.vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
 import MemberChecklist from '@/components/base/MemberChecklist.vue'
+import { useConfirmStore } from '@/stores/confirmStore.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -65,9 +66,16 @@ async function save(memberIds) {
   }
 }
 
-function leave() {
-  if (!window.confirm(`Leave #${props.channel.name}? You won't see it any more unless someone adds you back.`)) return
-  save(props.channel.memberIds.filter((id) => id !== props.currentUserId))
+const confirm = useConfirmStore()
+
+async function leave() {
+  const ok = await confirm.ask({
+    title: `Leave #${props.channel.name}?`,
+    message: 'You won’t see it any more unless someone adds you back.',
+    confirmLabel: 'Leave channel',
+    tone: 'danger',
+  })
+  if (ok) save(props.channel.memberIds.filter((id) => id !== props.currentUserId))
 }
 </script>
 

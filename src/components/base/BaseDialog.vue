@@ -36,15 +36,32 @@ function syncOpenState() {
 onMounted(syncOpenState)
 watch(() => props.open, syncOpenState, { flush: 'post' })
 
-function requestClose() {
-  if (props.beforeClose && props.beforeClose() === false) return
+// beforeClose may return a promise (e.g. it asks in the app's confirmation modal); one question at a time.
+let isAskingToClose = false
+async function requestClose() {
+  if (isAskingToClose) return
+  if (props.beforeClose) {
+    isAskingToClose = true
+    try {
+      if ((await props.beforeClose()) === false) return
+    } finally {
+      isAskingToClose = false
+    }
+  }
   emit('close')
 }
 
-// Escape key: let us decide (unsaved changes) instead of closing right away.
+// Escape key: let us decide (unsaved changes) instead of closing right away. Browsers only let a
+// page keep the dialog open when the person interacted with it since the last Escape; otherwise
+// the dialog closes anyway, so it's opened again (below) and the question asked on top of it.
+let reopenAfterNativeClose = false
 function handleCancel(event) {
-  event.preventDefault()
-  requestClose()
+  if (event.cancelable) {
+    event.preventDefault()
+    requestClose()
+    return
+  }
+  reopenAfterNativeClose = Boolean(props.beforeClose)
 }
 
 // Clicking the dimmed backdrop closes the dialog. Checking where the press
@@ -62,7 +79,15 @@ function handleClick(event) {
 // The "close" event arrives a moment after closing, so when the dialog was
 // opened again in between (a quick second question), it is stale: ignore it.
 function handleNativeClose() {
-  if (props.open && !dialogRef.value?.open) emit('close')
+  const dialog = dialogRef.value
+  if (!props.open || !dialog || dialog.open) return
+  if (reopenAfterNativeClose) {
+    reopenAfterNativeClose = false
+    dialog.showModal()
+    requestClose()
+    return
+  }
+  emit('close')
 }
 </script>
 

@@ -13,6 +13,7 @@ import AppIcon from '@/components/base/AppIcon.vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
+import { useDiscardConfirm } from '@/composables/useDiscardConfirm.js'
 import MemberPermissions from '@/components/projects/MemberPermissions.vue'
 import { PROJECT_ROLES, getProjectRoleMeta, getRoleMeta } from '@/constants/roles.js'
 import { projectPermissionsFor } from '@/utils/permissions.js'
@@ -176,13 +177,15 @@ async function save() {
   }
 }
 
-function confirmClose() {
+const confirmDiscard = useDiscardConfirm()
+
+async function confirmClose() {
   if (saving.value) return false
-  return !isDirty.value || window.confirm('Discard your changes to the members?')
+  return !isDirty.value || (await confirmDiscard('Discard your changes to the members?'))
 }
 
-function cancel() {
-  if (confirmClose()) emit('close')
+async function cancel() {
+  if (await confirmClose()) emit('close')
 }
 </script>
 

@@ -6,6 +6,7 @@
 import { nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
+import { useDiscardConfirm } from '@/composables/useDiscardConfirm.js'
 import FormField from '@/components/base/FormField.vue'
 import TemporaryPasswordField from './TemporaryPasswordField.vue'
 import { ROLES } from '@/constants/roles.js'
@@ -92,13 +93,15 @@ async function handleSubmit() {
   }
 }
 
-function confirmClose() {
+const confirmDiscard = useDiscardConfirm()
+
+async function confirmClose() {
   if (saving.value) return false
-  return !isDirty() || window.confirm('Discard this new person?')
+  return !isDirty() || (await confirmDiscard('Discard this new person?'))
 }
 
-function cancel() {
-  if (confirmClose()) emit('close')
+async function cancel() {
+  if (await confirmClose()) emit('close')
 }
 </script>
 
