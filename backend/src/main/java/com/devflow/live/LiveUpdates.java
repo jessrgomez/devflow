@@ -136,6 +136,11 @@ public class LiveUpdates {
     }
 
     /** Someone was added or their profile, role or active state changed (the people list). */
+    /** The workspace's name or session timeout changed (every open page shows the name). */
+    public void workspaceSaved(Object workspace) {
+        toEveryone("workspace.saved", null, workspace);
+    }
+
     public void userSaved(UserResponse user) {
         toEveryone("user.saved", null, user);
     }

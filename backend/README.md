@@ -205,6 +205,12 @@ endpoints it maps to.
 | POST   | `/admin/users/{userId}/restore` | Admins: back from removed, as deactivated | `accountService.restoreAccount` |
 | GET    | `/admin/audit-log?userId=&page=&size=` | Admins: account operations, newest first | `accountService.fetchAccountHistory` |
 | GET    | `/me` | The signed-in user | (the session answer has it too) |
+| PATCH  | `/me` | Your own `{ name?, title?, avatarColor? }`; email and role can't change here | `settingsService.updateProfile` |
+| GET    | `/me/preferences` | Your notification settings `{ assigned, mentions, discussions, bugUpdates }` | `settingsService.fetchPreferences` |
+| PATCH  | `/me/preferences` | Any of those; a kind that's off isn't created for you | `settingsService.updatePreferences` |
+| GET    | `/workspace` | `{ name, sessionTimeoutMinutes }`, for every signed-in page | `settingsService.fetchWorkspace` |
+| GET    | `/admin/settings` | Admins (`settings.manage_system`): the workspace settings, the timeout choices and a read-only `security` overview | `settingsService.fetchSystemSettings` |
+| PATCH  | `/admin/settings` | Admins: `{ workspaceName?, sessionTimeoutMinutes? }` (60, 240, 480, 720 or 1440); audited, `workspace.saved` live | `settingsService.updateSystemSettings` |
 | GET    | `/users` | Everyone in the workspace, by name, with `role`, `active` and `removed` (removed people stay, for history) | `workspaceService.fetchUsers` |
 | GET    | `/projects` | The projects you can see, by name, each with `memberIds` and `memberRoles` (`{ userId: projectRole }`) | `workspaceService.fetchProjects` |
 | GET    | `/projects/permissions` | Your permissions in each project you can see: `{ projectId: ["projects.view", "tasks.update", ...] }` | `workspaceService.fetchProjectPermissions` |
@@ -370,6 +376,7 @@ src/main/resources/
   db/migration/V6__project_roles.sql   project_members.project_role (nullable: existing members keep their rights)
   db/migration/V7__private_channels.sql channels.is_private and channel_members (existing channels stay public)
   db/migration/V8__member_restrictions.sql project_members.restrictions (permission keys turned off; NULL: none)
+  db/migration/V9__settings.sql         notification_preferences, workspace_settings (one row: name, session timeout)
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links

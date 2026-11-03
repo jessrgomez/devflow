@@ -190,6 +190,30 @@ public class AccountService {
         return saved;
     }
 
+    /**
+     * Settings > Profile: the signed-in person's own name, job title and avatar color. Email,
+     * role and password are changed elsewhere (by an admin, or Change password).
+     */
+    @Transactional
+    public UserResponse updateOwnProfile(PatchBody changes) {
+        User user = require(currentUser.id());
+        String name = Text.trim(changes.string("name", user.getName()));
+        String title = Text.trim(changes.string("title", user.getTitle()));
+        String color = changes.string("avatarColor", user.getAvatarColor());
+        FieldErrors errors = new FieldErrors();
+        checkName(errors, name);
+        if (title.length() > TITLE_MAX) {
+            errors.add("title", "Keep the job title under " + TITLE_MAX + " characters.");
+        }
+        if (!AVATAR_COLORS.contains(color)) {
+            errors.add("avatarColor", "Choose a color.");
+        }
+        errors.throwIfAny();
+        user.setProfile(name, initialsOf(name), title, color);
+        live.userSaved(UserResponse.publicProfile(user)); // names and avatars everywhere update
+        return UserResponse.from(user);
+    }
+
     /** Sets a new temporary password. The person's open sessions are signed out. */
     @Transactional
     public void resetPassword(String userId, AccountRequests.PasswordReset request) {

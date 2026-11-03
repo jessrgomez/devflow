@@ -33,9 +33,12 @@ public class NotificationService {
     private final LiveUpdates live;
     private final ProjectRepository projects;
     private final ProjectService projectService;
+    private final com.devflow.settings.NotificationPreferencesRepository preferences;
 
     public NotificationService(NotificationRepository notifications, UserRepository users, CurrentUser currentUser,
-            TimeSource time, LiveUpdates live, ProjectRepository projects, ProjectService projectService) {
+            TimeSource time, LiveUpdates live, ProjectRepository projects, ProjectService projectService,
+            com.devflow.settings.NotificationPreferencesRepository preferences) {
+        this.preferences = preferences;
         this.notifications = notifications;
         this.users = users;
         this.currentUser = currentUser;
@@ -53,6 +56,10 @@ public class NotificationService {
     public boolean notify(String recipientId, String type, String projectId, String message, String target,
             String excerpt, NotificationSubject subject) {
         if (recipientId == null || recipientId.equals(currentUser.id()) || !canSee(recipientId, projectId)) {
+            return false;
+        }
+        // Settings > Notifications: they turned this kind off.
+        if (!preferences.findById(recipientId).map(found -> found.wants(type)).orElse(true)) {
             return false;
         }
         Notification notification = notifications.save(new Notification(Ids.newId("n"), recipientId, type,

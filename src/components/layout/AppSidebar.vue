@@ -11,6 +11,7 @@ import SidebarNavItem from './SidebarNavItem.vue'
 import { getModulesBySection } from '@/constants/modules.js'
 import { MEDIA_QUERIES, useMediaQuery } from '@/composables/useMediaQuery.js'
 import { useAuthStore } from '@/stores/authStore.js'
+import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 
 const props = defineProps({
   /** Drawer state; only has an effect on mobile widths. */
@@ -20,6 +21,13 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 
 const auth = useAuthStore()
+const workspace = useWorkspaceStore()
+// The workspace's own name (Settings > Workspace), when it isn't simply "DevFlow".
+const workspaceName = computed(() => {
+  const name = workspace.settings?.name
+  return name && name !== 'DevFlow' ? name : ''
+})
+if (!workspace.settings) workspace.loadSettings()
 
 // Links to modules the person can't open are left out; the router and the API check the same.
 const allowed = (module) => auth.canOpenModule(module)
@@ -55,7 +63,10 @@ watch(
           />
           <circle cx="22.5" cy="10" r="2.5" fill="#00BCB3" />
         </svg>
-        <span class="brand__name">DevFlow</span>
+        <span class="brand__text">
+          <span class="brand__name">DevFlow</span>
+          <span v-if="workspaceName" class="brand__workspace">{{ workspaceName }}</span>
+        </span>
       </RouterLink>
 
       <button
@@ -144,10 +155,27 @@ watch(
   height: 30px;
 }
 
+.brand__text {
+  display: grid;
+  min-width: 0;
+  line-height: 1.2;
+}
+
 .brand__name {
   font-size: var(--text-lg);
   font-weight: var(--weight-bold);
   letter-spacing: -0.01em;
+}
+
+/* The workspace's own name (Settings > Workspace), under the product name. */
+.brand__workspace {
+  max-width: 150px;
+  overflow: hidden;
+  color: var(--sidebar-text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sidebar__close {
@@ -206,7 +234,8 @@ watch(
     padding: 0;
   }
 
-  .brand__name {
+  .brand__name,
+  .brand__workspace {
     /* visually hidden, still read by screen readers */
     position: absolute;
     width: 1px;

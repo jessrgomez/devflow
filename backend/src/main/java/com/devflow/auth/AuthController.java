@@ -33,14 +33,17 @@ public class AuthController {
     private final SessionAuthenticationStrategy sessionStrategy;
     private final SecurityContextRepository securityContextRepository;
     private final TimeSource time;
+    private final com.devflow.settings.SettingsService settings;
 
-    public AuthController(AuthService auth, CurrentUser currentUser, SessionAuthenticationStrategy sessionStrategy,
+    public AuthController(com.devflow.settings.SettingsService settings, AuthService auth, CurrentUser currentUser,
+            SessionAuthenticationStrategy sessionStrategy,
             SecurityContextRepository securityContextRepository, TimeSource time) {
         this.auth = auth;
         this.currentUser = currentUser;
         this.sessionStrategy = sessionStrategy;
         this.securityContextRepository = securityContextRepository;
         this.time = time;
+        this.settings = settings;
     }
 
     /**
@@ -82,6 +85,8 @@ public class AuthController {
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
         securityContextRepository.saveContext(context, request, response);
+        // Signed out after this long without a request (Settings > Workspace; applies from the next sign-in).
+        request.getSession().setMaxInactiveInterval(settings.sessionTimeoutSeconds());
 
         issueCsrfCookie(request);
     }

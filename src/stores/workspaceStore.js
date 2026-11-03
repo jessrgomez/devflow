@@ -13,6 +13,7 @@ import {
   updateProjectMembers as apiUpdateProjectMembers,
 } from '@/services/projectService.js'
 import { fetchProjectPermissions, fetchProjects, fetchUsers } from '@/services/workspaceService.js'
+import { fetchWorkspace } from '@/services/settingsService.js'
 import { hasProjectPermission } from '@/utils/permissions.js'
 import { useAuthStore } from './authStore.js'
 import { useLiveStore } from './liveStore.js'
@@ -52,6 +53,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const projects = ref([])
   /** Your permissions per project, from the API: { projectId: [keys] }. */
   const permissionsByProject = ref({})
+  /** { name, sessionTimeoutMinutes } of the workspace (Settings > Workspace), or null until loaded. */
+  const settings = ref(null)
   const currentProjectId = ref(null)
   /** 'idle' | 'loading' | 'ready' | 'error' */
   const status = ref('idle')
@@ -155,6 +158,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return refreshWorkspace()
   }
 
+  /** The workspace's name and session timeout; failures keep what we have (it's only shown). */
+  async function loadSettings() {
+    try {
+      settings.value = await fetchWorkspace()
+    } catch {
+      // Keep the default name.
+    }
+  }
+
   async function refreshPermissions() {
     try {
       permissionsByProject.value = await fetchProjectPermissions()
@@ -169,6 +181,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       // Members and project roles may have changed, yours included.
       projects.value = upsertById(projects.value, event.data)
       refreshPermissions()
+    } else if (event.type === 'workspace.saved') {
+      settings.value = event.data
     } else if (event.type === 'user.saved') {
       // Live updates go to everyone, so they carry no email: keep the one we may already have.
       const known = users.value.find((user) => user.id === event.data.id)
@@ -231,6 +245,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     projects,
     projectsById,
     permissionsByProject,
+    settings,
+    loadSettings,
     can,
     refreshWorkspace,
     refreshAccess,
