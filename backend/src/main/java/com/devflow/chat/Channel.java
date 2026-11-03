@@ -1,12 +1,21 @@
 package com.devflow.chat;
 
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
-/** A project channel, shown as #name. Every project member can read and post in it. */
+/**
+ * A project channel, shown as #name. A public channel is open to every project member; a private
+ * one only to its members (channel_members), whatever their workspace role.
+ */
 @Entity
 @Table(name = "channels")
 public class Channel {
@@ -22,11 +31,20 @@ public class Channel {
 
     private String description;
 
+    @Column(name = "is_private")
+    private boolean privateChannel;
+
     @Column(name = "created_by_id")
     private String createdById;
 
     @Column(name = "created_at")
     private Instant createdAt;
+
+    /** Only used by private channels. */
+    @ElementCollection
+    @CollectionTable(name = "channel_members", joinColumns = @JoinColumn(name = "channel_id"))
+    @Column(name = "user_id")
+    private Set<String> memberIds = new LinkedHashSet<>();
 
     protected Channel() {
     }
@@ -38,6 +56,14 @@ public class Channel {
         this.description = description;
         this.createdById = createdById;
         this.createdAt = createdAt;
+    }
+
+    static Channel privateChannel(String id, String projectId, String name, String description, String createdById,
+            Instant createdAt, Collection<String> memberIds) {
+        Channel channel = new Channel(id, projectId, name, description, createdById, createdAt);
+        channel.privateChannel = true;
+        channel.memberIds.addAll(memberIds);
+        return channel;
     }
 
     public String getId() {
@@ -56,11 +82,30 @@ public class Channel {
         return description;
     }
 
+    public boolean isPrivate() {
+        return privateChannel;
+    }
+
     public String getCreatedById() {
         return createdById;
     }
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    /** The members of a private channel (empty for a public one). */
+    public Set<String> getMemberIds() {
+        return Set.copyOf(memberIds);
+    }
+
+    /** Public: everyone who can see the project. Private: its members only. */
+    public boolean isOpenTo(String userId) {
+        return !privateChannel || memberIds.contains(userId);
+    }
+
+    void setMemberIds(Collection<String> ids) {
+        memberIds.clear();
+        memberIds.addAll(ids);
     }
 }

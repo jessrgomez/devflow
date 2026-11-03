@@ -75,7 +75,13 @@ Same sidebar and pages; what each page puts first now follows your role in the s
   get a **Project members** section. Managers and a project's Project Manager or Team Lead now open Team &
   roles too, but only see **Project members** for the projects they manage. Developers, QA, UI/UX and viewers
   don't see it. Global user management stays admin-only (the API checks the same).
-- Next steps: private chat channels (4b), release approvals (4c), Settings (4d).
+- **Team Chat, private channels (step 4b):** a new channel is **public** (everyone on the project) or
+  **private** (only the people chosen; you're always in channels you create). A private channel shows a lock
+  and its member count; its members add people or leave from **Members**. Anyone else, admins and managers
+  included, doesn't see it at all: it isn't listed, a link to it reads as "no such channel", its messages
+  aren't sent to them live, only its members can be @mentioned in it, and it stays out of the activity feed.
+  Demo: `#leads` in the Customer Portal (Sofia and Daniel).
+- Next steps: release approvals (4c), Settings (4d).
 
 ## Role-based access, step 3: permissions per project
 

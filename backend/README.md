@@ -177,8 +177,9 @@ endpoints it maps to.
 | PATCH  | `/test-cases/{testCaseId}` | Changes any test case form field | `qaService.updateTestCase` |
 | POST   | `/test-cases/{testCaseId}/results` | Records a result and does the bug handoff; returns `{ result, bugTask }` | `qaService.recordTestResult` |
 | GET    | `/evidence/{evidenceId}/content` | Downloads an evidence file | evidence links |
-| GET    | `/projects/{projectId}/channels` | Channels with your `messageCount`, `lastMessageAt`, `unreadCount`, `unreadMentionCount` | `chatService.fetchProjectChat` |
-| POST   | `/projects/{projectId}/channels` | Creates a channel (`{ name, description }`) | `chatService.createChannel` |
+| GET    | `/projects/{projectId}/channels` | Channels you can see (public ones, and private ones you're in) with `isPrivate`, `memberIds` and your `messageCount`, `lastMessageAt`, `unreadCount`, `unreadMentionCount` | `chatService.fetchProjectChat` |
+| POST   | `/projects/{projectId}/channels` | Creates a channel (`{ name, description, isPrivate, memberIds }`; a private one starts with you and `memberIds`, who must be on the project) | `chatService.createChannel` |
+| PUT    | `/channels/{channelId}/members` | A private channel's members (`{ memberIds }`), changed by its members; leaving yourself out leaves it. A private channel you're not in answers **404** everywhere, admins included | `chatService.updateChannelMembers` |
 | GET    | `/projects/{projectId}/discussions` | Tasks that have messages, with the same counts, most recent first | `chatService.fetchProjectChat` |
 | GET    | `/channels/{channelId}/messages`, `/tasks/{taskId}/messages` | `{ messages, lastReadAt }` | `chatService.fetchConversation` |
 | POST   | `/channels/{channelId}/messages`, `/tasks/{taskId}/messages` | Posts `{ body }`; returns `{ message, notifiedUserIds }` | `chatService.postMessage` |
@@ -318,12 +319,14 @@ src/main/resources/
   db/migration/V4__account_lifecycle.sql  deactivated_at, deleted_at (soft removal) on users; audit_log
   db/migration/V5__bug_tracking.sql    bug_details, bug_attachments(+files), bug_events; existing bugs join the workflow
   db/migration/V6__project_roles.sql   project_members.project_role (nullable: existing members keep their rights)
+  db/migration/V7__private_channels.sql channels.is_private and channel_members (existing channels stay public)
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links
   db/demo/V4_1__demo_former_staff.sql  Two deactivated demo people: one eligible for removal, one not yet
   db/demo/V5_1__demo_bug_details.sql   Steps, results and environments for the demo bugs; WEB-131 triaged
   db/demo/V6_1__demo_project_roles.sql Project roles for the demo people, from their job titles
+  db/demo/V7_1__demo_private_channel.sql #leads in the Customer Portal, private to Sofia and Daniel
 ```
 
 Each feature has an entity per table, a Spring Data repository, a service holding the rules (transactions,

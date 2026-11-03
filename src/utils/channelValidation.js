@@ -48,6 +48,16 @@ export function validateChannelForm(values, { existingNames = [] } = {}) {
   return errors
 }
 
+/**
+ * values: { name, description, isPrivate?, memberIds? }. A private channel is sent with the chosen
+ * members (the API adds its creator); a public one is open to the whole project.
+ */
 export function toChannelPayload(values) {
-  return { name: values.name.trim(), description: values.description.trim() }
+  const payload = { name: values.name.trim(), description: values.description.trim() }
+  return values.isPrivate ? { ...payload, isPrivate: true, memberIds: [...(values.memberIds ?? [])] } : payload
+}
+
+/** Who sees a channel: everyone on the project for a public one, its members for a private one. */
+export function canSeeChannel(channel, userId) {
+  return !channel.isPrivate || (channel.memberIds ?? []).includes(userId)
 }
