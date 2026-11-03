@@ -76,7 +76,7 @@ Everyone signs in with their email and password. Passwords are stored only as sa
 | Role    | Can do |
 | ------- | ------ |
 | admin   | Everything below, plus add people, change roles, deactivate, reset passwords |
-| manager | Create and edit projects (name, color, members); see and work in every project |
+| manager | Create projects; run the projects they're members of (name, color, members, the leads' permissions), only those |
 | member  | See and work in the projects they're a member of; their **project role** there decides the details |
 | viewer  | See the projects they're a member of, change nothing (except marking their own notifications and conversations read) |
 

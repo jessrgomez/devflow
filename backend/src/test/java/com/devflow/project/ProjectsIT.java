@@ -20,7 +20,7 @@ class ProjectsIT extends ApiIntegrationTest {
                 .andExpect(jsonPath("$.id").value("p-bil"))
                 .andExpect(jsonPath("$.name").value("Billing"))
                 .andExpect(jsonPath("$.description").value("Invoices"))
-                .andExpect(jsonPath("$.memberIds", contains("u-2", "u-1")));
+                .andExpect(jsonPath("$.memberIds", contains("u-4", "u-2", "u-1"))); // the manager joins it
 
         getJson("/api/projects").andExpect(jsonPath("$[*].key", hasItem("BIL")));
         getJson("/api/projects/stats")
@@ -29,7 +29,7 @@ class ProjectsIT extends ApiIntegrationTest {
 
     @Test
     void rejectsInvalidProjectsWithTheFormsMessages() throws Exception {
-        actAs(MANAGER);
+        actAs(ADMIN); // admins don't join the projects they create, so an empty team is refused
         postJson("/api/projects", """
                 {"name": "customer portal", "key": "WEB", "description": "", "color": "red", "memberIds": []}""")
                 .andExpect(status().isBadRequest())
@@ -48,7 +48,7 @@ class ProjectsIT extends ApiIntegrationTest {
 
     @Test
     void updatesFieldsAndMemberOrderButNotTheKey() throws Exception {
-        actAs(MANAGER);
+        actAs(ADMIN);
         patchJson("/api/projects/p-pay", """
                 {"name": "Payments Platform", "key": "PAY", "memberIds": ["u-5", "u-3", "u-2", "u-1"]}""")
                 .andExpect(status().isOk())

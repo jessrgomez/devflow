@@ -14,12 +14,13 @@ public enum Permission {
     CREATE_PROJECTS("projects.create"),
 
     /**
-     * Change any project and its members (projects.update and projects.manage_members in every
-     * project), including adding, changing or removing its Project Manager.
+     * Run the projects you can see: projects.update, projects.manage_members and the leads'
+     * permissions there, including adding, changing or removing a Project Manager. Admins see every
+     * project; managers only those they're members of.
      */
-    MANAGE_ALL_PROJECTS("projects.manage_all"),
+    MANAGE_PROJECTS("projects.manage"),
 
-    /** See and work in every project, member or not (still within the project permissions). */
+    /** See and work in every project, member or not (admins; still within the project permissions). */
     WORK_IN_ANY_PROJECT("projects.work_in_any"),
 
     /** See and work in the projects the person is a member of. */

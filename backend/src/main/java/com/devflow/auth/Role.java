@@ -2,7 +2,7 @@ package com.devflow.auth;
 
 import static com.devflow.auth.Permission.CREATE_PROJECTS;
 import static com.devflow.auth.Permission.DEACTIVATE_USERS;
-import static com.devflow.auth.Permission.MANAGE_ALL_PROJECTS;
+import static com.devflow.auth.Permission.MANAGE_PROJECTS;
 import static com.devflow.auth.Permission.MANAGE_USERS;
 import static com.devflow.auth.Permission.REMOVE_USERS;
 import static com.devflow.auth.Permission.RESTORE_USERS;
@@ -19,8 +19,8 @@ import java.util.Set;
 /**
  * Workspace roles, stored in users.role as the lowercase value.
  *
- *   admin    everything a manager can do, plus managing people and their workspace roles
- *   manager  creates and edits projects and their members; works in every project
+ *   admin    sees and runs every project, and manages people and their workspace roles
+ *   manager  creates projects, and runs the projects they're members of (only those)
  *   member   works in the projects they're a member of
  *   viewer   read-only, in the projects they're a member of
  *
@@ -29,9 +29,9 @@ import java.util.Set;
  */
 public enum Role {
 
-    ADMIN("admin", EnumSet.of(CREATE_PROJECTS, MANAGE_ALL_PROJECTS, WORK_IN_ANY_PROJECT, WORK_IN_OWN_PROJECTS,
+    ADMIN("admin", EnumSet.of(CREATE_PROJECTS, MANAGE_PROJECTS, WORK_IN_ANY_PROJECT, WORK_IN_OWN_PROJECTS,
             VIEW_USERS, MANAGE_USERS, DEACTIVATE_USERS, REMOVE_USERS, RESTORE_USERS)),
-    MANAGER("manager", EnumSet.of(CREATE_PROJECTS, MANAGE_ALL_PROJECTS, WORK_IN_ANY_PROJECT, WORK_IN_OWN_PROJECTS)),
+    MANAGER("manager", EnumSet.of(CREATE_PROJECTS, MANAGE_PROJECTS, WORK_IN_OWN_PROJECTS)),
     MEMBER("member", EnumSet.of(WORK_IN_OWN_PROJECTS)),
     VIEWER("viewer", EnumSet.noneOf(Permission.class));
 

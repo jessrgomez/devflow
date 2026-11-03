@@ -195,9 +195,16 @@
       ]
     },
     {
-      "note": "managers work in every project",
+      "note": "managers only see the projects they are members of",
       "role": "manager",
       "member": false,
+      "projectRole": null,
+      "permissions": []
+    },
+    {
+      "note": "a manager runs the projects they are on, without a project role",
+      "role": "manager",
+      "member": true,
       "projectRole": null,
       "permissions": [
         "bugs.assign",
