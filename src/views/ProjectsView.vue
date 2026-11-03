@@ -147,7 +147,7 @@ async function saveProject(values) {
       :open="membersDialog.open"
       :project="membersProject"
       :users-by-id="workspace.usersById"
-      :people="workspace.people"
+      :people="workspace.activePeople"
       :current-user-id="workspace.currentUser?.id"
       :can-manage="perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEMBERS, membersProject)"
       :can-manage-project-manager="perms.can(PERMISSIONS.MANAGE_ALL_PROJECTS)"

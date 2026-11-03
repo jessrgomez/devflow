@@ -144,7 +144,9 @@ class BugWorkflowTest {
 
         Actor testerWhoCantVerify = restricted("u-2", with(VERIFY_BUGS, RUN_QA), VERIFY_BUGS);
         assertThat(BugWorkflow.available(testerWhoCantVerify, bug(BugMeta.READY_FOR_QA), NOW))
-                .containsExactly("fail_qa");
+                .as("QA is off for them, so failing the fix is too").isEmpty();
+        assertThat(BugWorkflow.available(REPORTER, bug(BugMeta.READY_FOR_QA), NOW))
+                .as("a developer who isn't its assignee doesn't fail a fix").isEmpty();
         Actor cantReopen = restricted("u-3", WORKER, REOPEN_BUGS);
         assertThat(BugWorkflow.available(cantReopen, bug(BugMeta.VERIFIED), NOW)).isEmpty();
     }

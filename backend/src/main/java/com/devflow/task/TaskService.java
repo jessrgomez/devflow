@@ -3,7 +3,9 @@ package com.devflow.task;
 import com.devflow.activity.ActivityService;
 import com.devflow.auth.AccessPolicy;
 import com.devflow.auth.ProjectPermission;
+import com.devflow.activity.Activity;
 import com.devflow.common.CurrentUser;
+import com.devflow.common.ForbiddenException;
 import com.devflow.common.Ids;
 import com.devflow.common.NotFoundException;
 import com.devflow.common.PatchBody;
@@ -20,7 +22,10 @@ import com.devflow.release.ReleaseRepository;
 import com.devflow.user.User;
 import com.devflow.user.UserRepository;
 import java.time.LocalDate;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -36,6 +41,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class TaskService {
 
     /** Shown when someone without tasks.assign assigns work to another person (also used by the QA handoff). */
+    /** New stories and tasks start before review and QA. */
+    static final Set<String> NEW_TASK_STATUSES = Set.of(TaskMeta.TODO, "in_progress");
+
     public static final String ASSIGN_MESSAGE = "Only the project’s Project Manager, Team Lead or Tech Lead can assign work to someone else. You can assign it to yourself.";
 
     private final TaskRepository tasks;
@@ -125,6 +133,10 @@ public class TaskService {
         if (TaskMeta.BUG.equals(values.type()) && !TaskMeta.TODO.equals(values.status())) {
             throw ValidationException.of("status", "New bugs start in To do (Open) and move through the bug workflow.");
         }
+        if (!NEW_TASK_STATUSES.contains(values.status())) {
+            throw ValidationException.of("status",
+                    "New tasks start in To do or In progress, then go through review and QA.");
+        }
         checkAssignee(values.assigneeId(), null);
         checkAssignment(project, values.type(), values.assigneeId(), null);
 
@@ -165,6 +177,7 @@ public class TaskService {
             requireUpdate(project, values.type());
         }
         checkBugWorkflow(task, values);
+        checkTaskWorkflow(project, task, values.status());
         String releaseId = Text.trimToNull(changes.string("releaseId", task.getReleaseId()));
         if (!Objects.equals(releaseId, task.getReleaseId())) {
             checkReleaseChange(task, releaseId);
@@ -237,6 +250,47 @@ public class TaskService {
         }
     }
 
+    /** A task's status follows the development flow (TaskWorkflow); bugs have their own. */
+    private void checkTaskWorkflow(Project project, Task task, String status) {
+        if (TaskMeta.BUG.equals(task.getType()) || task.getStatus().equals(status)) {
+            return;
+        }
+        String denial = TaskWorkflow.denial(status, new TaskWorkflow.Actor(currentUser.id(), access.accessIn(project)),
+                stateFromHistory(task));
+        if (denial != null) {
+            throw new ForbiddenException(denial);
+        }
+    }
+
+    /**
+     * Who sent the task to review (its implementers) and who passed its review, from the forward
+     * moves in its history: a move back (changes requested, QA failed) makes nobody an implementer.
+     */
+    private TaskWorkflow.TaskState stateFromHistory(Task task) {
+        Map<String, String> statusByLabel = new HashMap<>();
+        TaskMeta.STATUS_LABELS.forEach((key, label) -> statusByLabel.put("to " + label, key));
+        Set<String> implementers = new HashSet<>();
+        Set<String> reviewers = new HashSet<>();
+        String previous = null;
+        for (Activity move : activity.statusMoves(task.getProjectId(), task.getKey())) {
+            String to = "completed".equals(move.getType()) ? TaskMeta.DONE : statusByLabel.get(move.getDetail());
+            if (to == null) {
+                continue;
+            }
+            boolean forward = previous == null
+                    || TaskWorkflow.ORDER.indexOf(to) == TaskWorkflow.ORDER.indexOf(previous) + 1;
+            if (forward && move.getActorId() != null) {
+                if ("in_review".equals(to)) {
+                    implementers.add(move.getActorId());
+                } else if ("qa".equals(to)) {
+                    reviewers.add(move.getActorId());
+                }
+            }
+            previous = to;
+        }
+        return new TaskWorkflow.TaskState(task.getStatus(), task.getAssigneeId(), implementers, reviewers);
+    }
+
     /** Editing a task needs tasks.update, editing a bug bugs.update. */
     private void requireUpdate(Project project, String type) {
         if (TaskMeta.BUG.equals(type)) {
@@ -264,13 +318,25 @@ public class TaskService {
                 bug ? ProjectPermission.UPDATE_BUGS : ProjectPermission.UPDATE_TASKS, ASSIGN_MESSAGE);
     }
 
-    /** Removed people can't be given tasks; a task they already have keeps its assignee (history). */
+    /**
+     * Deactivated and removed people, and viewers, can't be given work (whatever their project role:
+     * the account comes first); a task they already have keeps its assignee (history).
+     */
     private void checkAssignee(String assigneeId, String currentAssigneeId) {
         if (assigneeId == null || assigneeId.equals(currentAssigneeId)) {
             return;
         }
-        if (users.findById(assigneeId).map(User::isRemoved).orElse(false)) {
+        User assignee = users.findById(assigneeId).orElse(null);
+        if (assignee == null || assignee.isRemoved()) {
             throw ValidationException.of("assigneeId", "Choose someone on this project.");
+        }
+        if (!assignee.isActive()) {
+            throw ValidationException.of("assigneeId", assignee.getName()
+                    + "’s account is deactivated, so they can’t take new work. Choose someone else.");
+        }
+        if (!com.devflow.auth.ProjectPermissions.works(assignee.getRole(), true)) {
+            throw ValidationException.of("assigneeId", assignee.getName() + "’s workspace role (" + assignee.getRole().value()
+                    + ") is read-only, so they can’t take work. Choose someone else.");
         }
     }
 

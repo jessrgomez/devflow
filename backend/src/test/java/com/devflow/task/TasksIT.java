@@ -67,16 +67,20 @@ class TasksIT extends ApiIntegrationTest {
 
     @Test
     void patchingChangesOnlyTheFieldsSent() throws Exception {
-        patchJson("/api/tasks/t-142", "{\"status\": \"qa\"}")
+        patchJson("/api/tasks/t-142", "{\"status\": \"in_review\"}")
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("qa"))
+                .andExpect(jsonPath("$.status").value("in_review"))
                 .andExpect(jsonPath("$.title").value("Build responsive invoice history table"))
                 .andExpect(jsonPath("$.assigneeId").value("u-1"));
         getJson("/api/projects/p-web/activity?limit=1")
                 .andExpect(jsonPath("$[0].type").value("status_change"))
-                .andExpect(jsonPath("$[0].detail").value("to In QA"));
+                .andExpect(jsonPath("$[0].detail").value("to In review"));
 
+        actAs(ADMIN); // Tech Lead: passes the review
+        patchJson("/api/tasks/t-142", "{\"status\": \"qa\"}").andExpect(status().isOk());
+        actAs("u-2"); // QA Engineer: passes QA
         patchJson("/api/tasks/t-142", "{\"status\": \"done\"}").andExpect(status().isOk());
+        actAs(MEMBER);
         getJson("/api/projects/p-web/activity?limit=1")
                 .andExpect(jsonPath("$[0].type").value("completed"))
                 .andExpect(jsonPath("$[0].detail").doesNotExist());

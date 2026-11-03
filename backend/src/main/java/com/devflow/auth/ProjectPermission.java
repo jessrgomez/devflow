@@ -17,7 +17,6 @@ import java.util.Set;
  * Documented for later, not implemented:
  *   releases.approve_technical, releases.approve_qa, releases.approve_business (release approvals)
  *   settings.manage_project (project settings)
- *   qa.verify (verifying a fix is bugs.verify; a separate key comes with test-run sign-off)
  */
 public enum ProjectPermission {
 
@@ -36,6 +35,8 @@ public enum ProjectPermission {
     UPDATE_TASKS("tasks.update", "Edit tasks"),
     /** Give a task to someone else, or take it from them (anyone can take work themselves). */
     ASSIGN_TASKS("tasks.assign", "Assign tasks"),
+    /** Pass a task's technical review (In review -> In QA), never for work of your own. */
+    REVIEW_TASKS("tasks.review", "Review tasks"),
 
     // ---------- Bugs ----------
     /** Report bugs. */
@@ -58,6 +59,8 @@ public enum ProjectPermission {
     CREATE_TESTS("qa.create", "Write test cases"),
     /** Record test results (and hand failures over as bugs). */
     RUN_QA("qa.execute", "Run tests"),
+    /** Pass a task's QA (In QA -> Done), never for work of your own. Fixes are verified with bugs.verify. */
+    VERIFY_TASKS("qa.verify", "Pass QA on tasks"),
 
     // ---------- Chat ----------
     /** Post in the project's channels and ticket discussions. */

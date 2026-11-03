@@ -278,6 +278,10 @@ public class ProjectService {
             User user = userId == null ? null : known.get(userId);
             if (user == null || (user.isRemoved() && !currentMemberIds.contains(userId))) {
                 errors.add("members." + i + ".userId", "Choose people from this workspace.");
+            } else if (!user.isActive() && !currentMemberIds.contains(userId)) {
+                // Members who were deactivated stay (and keep their role) for when they come back.
+                errors.add("members." + i + ".userId", user.getName()
+                        + "’s account is deactivated. Reactivate it before adding them to a project.");
             } else if (!seen.add(userId)) {
                 errors.add("members." + i + ".userId", user.getName() + " is listed twice.");
             }

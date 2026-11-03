@@ -67,9 +67,11 @@ watch(project, (current) => {
 }, { immediate: true })
 
 const members = computed(() => workspace.membersOf(project.value))
+// Deactivated people can't be mentioned or added to a channel (the API refuses them too).
+const activeMembers = computed(() => workspace.activeMembersOf(project.value))
 // In a private channel only its members can be mentioned (the API ignores anyone else).
 const mentionableMembers = computed(() =>
-  members.value.filter(
+  activeMembers.value.filter(
     (user) =>
       user.id !== currentUserId.value && (!activeChannel.value?.isPrivate || activeChannel.value.memberIds.includes(user.id)),
   ),
@@ -531,7 +533,7 @@ function dropChannel(channelId) {
         :open="channelDialog.open"
         :project-name="project.name"
         :existing-names="channelNames"
-        :members="members"
+        :members="activeMembers"
         :current-user-id="currentUserId"
         :submit="submitChannel"
         @close="channelDialog.open = false"

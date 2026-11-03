@@ -114,6 +114,7 @@
         "projects.view",
         "qa.create",
         "qa.execute",
+        "qa.verify",
         "tasks.create",
         "tasks.update"
       ]
@@ -159,8 +160,10 @@
         "projects.view",
         "qa.create",
         "qa.execute",
+        "qa.verify",
         "tasks.assign",
         "tasks.create",
+        "tasks.review",
         "tasks.update"
       ]
     },
@@ -182,10 +185,12 @@
         "projects.view",
         "qa.create",
         "qa.execute",
+        "qa.verify",
         "releases.deploy",
         "releases.manage",
         "tasks.assign",
         "tasks.create",
+        "tasks.review",
         "tasks.update"
       ]
     },
@@ -216,7 +221,7 @@
       ]
     },
     {
-      "note": "admins work in every project, but never verify without a role for it",
+      "note": "admins work in every project, but never verify or review without a role for it",
       "role": "admin",
       "member": false,
       "projectRole": null,
@@ -268,7 +273,7 @@
       ]
     },
     {
-      "note": "an admin who is the Tech Lead verifies",
+      "note": "an admin who is the Tech Lead verifies and reviews",
       "role": "admin",
       "member": true,
       "projectRole": "tech_lead",
@@ -287,10 +292,12 @@
         "projects.view",
         "qa.create",
         "qa.execute",
+        "qa.verify",
         "releases.deploy",
         "releases.manage",
         "tasks.assign",
         "tasks.create",
+        "tasks.review",
         "tasks.update"
       ]
     },

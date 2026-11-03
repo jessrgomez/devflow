@@ -159,10 +159,10 @@ public class ChatService {
         }
 
         Map<String, User> membersById = users.findAllByIdAsMap(project.getMemberIds());
-        // Removed people stay on old messages but can't be mentioned (or notified) any more.
+        // Deactivated and removed people stay on old messages but can't be mentioned (or notified) any more.
         // In a private channel, only its members can be mentioned: nobody else is told what it says.
         List<User> members = project.getMemberIds().stream().map(membersById::get)
-                .filter(member -> member != null && !member.isRemoved())
+                .filter(member -> member != null && member.isActive() && !member.isRemoved())
                 .filter(member -> info.channel() == null || info.channel().isOpenTo(member.getId()))
                 .toList();
         List<String> mentionIds = Mentions.find(body, members, User::getName).stream().map(User::getId).toList();
@@ -224,7 +224,7 @@ public class ChatService {
         Set<String> members = new LinkedHashSet<>();
         if (isPrivate) {
             members.add(currentUser.id());
-            members.addAll(validMembers(project, memberIds, errors));
+            members.addAll(validMembers(project, memberIds, Set.of(), errors));
         }
         errors.throwIfAny();
 
@@ -259,7 +259,7 @@ public class ChatService {
             throw ValidationException.of("memberIds", "Public channels are open to everyone on the project.");
         }
         FieldErrors errors = new FieldErrors();
-        Set<String> members = validMembers(project, memberIds, errors);
+        Set<String> members = validMembers(project, memberIds, channel.getMemberIds(), errors);
         Set<String> withoutMe = new LinkedHashSet<>(channel.getMemberIds());
         withoutMe.remove(currentUser.id());
         boolean onlyLeaving = members.equals(withoutMe) && !members.isEmpty();
@@ -298,14 +298,21 @@ public class ChatService {
                 .collect(Collectors.joining(", "));
     }
 
-    /** The chosen people, if each is on the project (and not removed); an error on memberIds otherwise. */
-    private Set<String> validMembers(Project project, List<String> memberIds, FieldErrors errors) {
+    /**
+     * The chosen people, if each is on the project (and not removed); an error on memberIds otherwise.
+     * Deactivated accounts can't be added ({@code already}: who is in the channel now, who may stay).
+     */
+    private Set<String> validMembers(Project project, List<String> memberIds, Set<String> already, FieldErrors errors) {
         Set<String> chosen = new LinkedHashSet<>(memberIds == null ? List.of() : memberIds);
         Map<String, User> accounts = users.findAllByIdAsMap(List.copyOf(chosen));
         boolean allOnProject = chosen.stream().allMatch(id -> project.getMemberIds().contains(id)
                 && accounts.containsKey(id) && !accounts.get(id).isRemoved());
         if (!allOnProject) {
             errors.add("memberIds", "Choose people on this project.");
+        } else {
+            chosen.stream().filter(id -> !already.contains(id) && !accounts.get(id).isActive()).findFirst()
+                    .ifPresent(id -> errors.add("memberIds", accounts.get(id).getName()
+                            + "’s account is deactivated, so they can’t be added."));
         }
         return chosen;
     }

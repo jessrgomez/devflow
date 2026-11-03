@@ -29,6 +29,7 @@ export const PROJECT_PERMISSIONS = {
   CREATE_TASKS: 'tasks.create',
   UPDATE_TASKS: 'tasks.update',
   ASSIGN_TASKS: 'tasks.assign',
+  REVIEW_TASKS: 'tasks.review',
   CREATE_BUGS: 'bugs.create',
   UPDATE_BUGS: 'bugs.update',
   ASSIGN_BUGS: 'bugs.assign',
@@ -38,6 +39,7 @@ export const PROJECT_PERMISSIONS = {
   REOPEN_BUGS: 'bugs.reopen',
   CREATE_TESTS: 'qa.create',
   RUN_QA: 'qa.execute',
+  VERIFY_TASKS: 'qa.verify',
   CHAT: 'chat.send',
   MANAGE_CHANNELS: 'chat.manage_channels',
   MANAGE_RELEASES: 'releases.manage',
@@ -62,6 +64,7 @@ export const RESTRICTABLE_PERMISSIONS = [
       { key: 'tasks.create', label: 'Create tasks' },
       { key: 'tasks.update', label: 'Edit tasks' },
       { key: 'tasks.assign', label: 'Assign tasks' },
+      { key: 'tasks.review', label: 'Review tasks' },
     ],
   },
   {
@@ -81,6 +84,7 @@ export const RESTRICTABLE_PERMISSIONS = [
     items: [
       { key: 'qa.create', label: 'Write test cases' },
       { key: 'qa.execute', label: 'Run tests' },
+      { key: 'qa.verify', label: 'Pass QA on tasks' },
     ],
   },
   {

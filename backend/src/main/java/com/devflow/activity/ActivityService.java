@@ -18,6 +18,11 @@ public class ActivityService {
     private final CurrentUser currentUser;
     private final TimeSource time;
 
+    /** A task's status moves, oldest first (see TaskService for how they're read). */
+    public List<Activity> statusMoves(String projectId, String taskKey) {
+        return activity.findStatusMoves(projectId, taskKey);
+    }
+
     public ActivityService(ActivityRepository activity, CurrentUser currentUser, TimeSource time) {
         this.activity = activity;
         this.currentUser = currentUser;

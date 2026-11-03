@@ -53,6 +53,46 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
+## Workflows with RBAC (Phase 8)
+
+The existing workflows, with who may take each step. No status was added: tasks keep To do, In progress,
+In review, In QA and Done, and bugs keep their workflow.
+
+- **Development flow** (stories and tasks, `task/TaskWorkflow.java`, mirrored in `src/utils/taskWorkflow.js`):
+
+  | Step | Move | Who |
+  |---|---|---|
+  | PM / BA creates the requirement | new task in To do (or In progress) | `tasks.create`; new tasks can't start further on |
+  | Lead assigns work | assignee | `tasks.assign` (anyone can take work themselves) |
+  | Developer implements | To do → In progress → In review | the assignee, anyone picking up unassigned work, or a lead |
+  | Technical review | In review → In QA | `tasks.review`: the Team Lead or Tech Lead, **not** whoever sent it to review |
+  | QA testing | In QA → Done | `qa.verify`: QA Engineers, Team Lead, Tech Lead, **not** the implementer or the reviewer who passed it |
+  | Changes / QA failed | back to an earlier status | the stage's reviewer or QA, the assignee, or a lead; reopening Done: QA or a lead |
+  | Release approvals, deployment | the release's own steps | `releases.deploy` (approvals come with step 4c) |
+
+  - Forward moves go one step at a time, so review and QA can't be skipped.
+  - No workspace role grants `tasks.review` or `qa.verify`: an admin approves only as the project's lead.
+  - The board and the task panel only offer the moves allowed, and say whom the task is waiting for. A move
+    that isn't allowed is explained without calling the API, and the API refuses it anyway (403).
+  - The history decides who worked on a task. Only forward moves count, so requesting changes or failing QA
+    doesn't stop a reviewer or tester from approving later.
+- **Bug fixing flow** (unchanged `BugWorkflow`):
+  1. QA or a developer reports.
+  2. A lead triages or assigns.
+  3. The assignee fixes it and sends it to QA.
+  4. QA verifies (never the fixer). A pass makes it verified, then closed.
+
+  **Fail:** a fix now goes back to development by QA (`bugs.verify`) or by its own assignee, not by any
+  other developer.
+- **Account management:**
+  - The lifecycle is unchanged: active → deactivated → removable after 30 days → admin-confirmed soft removal
+    → optional restore.
+  - Project roles don't bypass account restrictions: deactivated and removed accounts, and viewers whatever
+    their project role, aren't offered and can't be given new work.
+  - Deactivated and removed accounts also can't be added to a project or private channel, or be
+    @mentioned.
+  - What they already have (assignments, memberships, roles) stays for when they come back.
+
 ## Backend authorization (Phase 7)
 
 The API enforces everything the screens show, whatever a client sends. See **Authorization** in
@@ -115,7 +155,8 @@ project.
   | `tasks.create`, `tasks.update`, `bugs.create`, `bugs.update`, `bugs.reopen` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
   | `chat.send`, `chat.manage_channels` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
   | `tasks.assign`, `bugs.assign`, `bugs.triage`, `bugs.close` | ✓ | ✓ | ✓ | | | | | ✓ |
-  | `bugs.verify` | | ✓ | ✓ | | | ✓ | | only with one of those roles |
+  | `bugs.verify`, `qa.verify` | | ✓ | ✓ | | | ✓ | | only with one of those roles |
+  | `tasks.review` (Phase 8) | | ✓ | ✓ | | | | | only with one of those roles |
   | `qa.create`, `qa.execute` | | ✓ | ✓ | | | ✓ | ✓ | ✓ |
   | `releases.manage` (plan releases) | ✓ | | ✓ | | | | | ✓ |
   | `releases.deploy` (record deployments) | | | ✓ | | | | | ✓ |
@@ -125,8 +166,7 @@ project.
   Viewers only get `projects.view`. Seeing a project means seeing all of its modules, so there are no separate
   `tasks.view`, `bugs.view`, `qa.view`, `chat.view` or `releases.view` keys. Documented for later and not
   built yet: `releases.approve_technical`, `releases.approve_qa` and `releases.approve_business` (step 4c),
-  `settings.manage_system` and `settings.manage_project` (step 4d), and `qa.verify` (fix verification is
-  `bugs.verify`).
+  `settings.manage_system` and `settings.manage_project` (step 4d).
 - **How effective permissions are worked out** (`auth/ProjectPermissions.java`):
   1. the workspace role
   2. membership

@@ -91,10 +91,10 @@ const memberAssigneeOptions = computed(() => {
   if (currentAssigneeId && !ids.includes(currentAssigneeId)) ids.push(currentAssigneeId)
   return ids
     .map((id) => props.usersById[id])
-    .filter((user) => user && (!user.removed || user.id === currentAssigneeId))
+    .filter((user) => user && ((!user.removed && user.active !== false && user.role !== 'viewer') || user.id === currentAssigneeId))
     .map((user) => ({
       value: user.id,
-      label: user.removed ? `${user.name} (removed)` : user.name,
+      label: user.removed ? `${user.name} (removed)` : user.active === false ? `${user.name} (deactivated)` : user.name,
     }))
 })
 
