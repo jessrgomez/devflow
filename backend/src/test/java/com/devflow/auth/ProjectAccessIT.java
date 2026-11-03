@@ -36,8 +36,8 @@ class ProjectAccessIT extends ApiIntegrationTest {
 
         actAs(ADMIN);
         getJson("/api/projects").andExpect(jsonPath("$[*].id", containsInAnyOrder("p-web", "p-pay", "p-fld")));
-        actAs(MANAGER); // Sofia isn't on Payments API, but managers see every project
-        getJson("/api/projects").andExpect(jsonPath("$[*].id", hasItem("p-pay")));
+        actAs(MANAGER); // Sofia isn't on Payments API: managers see only their projects
+        getJson("/api/projects").andExpect(jsonPath("$[*].id", containsInAnyOrder("p-web", "p-fld")));
     }
 
     @Test

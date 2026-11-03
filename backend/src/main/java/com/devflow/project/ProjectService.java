@@ -143,9 +143,13 @@ public class ProjectService {
     @Transactional
     public ProjectResponse create(ProjectRequest request) {
         access.requireCreateProjects();
+        List<String> memberIds = new ArrayList<>(distinct(request.memberIds()));
+        if (!access.seesEveryProject() && !memberIds.contains(currentUser.id())) {
+            memberIds.add(0, currentUser.id()); // a manager runs the projects they're on: they join what they create
+        }
         ProjectValidator.Values values = new ProjectValidator.Values(Text.trim(request.name()),
                 Objects.requireNonNullElse(request.key(), ""), Text.trim(request.description()), request.color(),
-                distinct(request.memberIds()));
+                memberIds);
         validate(values, true, List.of(), null);
 
         Project project = new Project("p-" + values.key().toLowerCase(Locale.ROOT), values.key());
@@ -205,7 +209,7 @@ public class ProjectService {
             throw new ForbiddenException(
                     "You can’t change your own project role. Ask a manager, an admin or another lead.");
         }
-        if (!access.canManageAllProjects() && touchesProjectManager(rolesBefore, rolesAfter)) {
+        if (!access.canManageProjects() && touchesProjectManager(rolesBefore, rolesAfter)) {
             throw new ForbiddenException("Only managers and admins can add, change or remove a Project Manager.");
         }
         checkRestrictionChanges(before, after, rolesBefore);
@@ -237,8 +241,8 @@ public class ProjectService {
             }
             User account = accounts.get(member.userId());
             boolean protectedMember = manager.equals(member.projectRole()) || manager.equals(rolesBefore.get(member.userId()))
-                    || (account != null && account.getRole().has(Permission.MANAGE_ALL_PROJECTS));
-            if (protectedMember && !access.canManageAllProjects()) {
+                    || (account != null && account.getRole().has(Permission.MANAGE_PROJECTS));
+            if (protectedMember && !access.canManageProjects()) {
                 throw new ForbiddenException(
                         "Only managers and admins can restrict a Project Manager, a manager or an admin.");
             }

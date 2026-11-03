@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
  * Who may see and change what. Called by the services before every read of a project's data
  * and every change, so the rules hold no matter which client calls the API.
  *
- *   - Seeing a project: admins and managers see every project; everyone else (viewers too) sees
+ *   - Seeing a project: admins see every project; everyone else (managers and viewers too) sees
  *     the projects they're members of. Records of other projects are refused (403) and left out of
  *     lists, search and live updates.
  *   - Doing something in a project: the effective permissions ProjectPermissions calculates for
@@ -94,7 +94,7 @@ public class AccessPolicy {
 
     // ---------- Seeing projects ----------
 
-    /** Admins and managers see every project. */
+    /** Admins see every project; everyone else the projects they're members of. */
     public boolean seesEveryProject() {
         return currentUser.can(Permission.WORK_IN_ANY_PROJECT);
     }
@@ -150,9 +150,9 @@ public class AccessPolicy {
         requireWorkspace(Permission.CREATE_PROJECTS, "Only managers and admins can create or change projects.");
     }
 
-    /** Managers and admins: any project, its members and its Project Manager. */
-    public boolean canManageAllProjects() {
-        return currentUser.can(Permission.MANAGE_ALL_PROJECTS);
+    /** Managers and admins: run their projects, including their Project Manager and restrictions. */
+    public boolean canManageProjects() {
+        return currentUser.can(Permission.MANAGE_PROJECTS);
     }
 
     /**

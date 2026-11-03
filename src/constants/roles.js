@@ -7,7 +7,7 @@
 /** Workspace permission strings sent by GET /api/auth/session (backend: auth/Permission.java). */
 export const PERMISSIONS = {
   CREATE_PROJECTS: 'projects.create',
-  MANAGE_ALL_PROJECTS: 'projects.manage_all',
+  MANAGE_PROJECTS: 'projects.manage',
   WORK_IN_ANY_PROJECT: 'projects.work_in_any',
   WORK_IN_OWN_PROJECTS: 'projects.work_in_own',
   VIEW_USERS: 'users.view',
@@ -117,13 +117,13 @@ export const ROLES = [
     key: 'admin',
     label: 'Admin',
     tone: 'violet',
-    description: 'Everything a manager can do, plus adding people, changing roles and resetting passwords.',
+    description: 'Sees and runs every project, and adds people, changes roles and resets passwords.',
   },
   {
     key: 'manager',
     label: 'Manager',
     tone: 'blue',
-    description: 'Creates and edits projects and their teams, and sees and works in every project.',
+    description: 'Creates projects and runs the projects they’re a member of, with their teams.',
   },
   {
     key: 'member',

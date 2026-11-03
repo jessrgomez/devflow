@@ -36,6 +36,7 @@ export function canOpenModule(module, { permissions, permissionsByProject, works
     case 'projects':
       return (
         hasPermission(permissions, PERMISSIONS.WORK_IN_ANY_PROJECT) ||
+        (module.name === 'projects' && hasPermission(permissions, PERMISSIONS.CREATE_PROJECTS)) ||
         !workspaceLoaded ||
         Object.keys(permissionsByProject ?? {}).length > 0
       )
@@ -88,8 +89,9 @@ const NO_QA = ['project_manager', 'frontend_developer', 'backend_developer', 'ui
  * permissions the Members & roles dialog offers to restrict; the API decides.
  */
 export function projectPermissionsFor({ workspaceRole, isMember, projectRole = null }) {
+  if (workspaceRole !== 'admin' && !isMember) return [] // only admins see every project
+  // Admins anywhere, managers in their own projects: the leads' permissions (approvals excepted).
   const everyProject = workspaceRole === 'admin' || workspaceRole === 'manager'
-  if (!everyProject && !isMember) return []
   const granted = new Set(['projects.view'])
   if (!everyProject && workspaceRole !== 'member') return [...granted]
   const role = isMember ? projectRole : null

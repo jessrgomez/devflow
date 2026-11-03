@@ -40,15 +40,16 @@ import java.util.Set;
  * The permission map: what a person may do in one project. Their effective permissions are
  * calculated, in this order, from
  *
- *   1. their workspace role (users.role): admins and managers work in every project, members only
- *      in their own, viewers nowhere; a project role never lifts that
+ *   1. their workspace role (users.role): admins work in every project, managers and members in the
+ *      projects they're members of (managers with the leads' permissions there), viewers nowhere; a
+ *      project role never lifts that
  *   2. whether they're a member of the project (project_members)
  *   3. their project role(s) there (project_members.project_role; none is fine)
  *   4. resource ownership or assignment: checked where the record is (see "Ownership" below)
  *   5. explicit restrictions on their membership (project_members.restrictions), which only take
  *      permissions away, never add them, and win over ownership
  *
- *   permission               PM  Team lead  Tech lead  Developers  UI/UX  QA  no role  admin/manager
+ *   permission               PM  Team lead  Tech lead  Developers  UI/UX  QA  no role  admin (every project) / manager (theirs)
  *   projects.view            ✓   ✓          ✓          ✓           ✓      ✓   ✓        ✓ (every project)
  *   tasks.create, .update    ✓   ✓          ✓          ✓           ✓      ✓   ✓        ✓
  *   bugs.create, .update     ✓   ✓          ✓          ✓           ✓      ✓   ✓        ✓
@@ -153,7 +154,7 @@ public final class ProjectPermissions {
         }
     }
 
-    /** True if the workspace role and membership let the person change anything here at all. */
+    /** True if the workspace role and membership let the person change anything here at all (admins: anywhere). */
     public static boolean works(Role role, boolean isMember) {
         return role.has(Permission.WORK_IN_ANY_PROJECT) || (isMember && role.has(Permission.WORK_IN_OWN_PROJECTS));
     }
@@ -174,10 +175,12 @@ public final class ProjectPermissions {
 
     /** What the workspace role, membership and project roles give, before restrictions. */
     public static Set<ProjectPermission> granted(Role role, boolean isMember, Set<ProjectRole> projectRoles) {
-        boolean everyProject = role.has(Permission.WORK_IN_ANY_PROJECT);
-        if (!everyProject && !isMember) {
+        boolean seesEvery = role.has(Permission.WORK_IN_ANY_PROJECT);
+        if (!seesEvery && !isMember) {
             return EnumSet.noneOf(ProjectPermission.class);
         }
+        // Admins anywhere, managers in their own projects: the leads' permissions (approvals excepted).
+        boolean everyProject = role.has(Permission.MANAGE_PROJECTS);
         EnumSet<ProjectPermission> permissions = EnumSet.of(VIEW);
         if (!works(role, isMember)) {
             return permissions; // viewers: read-only, whatever their project role
@@ -205,11 +208,10 @@ public final class ProjectPermissions {
         if (everyProject || any(roles, DEPLOYERS)) {
             permissions.add(DEPLOY);
         }
-        boolean managesAll = role.has(Permission.MANAGE_ALL_PROJECTS);
-        if (managesAll) {
+        if (everyProject) {
             permissions.add(UPDATE_PROJECT);
         }
-        if (managesAll || any(roles, MEMBER_MANAGERS)) {
+        if (everyProject || any(roles, MEMBER_MANAGERS)) {
             permissions.add(MANAGE_MEMBERS);
         }
         return permissions;

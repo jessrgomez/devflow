@@ -53,6 +53,42 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
+## Testing and regression (Phase 9)
+
+**Managers now see only their projects.** Admins see and run every project. Managers create projects and
+run the ones they're members of, with the leads' permissions there; they join a project they create. A
+project role is still needed for approvals (`bugs.verify`, `tasks.review`, `qa.verify`), and the workspace
+permission is now `projects.manage`. Demo: Sofia (manager) sees Customer Portal and Field Service App, not
+Payments API.
+
+What was run, and where each scenario is checked:
+
+| Scenario | Checked by |
+|---|---|
+| Admin: every project, people, audit log | `RoleScenariosIT`, `EndpointSecurityIT`, browser sweep |
+| Manager: assigned projects only | `RoleScenariosIT`, `ProjectAccessIT`, `AccessIT`, browser (project list, `/projects/PAY`) |
+| Tech Lead runs work only where they lead | `RoleScenariosIT` (Marcus: Tech Lead in PAY, developer in WEB) |
+| Developer works on their own assignments | `RoleScenariosIT`, `WorkflowRbacIT`, browser (Phase 8) |
+| QA runs tests and verifies fixes | `RoleScenariosIT`, `QaIT`, `BugsIT`, browser (Phase 8) |
+| UI/UX works on design tasks, not QA or releases | `RoleScenariosIT` |
+| Viewer attempts restricted actions | `EndpointSecurityIT` (every write endpoint), `RoleScenariosIT`, browser |
+| Several projects, different roles per project | `RoleScenariosIT`, `ProjectPermissionsTest`, browser (dashboard focus per project) |
+| Project switching | browser (Phase 6: permissions reload on switch; Phase 4a: dashboard focus) |
+| Direct API calls without permission | `EndpointSecurityIT` (lists every endpoint; 401 / 403 / 404) |
+| Direct route navigation without permission | browser (Phase 6 and the Phase 9 sweep: `/team`, `/issues`, another project's URL) |
+| Role change during a session | `AuthIT`, browser (Phase 6: demoted while on Team & roles) |
+| Deactivated account | `AuthIT`, `EndpointSecurityIT`, `WorkflowRbacIT` (no new work) |
+| Soft-deleted account | `RoleScenariosIT` (session ends, sign-in refused) |
+| Search filtering | `ProjectAccessIT`, `RoleScenariosIT` (other projects, private channels), `EndpointSecurityIT` |
+| Existing features after RBAC | the whole suite, and every earlier browser check run again |
+| Desktop, tablet, mobile | browser sweep: 5 people × 10 pages at 1280, 820 and 375 px (layout, sidebar mode, no sideways scroll) |
+
+Not tested, and why:
+- **Admin access to global settings:** Settings isn't built yet (step 4d), so it is still the "planned" page.
+- **Release approvals:** not built yet (step 4c).
+- **Real phones, tablets and other browsers:** the checks use headless Microsoft Edge (Chromium) at phone
+  and tablet sizes, not real devices, Safari or Firefox.
+
 ## Workflows with RBAC (Phase 8)
 
 The existing workflows, with who may take each step. No status was added: tasks keep To do, In progress,
@@ -151,7 +187,7 @@ project.
 
   | | PM | Team Lead | Tech Lead | Developers | UI/UX | QA | no project role | admin / manager |
   |---|---|---|---|---|---|---|---|---|
-  | `projects.view` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (every project) |
+  | `projects.view` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (admins: every project; managers: theirs, Phase 9) |
   | `tasks.create`, `tasks.update`, `bugs.create`, `bugs.update`, `bugs.reopen` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
   | `chat.send`, `chat.manage_channels` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
   | `tasks.assign`, `bugs.assign`, `bugs.triage`, `bugs.close` | ✓ | ✓ | ✓ | | | | | ✓ |
@@ -220,7 +256,7 @@ Same sidebar and pages; what each page puts first now follows your role in the s
 
 What you can see and do now depends on your workspace role **and** your role in each project.
 
-- **Seeing projects:** admins and managers see every project; everyone else (viewers too) sees only the
+- **Seeing projects:** admins see every project; everyone else (managers and viewers too) sees only the
   projects they're members of. Other projects are left out of the project list, boards, My Tasks, Issues &
   Bugs (also "All projects"), QA, chat, releases, search and live updates, and the API refuses their data
   (403). Taking someone off a project removes it from their screen right away.
