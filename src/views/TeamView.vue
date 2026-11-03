@@ -1,7 +1,11 @@
 <script setup>
 /*
- * Team & roles (admins only; the router and the API both check): add people,
- * change roles, deactivate, reset passwords, and the removal policy.
+ * Team & roles, two sections that stay separate:
+ *   People (?section omitted)  admins only (the API checks too): add people, change workspace
+ *                              roles, deactivate, reset passwords, and the removal policy.
+ *   Project members            (?section=projects) the projects whose members and project roles
+ *                              this person may change: managers, admins and each project's
+ *                              Project Manager or Team Lead. The only section they see.
  *
  *   Tabs        Active | Deactivated | Removed (?status=), with counts
  *   Filters     search by name or email (?q=), role (?role=), eligible only (?eligible=1)
@@ -20,6 +24,7 @@ import PageHeader from '@/components/base/PageHeader.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import AccountFormDialog from '@/components/team/AccountFormDialog.vue'
 import AccountHistoryDialog from '@/components/team/AccountHistoryDialog.vue'
+import ProjectMemberships from '@/components/team/ProjectMemberships.vue'
 import ResetPasswordDialog from '@/components/team/ResetPasswordDialog.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
@@ -45,6 +50,10 @@ const auth = useAuthStore()
 const toast = useToastStore()
 const confirm = useConfirmStore()
 const workspace = useWorkspaceStore()
+
+// ---------- Section ----------
+const canManageUsers = computed(() => auth.isAdmin)
+const section = computed(() => (!canManageUsers.value || route.query.section === 'projects' ? 'projects' : 'people'))
 
 // ---------- Tab, filters and page (from the URL) ----------
 const text = (value) => (typeof value === 'string' ? value : '')
@@ -93,8 +102,9 @@ watch(
 )
 
 // ---------- Data ----------
+// Accounts are only loaded in the People section (admins).
 const { data, status, error, reload, refresh, refreshSoon } = useAsyncData(
-  () => JSON.stringify(filters.value),
+  () => (section.value === 'people' ? JSON.stringify(filters.value) : null),
   () => accountService.fetchAccounts({ ...filters.value, size: PAGE_SIZE }),
 )
 const accounts = computed(() => data.value?.items ?? [])
@@ -274,10 +284,11 @@ const emptyState = computed(() => {
   <div class="team-page">
     <PageHeader title="Team & roles">
       <template #subtitle>
-        <template v-if="counts">{{ counts.active }} people can sign in.</template>
+        <template v-if="section === 'projects'">The members of your projects and their project roles.</template>
+        <template v-else-if="counts">{{ counts.active }} people can sign in.</template>
         <template v-else>Who can sign in to this workspace, and what they can do.</template>
       </template>
-      <template #actions>
+      <template v-if="section === 'people'" #actions>
         <button type="button" class="btn btn--primary" :disabled="status === 'error'" @click="accountDialog.open = true">
           <AppIcon name="plus" :size="16" />
           Add person
@@ -285,7 +296,26 @@ const emptyState = computed(() => {
       </template>
     </PageHeader>
 
-    <div class="team-page__layout">
+    <nav v-if="canManageUsers" class="team-page__sections" aria-label="Team & roles sections">
+      <RouterLink
+        :to="{ query: {} }"
+        class="team-page__section"
+        :aria-current="section === 'people' ? 'page' : undefined"
+      >
+        People &amp; workspace roles
+      </RouterLink>
+      <RouterLink
+        :to="{ query: { section: 'projects' } }"
+        class="team-page__section"
+        :aria-current="section === 'projects' ? 'page' : undefined"
+      >
+        Project members
+      </RouterLink>
+    </nav>
+
+    <ProjectMemberships v-if="section === 'projects'" />
+
+    <div v-else class="team-page__layout">
       <section class="people" aria-labelledby="people-title">
         <h2 id="people-title" class="visually-hidden">People</h2>
 
@@ -534,6 +564,31 @@ const emptyState = computed(() => {
  */
 .team-page {
   container-type: inline-size;
+}
+
+.team-page__sections {
+  display: flex;
+  gap: var(--space-1);
+  margin-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.team-page__section {
+  margin-bottom: -1px;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 2px solid transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.team-page__section:hover {
+  color: var(--color-text);
+}
+
+.team-page__section[aria-current='page'] {
+  border-bottom-color: var(--color-primary-600);
+  color: var(--color-text);
 }
 
 .team-page__layout {

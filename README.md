@@ -53,6 +53,30 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
+## Module access, step 4a: dashboards, team workload and Team & roles
+
+Same sidebar and pages; what each page puts first now follows your role in the selected project.
+
+- **Dashboard** (`src/utils/dashboardFocus.js`):
+
+  | Who | Summary cards | Panels |
+  |---|---|---|
+  | Admin | Open work, without an assignee, open bugs, awaiting QA | Workspace overview (projects, accounts), team workload |
+  | Manager, PM, Team Lead, Tech Lead | the same | Team workload (links to the board filtered to each person) |
+  | Developers, no project role | Assigned to me, my work in progress, bugs assigned to me, awaiting QA | My tasks |
+  | QA Engineer | Testing queue (bug fixes to verify), assigned to me, open bugs, last test run | Testing queue, my tasks |
+  | UI/UX Designer | Assigned to me, in review, done, awaiting QA | My tasks, your work in review |
+  | Viewer | Open work, in progress, open bugs, awaiting QA (read-only notice) | Recent tasks |
+
+  Someone who is a developer in one project and a lead in another sees the matching dashboard per project.
+- **My Tasks:** whoever assigns work in a project (PM, leads, managers, admins) also gets **Team workload**
+  (`/my-tasks?view=team`): open work per member for each of those projects, updated live.
+- **Team & roles:** admins keep **People & workspace roles** (accounts, deactivation, removal, unchanged) and
+  get a **Project members** section. Managers and a project's Project Manager or Team Lead now open Team &
+  roles too, but only see **Project members** for the projects they manage. Developers, QA, UI/UX and viewers
+  don't see it. Global user management stays admin-only (the API checks the same).
+- Next steps: private chat channels (4b), release approvals (4c), Settings (4d).
+
 ## Role-based access, step 3: permissions per project
 
 What you can see and do now depends on your workspace role **and** your role in each project.
@@ -76,7 +100,7 @@ What you can see and do now depends on your workspace role **and** your role in 
   Everyone can still assign work to themselves. Viewers stay read-only whatever their project role.
 - **No approval bypass:** a fix is verified only by a QA Engineer or lead of the project who didn't make it;
   being an admin or manager isn't enough.
-- Not in this step (documented for later): release approvals, Settings, dashboards per role.
+- Not in this step: release approvals, Settings, dashboards per role (step 4a above adds the dashboards).
 
 ## Role-based access, step 2: project roles
 

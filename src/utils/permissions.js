@@ -2,11 +2,22 @@
  * Permission checks for the UI (pure functions). These only decide what to
  * show; the API enforces the same rules on every request (AccessPolicy.java).
  */
-import { PERMISSIONS } from '@/constants/roles.js'
+import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
 
 /** @param {string[]} permissions  From the session. */
 export function hasPermission(permissions, permission) {
   return permissions.includes(permission)
+}
+
+/**
+ * Team & roles opens for admins (workspace accounts and roles) and for whoever may change some
+ * project's members (managers, a Project Manager or Team Lead), who only see project members there.
+ */
+export function canOpenTeamPage(permissions, permissionsByProject) {
+  return (
+    hasPermission(permissions, PERMISSIONS.MANAGE_USERS) ||
+    Object.values(permissionsByProject ?? {}).some((keys) => keys.includes(PROJECT_PERMISSIONS.MANAGE_MEMBERS))
+  )
 }
 
 /**

@@ -7,7 +7,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import * as authService from '@/services/authService.js'
-import { hasPermission, readOnlyReason } from '@/utils/permissions.js'
+import { canOpenTeamPage, hasPermission, readOnlyReason } from '@/utils/permissions.js'
 import { useWorkspaceStore } from './workspaceStore.js'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -118,6 +118,11 @@ export const useAuthStore = defineStore('auth', () => {
     return useWorkspaceStore().can(project, permission)
   }
 
+  /** Team & roles: admins, and anyone who may change some project's members (once the workspace loaded). */
+  function canOpenTeam() {
+    return canOpenTeamPage(permissions.value, useWorkspaceStore().permissionsByProject)
+  }
+
   function whyReadOnly() {
     return readOnlyReason(permissions.value)
   }
@@ -139,6 +144,7 @@ export const useAuthStore = defineStore('auth', () => {
     canWorkIn,
     canManageMembersOf,
     canIn,
+    canOpenTeam,
     whyReadOnly,
   }
 })
