@@ -22,7 +22,10 @@ const emit = defineEmits(['close'])
 const auth = useAuthStore()
 
 // Links to pages the person's role can't open are left out (the router blocks them too).
-const allowed = (module) => !module.permission || auth.can(module.permission)
+const allowed = (module) => {
+  if (module.access === 'team') return auth.canOpenTeam()
+  return !module.permission || auth.can(module.permission)
+}
 const mainLinks = computed(() => getModulesBySection('main').filter(allowed))
 const footerLinks = computed(() => getModulesBySection('footer').filter(allowed))
 

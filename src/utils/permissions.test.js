@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import {
   allowedAssignees,
+  canOpenTeamPage,
   hasProjectPermission,
   isAssigneeLocked,
   projectRoleOf,
@@ -36,6 +37,14 @@ describe('project permissions (from the API)', () => {
     expect(hasProjectPermission(QA_IN_WEB, { id: 'p-fld' }, PROJECT_PERMISSIONS.VIEW)).toBe(false)
     expect(hasProjectPermission({}, web, PROJECT_PERMISSIONS.VIEW)).toBe(false)
     expect(hasProjectPermission(QA_IN_WEB, null, PROJECT_PERMISSIONS.VIEW)).toBe(false)
+  })
+
+  it('opens Team & roles to admins and to whoever manages some project’s members', () => {
+    const member = [PERMISSIONS.WORK_IN_OWN_PROJECTS]
+    expect(canOpenTeamPage([PERMISSIONS.MANAGE_USERS], {})).toBe(true)
+    expect(canOpenTeamPage(member, { 'p-web': ['projects.view', PROJECT_PERMISSIONS.MANAGE_MEMBERS] })).toBe(true)
+    expect(canOpenTeamPage(member, QA_IN_WEB)).toBe(false)
+    expect(canOpenTeamPage([], {})).toBe(false)
   })
 
   it('explains read-only access by workspace role', () => {

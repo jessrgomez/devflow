@@ -73,7 +73,21 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     Object.fromEntries(projects.value.map((project) => [project.id, project])),
   )
 
-  async function loadWorkspace() {
+  let pendingLoad = null
+
+  function loadWorkspace() {
+    pendingLoad = load()
+    return pendingLoad
+  }
+
+  /** Waits for the workspace (e.g. the router, before a page that depends on project permissions). */
+  function ensureLoaded() {
+    if (status.value === 'ready') return Promise.resolve()
+    if (status.value === 'loading' && pendingLoad) return pendingLoad
+    return loadWorkspace()
+  }
+
+  async function load() {
     status.value = 'loading'
     error.value = null
 
@@ -197,6 +211,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     status,
     error,
     loadWorkspace,
+    ensureLoaded,
     selectProject,
     findProjectByKey,
     createProject,

@@ -3,6 +3,7 @@ import { MODULES } from '@/constants/modules.js'
 import { PERMISSIONS } from '@/constants/roles.js'
 import AppLayout from '@/layouts/AppLayout.vue'
 import { useAuthStore } from '@/stores/authStore.js'
+import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import DashboardView from '@/views/DashboardView.vue'
 
 // Modules that aren't built yet get an honest "planned" page instead of a dead link.
@@ -90,7 +91,8 @@ const routes = [
         path: 'team',
         name: 'team',
         component: () => import('@/views/TeamView.vue'),
-        meta: { title: 'Team & roles', permission: PERMISSIONS.MANAGE_USERS },
+        // Admins (accounts) and anyone who may change some project's members (project members).
+        meta: { title: 'Team & roles', access: 'team' },
       },
       {
         path: 'forbidden',
@@ -148,6 +150,11 @@ router.beforeEach(async (to, from) => {
   }
   if (to.meta.permission && !auth.can(to.meta.permission)) {
     return { name: 'forbidden', query: { from: to.fullPath } }
+  }
+  if (to.meta.access === 'team' && !auth.can(PERMISSIONS.MANAGE_USERS)) {
+    // Project permissions come with the workspace, which may still be loading on a direct visit.
+    await useWorkspaceStore().ensureLoaded()
+    if (!auth.canOpenTeam()) return { name: 'forbidden', query: { from: to.fullPath } }
   }
   return true
 })

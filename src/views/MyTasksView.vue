@@ -2,26 +2,62 @@
 /*
  * Every task assigned to the signed-in user, across projects: /my-tasks
  * Same board, filters and task details as a project board.
+ *
+ * People who assign work in a project (its Project Manager, Team Lead or Tech Lead,
+ * managers and admins: tasks.assign) also get /my-tasks?view=team, the open work of
+ * each member of those projects.
  */
 import { computed } from 'vue'
+import { useRoute } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import PageHeader from '@/components/base/PageHeader.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
+import TeamWorkloadPanel from '@/components/dashboard/TeamWorkloadPanel.vue'
 import KanbanBoard from '@/components/tasks/KanbanBoard.vue'
 import TaskDetailsDrawer from '@/components/tasks/TaskDetailsDrawer.vue'
 import TaskFilters from '@/components/tasks/TaskFilters.vue'
 import TaskFormDialog from '@/components/tasks/TaskFormDialog.vue'
+import { useAsyncData } from '@/composables/useAsyncData.js'
+import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { useTaskBoardActions } from '@/composables/useTaskBoardActions.js'
 import { useTaskFilters } from '@/composables/useTaskFilters.js'
 import { useTaskList } from '@/composables/useTaskList.js'
-import { fetchAssignedTasks } from '@/services/taskService.js'
+import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
+import { fetchAssignedTasks, fetchProjectTasks } from '@/services/taskService.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { filterTasks } from '@/utils/taskFilters.js'
 
 const workspace = useWorkspaceStore()
 const auth = useAuthStore()
+const route = useRoute()
 const currentUserId = computed(() => workspace.currentUser?.id ?? null)
+
+// ---------- Team workload (?view=team) ----------
+
+/** The projects where this person assigns work: theirs to keep an eye on. */
+const leadProjects = computed(() =>
+  workspace.projects.filter((project) => auth.canIn(project, PROJECT_PERMISSIONS.ASSIGN_TASKS)),
+)
+const showingTeam = computed(() => route.query.view === 'team' && leadProjects.value.length > 0)
+
+const team = useAsyncData(
+  () => (showingTeam.value ? leadProjects.value.map((project) => project.id).join(',') : null),
+  async () => {
+    const projects = leadProjects.value
+    const taskLists = await Promise.all(projects.map((project) => fetchProjectTasks(project.id)))
+    return projects.map((project, index) => ({ project, tasks: taskLists[index] }))
+  },
+)
+const teamLoading = computed(() => team.status.value === 'idle' || team.status.value === 'loading')
+
+useLiveEvents((event) => {
+  if (!showingTeam.value) return
+  if (event.type === 'resync') team.refresh()
+  else if (event.type === 'task.saved' && leadProjects.value.some((project) => project.id === event.projectId)) {
+    team.refreshSoon()
+  }
+})
 
 const board = useTaskList(
   () => currentUserId.value,
@@ -108,8 +144,53 @@ const defaultProjectId = computed(() => {
       </template>
     </PageHeader>
 
+    <nav v-if="leadProjects.length" class="view-tabs" aria-label="My Tasks views">
+      <RouterLink
+        :to="{ query: { ...route.query, view: undefined } }"
+        class="view-tabs__tab"
+        :aria-current="showingTeam ? undefined : 'page'"
+      >
+        Assigned to me
+      </RouterLink>
+      <RouterLink
+        :to="{ query: { ...route.query, view: 'team', task: undefined } }"
+        class="view-tabs__tab"
+        :aria-current="showingTeam ? 'page' : undefined"
+      >
+        Team workload
+      </RouterLink>
+    </nav>
+
+    <section v-if="showingTeam" aria-label="Team workload">
+      <StateMessage
+        v-if="team.status.value === 'error'"
+        variant="error"
+        title="We couldn't load the team's work"
+        :description="team.error.value?.message"
+        retryable
+        class="my-tasks-page__state"
+        @retry="team.reload"
+      />
+      <div v-else class="workload-grid">
+        <template v-if="teamLoading">
+          <TeamWorkloadPanel v-for="project in leadProjects" :key="project.id" :title="project.name" loading />
+        </template>
+        <template v-else>
+          <TeamWorkloadPanel
+            v-for="entry in team.data.value ?? []"
+            :key="entry.project.id"
+            :tasks="entry.tasks"
+            :members="workspace.membersOf(entry.project)"
+            :project-key="entry.project.key"
+            :title="entry.project.name"
+            subtitle="Open work per member. Select someone to see their tasks on the board."
+          />
+        </template>
+      </div>
+    </section>
+
     <StateMessage
-      v-if="board.status.value === 'error'"
+      v-else-if="board.status.value === 'error'"
       variant="error"
       title="We couldn't load your tasks"
       :description="board.error.value?.message"
@@ -191,6 +272,38 @@ const defaultProjectId = computed(() => {
 </template>
 
 <style scoped>
+.view-tabs {
+  display: flex;
+  gap: var(--space-1);
+  margin-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.view-tabs__tab {
+  margin-bottom: -1px;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 2px solid transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.view-tabs__tab:hover {
+  color: var(--color-text);
+}
+
+.view-tabs__tab[aria-current='page'] {
+  border-bottom-color: var(--color-primary-600);
+  color: var(--color-text);
+}
+
+.workload-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  align-items: start;
+  gap: var(--space-4);
+}
+
 .my-tasks-page__state {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);

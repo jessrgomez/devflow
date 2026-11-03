@@ -96,7 +96,8 @@ export const MODULES = [
     planned: ['Release checklists', 'Deployment history', 'Git provider integration'],
   },
   {
-    // Only shown to admins (see `permission`); the route is protected the same way.
+    // Shown to admins (accounts and workspace roles) and to whoever may change some project's
+    // members (project members only); see `access` and canOpenTeamPage(). The route checks the same.
     name: 'team',
     path: '/team',
     label: 'Team & roles',
@@ -104,7 +105,7 @@ export const MODULES = [
     section: 'footer',
     phase: 7,
     available: true,
-    permission: 'users:manage',
+    access: 'team',
   },
   {
     name: 'settings',
