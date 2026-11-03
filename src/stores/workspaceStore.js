@@ -163,7 +163,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       projects.value = upsertById(projects.value, event.data)
       refreshPermissions()
     } else if (event.type === 'user.saved') {
-      users.value = upsertById(users.value, event.data)
+      // Live updates go to everyone, so they carry no email: keep the one we may already have.
+      const known = users.value.find((user) => user.id === event.data.id)
+      users.value = upsertById(users.value, { ...event.data, email: event.data.email ?? known?.email ?? null })
     } else if (['resync', 'access.changed', 'session.changed'].includes(event.type)) {
       refreshWorkspace()
     }

@@ -1,6 +1,7 @@
 package com.devflow.chat;
 
 import com.devflow.activity.ActivityService;
+import com.devflow.audit.AuditService;
 import com.devflow.auth.AccessPolicy;
 import com.devflow.auth.ProjectPermission;
 import com.devflow.chat.ChatResponses.ChannelResponse;
@@ -78,11 +79,12 @@ public class ChatService {
     private final TimeSource time;
     private final AccessPolicy access;
     private final LiveUpdates live;
+    private final AuditService audit;
 
     public ChatService(ChannelRepository channels, MessageRepository messages, ReadMarkerRepository readMarkers,
             ProjectService projects, TaskService tasks, UserRepository users, ActivityService activity,
             NotificationService notifications, CurrentUser currentUser, TimeSource time, AccessPolicy access,
-            LiveUpdates live) {
+            LiveUpdates live, AuditService audit) {
         this.channels = channels;
         this.messages = messages;
         this.readMarkers = readMarkers;
@@ -95,6 +97,7 @@ public class ChatService {
         this.time = time;
         this.access = access;
         this.live = live;
+        this.audit = audit;
     }
 
     /** The project's channels you can see (public ones, and private ones you're in), oldest first, with your unread counts. */
@@ -232,6 +235,10 @@ public class ChatService {
         setReadMarker(Conversation.channel(channel.getId()), channel.getCreatedAt());
         if (!isPrivate) {
             activity.record(projectId, "created", "created the channel", "#" + channel.getName(), null);
+        } else {
+            // Who may read a private channel is a membership: audited like project membership.
+            audit.projectEvent("channel.private_created", projectId, "Created private channel #" + channel.getName()
+                    + " in " + project.getName() + " for " + names(members));
         }
         ChannelResponse saved = ChannelResponse.from(channel);
         live.channelCreated(saved);
@@ -269,10 +276,26 @@ public class ChatService {
 
         Set<String> removed = new LinkedHashSet<>(channel.getMemberIds());
         removed.removeAll(members);
+        Set<String> added = new LinkedHashSet<>(members);
+        added.removeAll(channel.getMemberIds());
+        if (!added.isEmpty() || !removed.isEmpty()) {
+            String change = onlyLeaving ? names(Set.of(currentUser.id())) + " left"
+                    : (added.isEmpty() ? "" : "added " + names(added)) + (added.isEmpty() || removed.isEmpty() ? "" : "; ")
+                            + (removed.isEmpty() ? "" : "removed " + names(removed));
+            audit.projectEvent("channel.members_changed", project.getId(), "Private channel #" + channel.getName()
+                    + " in " + project.getName() + ": " + change);
+        }
         channel.setMemberIds(members);
         ChannelResponse saved = ChannelResponse.from(channel);
         live.channelMembersChanged(saved, removed);
         return saved;
+    }
+
+    /** "Alex Rivera, Priya Natarajan", in the given order. */
+    private String names(Set<String> userIds) {
+        Map<String, User> byId = users.findAllByIdAsMap(List.copyOf(userIds));
+        return userIds.stream().map(id -> byId.containsKey(id) ? byId.get(id).getName() : id)
+                .collect(Collectors.joining(", "));
     }
 
     /** The chosen people, if each is on the project (and not removed); an error on memberIds otherwise. */

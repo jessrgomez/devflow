@@ -149,6 +149,9 @@ public class AccountService {
         if (changes.has("active")) {
             access.requireWorkspace(Permission.DEACTIVATE_USERS, "Only admins can deactivate or reactivate accounts.");
         }
+        // Before reading anyone: lock the admins, so the "keep one admin" check below sees every
+        // concurrent change (two admins demoting each other wait for one another).
+        List<User> usableAdmins = users.lockUsableAdmins();
         User user = require(userId);
         requireNotRemoved(user);
         Role role = Role.fromValue(changes.string("role", user.getRole().value())).orElse(null);
@@ -164,7 +167,7 @@ public class AccountService {
         boolean staysUsableAdmin = role == Role.ADMIN && active;
         boolean isUsableAdmin = user.getRole() == Role.ADMIN && user.isActive() && user.getPasswordHash() != null;
         if (errors.isEmpty() && isUsableAdmin && !staysUsableAdmin
-                && users.countUsableAdminsExcept(user.getId()) == 0) {
+                && usableAdmins.stream().noneMatch(admin -> !admin.getId().equals(user.getId()))) {
             errors.add(active ? "role" : "active",
                     "Keep at least one active admin, so someone can manage the workspace.");
         }
@@ -261,7 +264,7 @@ public class AccountService {
 
     /** Tells every open page (user.saved) and returns the admin view. */
     private AccountResponse announce(User user) {
-        live.userSaved(UserResponse.from(user));
+        live.userSaved(UserResponse.publicProfile(user)); // sent to everyone: no email
         return AccountResponse.from(user, time.now());
     }
 

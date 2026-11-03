@@ -109,7 +109,51 @@ from the database on each request, so changes apply at once. There is always at 
 - **No automatic deletion:** nothing is ever deleted automatically, and nothing is ever deleted permanently.
 - **Audit log:** every account operation is written in the same transaction to the admin-only audit log
   (`audit/`): created, role changed, deactivated, reactivated, password reset or changed, removed, restored,
-  and the first admin's setup.
+  and the first admin's setup. So are membership changes: project members added or removed, project roles,
+  member restrictions, and who is in a private channel (created, added, removed, left).
+
+### Authorization (Phase 7)
+
+How the API protects itself, whatever the client sends:
+
+- **Authentication:** every `/api/**` endpoint needs a session, except checking the session, signing in, the
+  health check and the two integration webhooks, which check a token or signature of their own.
+  `ActiveAccountFilter` reads the account on every request and ends the session at once when the account is
+  deactivated, removed, or its password changed afterwards.
+- **Membership and permissions:** every service checks the signed-in user's effective permissions in the
+  record's project (`AccessPolicy`, `ProjectPermissions`) before reading or changing it. Records of another
+  project answer 403, or 404 for a private channel you're not in. Lists and search leave them out.
+- **Nothing is trusted from the client.**
+  - The acting user, their role and permissions always come from the session and the database.
+  - Ids in bodies are checked against the record's project: assignees, related tasks, releases, linked
+    tests and channel members.
+  - Fields the API doesn't accept, such as `projectId`, `reporterId` or `key` on a task, are ignored.
+  - Unknown roles and permission keys are refused.
+- **No privilege escalation:**
+  - Only admins change workspace roles, and there's no role above admin to raise yourself to.
+  - Nobody changes their own project role or restrictions.
+  - Only managers and admins add or remove a Project Manager, or restrict a PM, manager or admin.
+  - A project role never lifts a viewer.
+  - No workspace role bypasses `bugs.verify` or a restriction.
+- **Accounts:** each account action has its own key (`users.manage`, `users.deactivate`, `users.remove`,
+  `users.restore`, all admin). Removal only applies to accounts deactivated for 30 days, never to yourself.
+  The last active admin can't be demoted or deactivated. The admins are locked while that's checked
+  (`UserRepository.lockUsableAdmins`), so two admins demoting each other at once can't leave none.
+- **Directory:** `/api/users`, project members, notification actors and live updates carry no one else's
+  email; only admins (`users.view`) and the person themselves see it.
+- **Consistent errors:** 401 `{"detail": "Sign in to continue."}` and 403 with the reason, both as
+  `application/problem+json`. A bad CSRF token is a 403 asking to reload. Every 403 from a service is logged
+  (method, path, user, reason).
+- **Revalidation:** roles, memberships and restrictions are read from the database on every request and every
+  live event, so a change applies to the next request; the people affected get a live event to reload theirs.
+- **Tested end to end:** `EndpointSecurityIT` lists every endpoint with who it's for, and fails when a new
+  endpoint isn't added to it. It checks the following for every endpoint:
+  - 401 without a session
+  - nothing of a project for someone outside it
+  - no changes by a viewer
+  - nothing admin-only for members and managers
+
+  It also checks request bodies, the last admin, account removal, emails and the audit of membership changes.
 
 **Demo accounts** (`demo` profile only; every one uses the password `DevFlow-demo-2026`): Daniel Okafor
 (admin), Sofia Alvarez (manager), Alex Rivera, Priya Natarajan and Marcus Chen (members), Hana Kim (viewer).

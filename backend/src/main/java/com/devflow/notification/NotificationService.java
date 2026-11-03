@@ -58,7 +58,7 @@ public class NotificationService {
         Notification notification = notifications.save(new Notification(Ids.newId("n"), recipientId, type,
                 projectId, currentUser.id(), message, target, Objects.requireNonNullElse(excerpt, ""), subject,
                 time.now()));
-        live.notificationCreated(NotificationResponse.from(notification, UserResponse.from(currentUser.user())));
+        live.notificationCreated(NotificationResponse.from(notification, UserResponse.publicProfile(currentUser.user())));
         return true;
     }
 
@@ -88,7 +88,7 @@ public class NotificationService {
         return mine.stream()
                 .map(notification -> {
                     User actor = actors.get(notification.getActorId());
-                    return NotificationResponse.from(notification, actor == null ? null : UserResponse.from(actor));
+                    return NotificationResponse.from(notification, actor == null ? null : UserResponse.publicProfile(actor));
                 })
                 .toList();
     }

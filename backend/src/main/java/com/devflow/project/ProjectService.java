@@ -115,7 +115,11 @@ public class ProjectService {
     public List<UserResponse> members(String projectId) {
         List<String> memberIds = requireVisible(projectId).getMemberIds();
         Map<String, User> byId = users.findAllByIdAsMap(memberIds);
-        return memberIds.stream().map(byId::get).filter(Objects::nonNull).map(UserResponse::from).toList();
+        boolean seesEmails = access.can(Permission.VIEW_USERS);
+        String me = currentUser.id();
+        return memberIds.stream().map(byId::get).filter(Objects::nonNull)
+                .map(user -> UserResponse.of(user, seesEmails || user.getId().equals(me)))
+                .toList();
     }
 
     /** Task counts per project, in the same order as {@link #list()}. */
