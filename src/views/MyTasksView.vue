@@ -24,12 +24,12 @@ import { useTaskFilters } from '@/composables/useTaskFilters.js'
 import { useTaskList } from '@/composables/useTaskList.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { fetchAssignedTasks, fetchProjectTasks } from '@/services/taskService.js'
-import { useAuthStore } from '@/stores/authStore.js'
+import { usePermissions } from '@/composables/usePermissions.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { filterTasks } from '@/utils/taskFilters.js'
 
 const workspace = useWorkspaceStore()
-const auth = useAuthStore()
+const perms = usePermissions()
 const route = useRoute()
 const currentUserId = computed(() => workspace.currentUser?.id ?? null)
 
@@ -37,7 +37,7 @@ const currentUserId = computed(() => workspace.currentUser?.id ?? null)
 
 /** The projects where this person assigns work: theirs to keep an eye on. */
 const leadProjects = computed(() =>
-  workspace.projects.filter((project) => auth.canIn(project, PROJECT_PERMISSIONS.ASSIGN_TASKS)),
+  workspace.projects.filter((project) => perms.canIn(PROJECT_PERMISSIONS.ASSIGN_TASKS, project)),
 )
 const showingTeam = computed(() => route.query.view === 'team' && leadProjects.value.length > 0)
 
@@ -108,15 +108,19 @@ const openTaskProject = computed(() =>
 )
 // What may be changed depends on each task's project (the API enforces the same rules).
 const workableProjects = computed(() =>
-  workspace.projects.filter((project) => auth.canIn(project, PROJECT_PERMISSIONS.CREATE_TASKS)),
+  workspace.projects.filter((project) => perms.canIn(PROJECT_PERMISSIONS.CREATE_TASKS, project)),
 )
 // Bugs move through the bug workflow (Issues & Bugs), so they can't be dragged to another column.
 const canMoveTask = (task) =>
-  task.type !== 'bug' && auth.canIn(workspace.projectsById[task.projectId], PROJECT_PERMISSIONS.UPDATE_TASKS)
+  task.type !== 'bug' && perms.canIn(PROJECT_PERMISSIONS.UPDATE_TASKS, workspace.projectsById[task.projectId])
 const openTaskReadOnlyReason = computed(() => {
   if (!openTaskProject.value) return ''
   const isBug = actions.openTask.value?.type === 'bug'
-  return auth.whyNotIn(openTaskProject.value, isBug ? PROJECT_PERMISSIONS.UPDATE_BUGS : PROJECT_PERMISSIONS.UPDATE_TASKS)
+  return perms.whyNot(
+    isBug ? PROJECT_PERMISSIONS.UPDATE_BUGS : PROJECT_PERMISSIONS.UPDATE_TASKS,
+    undefined,
+    openTaskProject.value,
+  )
 })
 
 // New tasks default to the project in the filter, else the project selected in the top bar.

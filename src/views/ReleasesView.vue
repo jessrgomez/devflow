@@ -25,7 +25,7 @@ import ReleaseTaskList from '@/components/releases/ReleaseTaskList.vue'
 import { useProjectReleases } from '@/composables/useProjectReleases.js'
 import { getReleaseStatusMeta } from '@/constants/releaseMeta.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
-import { useAuthStore } from '@/stores/authStore.js'
+import { usePermissions } from '@/composables/usePermissions.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { formatDateTime, formatShortDate } from '@/utils/dates.js'
@@ -44,7 +44,6 @@ const route = useRoute()
 const router = useRouter()
 const workspace = useWorkspaceStore()
 const toast = useToastStore()
-const auth = useAuthStore()
 
 // ---------- Project (from the URL) ----------
 const project = computed(() => workspace.findProjectByKey(route.params.projectKey))
@@ -57,15 +56,16 @@ const projectNotFound = computed(
 // The API checks the same: managers and admins manage releases, members plan their project's tasks.
 // Planning releases: the project's Project Manager or Tech Lead, managers and admins (releases.manage).
 // Recording deployments: the Tech Lead, managers and admins (releases.deploy).
-const canManage = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.MANAGE_RELEASES))
-const canDeploy = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.DEPLOY))
-const canWork = computed(() => auth.canWorkIn(project.value))
+const perms = usePermissions(project)
+const canManage = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_RELEASES))
+const canDeploy = computed(() => perms.canIn(PROJECT_PERMISSIONS.DEPLOY))
+const canWork = perms.canWork
 const readOnlyMessage = computed(() => {
   if (canManage.value || canDeploy.value) return ''
   if (canWork.value) {
     return 'Only the Project Manager, the Tech Lead, managers and admins create releases, and the Tech Lead, managers and admins record deployments. You can plan tasks into planned releases.'
   }
-  return auth.whyReadOnly()
+  return perms.readOnlyReason.value
 })
 
 // /releases has no project in the URL yet: open the selected project's releases.

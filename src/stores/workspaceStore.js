@@ -135,6 +135,19 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  /**
+   * Loads users, projects and permissions again, at most every few seconds: after the API refused
+   * something (403) or when the tab comes back into view, as access may have changed meanwhile.
+   */
+  let lastAccessRefresh = 0
+  function refreshAccess({ minIntervalMs = 2000 } = {}) {
+    if (status.value !== 'ready') return Promise.resolve()
+    const now = Date.now()
+    if (now - lastAccessRefresh < minIntervalMs) return Promise.resolve()
+    lastAccessRefresh = now
+    return refreshWorkspace()
+  }
+
   async function refreshPermissions() {
     try {
       permissionsByProject.value = await fetchProjectPermissions()
@@ -191,8 +204,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return project
   }
 
-  watch(currentProjectId, (projectId) => {
+  // Choosing another project (selector or URL) loads the permissions again, so the screens show
+  // what the person may do there now, even if a change didn't reach them live.
+  watch(currentProjectId, (projectId, previousId) => {
     if (projectId) saveProjectId(projectId)
+    if (projectId && previousId && status.value === 'ready') refreshPermissions()
   })
 
   return {
@@ -206,6 +222,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     permissionsByProject,
     can,
     refreshWorkspace,
+    refreshAccess,
     currentProjectId,
     currentProject,
     status,

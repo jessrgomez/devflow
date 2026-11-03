@@ -4,13 +4,14 @@
  * Owns the mobile navigation drawer, loads the shared workspace data and keeps
  * the live-updates connection open while a signed-in page is shown.
  */
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppTopbar from '@/components/layout/AppTopbar.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import ToastRegion from '@/components/base/ToastRegion.vue'
+import { getModule } from '@/constants/modules.js'
 import { MEDIA_QUERIES, useMediaQuery } from '@/composables/useMediaQuery.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useLiveStore } from '@/stores/liveStore.js'
@@ -64,26 +65,52 @@ watch(isNavOpen, (open) => {
   document.documentElement.classList.toggle('is-scroll-locked', open)
 })
 
-// An admin can change your role while you're on a page only the old role could open.
+// Access can change while a page is open: an admin changes your role, a lead takes you off a
+// project or restricts you. When the page's module is no longer open to you, leave it (the same
+// rule as the sidebar and the router guard). The API refuses the data either way.
+const canStay = computed(() => auth.canOpenModule(getModule(route.meta.module)))
+watch(canStay, (allowed) => {
+  if (allowed || workspace.status !== 'ready') return
+  toast.info(`Your access changed, so ${route.meta.title ?? 'this page'} is no longer available to you.`)
+  router.replace('/')
+})
+
+// Taken off the project this page shows: go to the module's own page (it opens a project you
+// still have) instead of leaving a page whose data the API now refuses.
 watch(
-  () => auth.permissions,
-  () => {
-    const permission = route.meta.permission
-    if (!permission || auth.can(permission)) return
-    toast.info(`Your role changed, so ${route.meta.title ?? 'this page'} is no longer available to you.`)
-    router.replace('/')
+  () => workspace.projects.map((project) => project.key),
+  (keys, previousKeys) => {
+    const key = String(route.params.projectKey ?? '').toUpperCase()
+    if (!key || keys.includes(key) || !previousKeys?.includes(key)) return
+    const module = getModule(route.meta.module)
+    toast.info(`You no longer have access to ${key}.`)
+    router.replace(module?.path ?? '/')
   },
 )
+
+// Coming back to the tab: check the session and load access again, as either may have changed
+// while the page was hidden (the live connection catches most changes, not all).
+async function handleVisibility() {
+  if (document.visibilityState !== 'visible') return
+  await auth.ensureSessionChecked({ maxAgeMs: 30_000 })
+  if (!auth.isSignedIn) {
+    router.push({ name: 'login', query: { redirect: route.fullPath, reason: 'expired' } })
+    return
+  }
+  workspace.refreshAccess({ minIntervalMs: 30_000 })
+}
 
 onMounted(() => {
   if (workspace.status === 'idle') workspace.loadWorkspace()
   live.start()
   document.addEventListener('keydown', handleKeydown)
+  document.addEventListener('visibilitychange', handleVisibility)
 })
 
 onBeforeUnmount(() => {
   live.stop()
   document.removeEventListener('keydown', handleKeydown)
+  document.removeEventListener('visibilitychange', handleVisibility)
   document.documentElement.classList.remove('is-scroll-locked')
 })
 </script>

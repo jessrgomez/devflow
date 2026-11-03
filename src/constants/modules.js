@@ -5,6 +5,12 @@
  *
  * `phase` refers to the DevFlow roadmap; `null` means not scheduled yet.
  * `section` places the link in the main list or the bottom of the sidebar.
+ * `access` says who the module is for (see canOpenModule in utils/permissions.js, used by the
+ * sidebar, the router guard and the layout alike):
+ *   'everyone'  every signed-in person
+ *   'projects'  people who can see at least one project (admins and managers always)
+ *   'team'      admins, and whoever may change some project's members
+ * The API checks every action again: hiding a link is not a security control.
  */
 export const MODULES = [
   {
@@ -15,9 +21,11 @@ export const MODULES = [
     section: 'main',
     phase: 1,
     available: true,
+    access: 'everyone',
   },
   {
     name: 'my-tasks',
+    access: 'projects',
     path: '/my-tasks',
     label: 'My Tasks',
     icon: 'check-square',
@@ -34,6 +42,7 @@ export const MODULES = [
   },
   {
     name: 'projects',
+    access: 'projects',
     path: '/projects',
     label: 'Projects',
     icon: 'folder',
@@ -45,6 +54,7 @@ export const MODULES = [
   },
   {
     name: 'issues',
+    access: 'projects',
     path: '/issues',
     label: 'Issues & Bugs',
     icon: 'bug',
@@ -60,6 +70,7 @@ export const MODULES = [
   },
   {
     name: 'qa',
+    access: 'projects',
     path: '/qa',
     label: 'QA Center',
     icon: 'qa',
@@ -71,6 +82,7 @@ export const MODULES = [
   },
   {
     name: 'chat',
+    access: 'projects',
     path: '/chat',
     label: 'Team Chat',
     icon: 'chat',
@@ -86,6 +98,7 @@ export const MODULES = [
   },
   {
     name: 'releases',
+    access: 'projects',
     path: '/releases',
     label: 'Releases',
     icon: 'rocket',
@@ -114,6 +127,7 @@ export const MODULES = [
     icon: 'settings',
     section: 'footer',
     phase: null,
+    access: 'everyone',
     summary: 'Personal preferences and workspace settings.',
     planned: ['Profile', 'Notification preferences', 'Workspace settings'],
   },

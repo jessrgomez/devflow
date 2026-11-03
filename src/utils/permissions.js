@@ -21,6 +21,32 @@ export function canOpenTeamPage(permissions, permissionsByProject) {
 }
 
 /**
+ * May the person open this module (an entry of MODULES)? The one rule behind the sidebar, the
+ * router guard and the layout's "you lost access" redirect. Only decides what to show: the API
+ * checks every request.
+ *
+ * @param {{ access?: string }} module
+ * @param {{ permissions: string[], permissionsByProject: object, workspaceLoaded?: boolean }} context
+ *   workspaceLoaded false: project permissions haven't arrived yet, so project modules stay
+ *   visible (the router waits for them before deciding).
+ */
+export function canOpenModule(module, { permissions, permissionsByProject, workspaceLoaded = true }) {
+  if (!module) return true
+  switch (module.access ?? 'everyone') {
+    case 'projects':
+      return (
+        hasPermission(permissions, PERMISSIONS.WORK_IN_ANY_PROJECT) ||
+        !workspaceLoaded ||
+        Object.keys(permissionsByProject ?? {}).length > 0
+      )
+    case 'team':
+      return canOpenTeamPage(permissions, permissionsByProject)
+    default:
+      return true
+  }
+}
+
+/**
  * Does the person have this permission in the project? `permissionsByProject` is what the API
  * sent ({ projectId: [keys] }); a project that isn't in it is one they can't see.
  */

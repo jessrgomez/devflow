@@ -55,10 +55,19 @@ export class ApiError extends Error {
 }
 
 let unauthorizedHandler = null
+let forbiddenHandler = null
 
 /** Called whenever the API answers 401 (the session ended), e.g. to show the sign-in page. */
 export function onUnauthorized(handler) {
   unauthorizedHandler = handler
+}
+
+/**
+ * Called whenever the API answers 403: the screen offered something the person may no longer do
+ * (a role, membership or restriction changed), so their permissions should be loaded again.
+ */
+export function onForbidden(handler) {
+  forbiddenHandler = handler
 }
 
 function readCookie(name) {
@@ -120,6 +129,7 @@ export async function apiRequest(method, path, { body, quietUnauthorized = false
   const message = data?.detail || (response.status >= 500 ? UNREACHABLE_MESSAGE : `Request failed (${response.status}).`)
   const error = new ApiError(message, { status: response.status, errors: data?.errors ?? {} })
   if (response.status === 401 && !quietUnauthorized) unauthorizedHandler?.(error)
+  if (response.status === 403) forbiddenHandler?.(error)
   throw error
 }
 
