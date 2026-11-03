@@ -12,12 +12,14 @@ import static com.devflow.auth.ProjectPermission.MANAGE_CHANNELS;
 import static com.devflow.auth.ProjectPermission.MANAGE_MEMBERS;
 import static com.devflow.auth.ProjectPermission.MANAGE_RELEASES;
 import static com.devflow.auth.ProjectPermission.REOPEN_BUGS;
+import static com.devflow.auth.ProjectPermission.REVIEW_TASKS;
 import static com.devflow.auth.ProjectPermission.RUN_QA;
 import static com.devflow.auth.ProjectPermission.TRIAGE_BUGS;
 import static com.devflow.auth.ProjectPermission.UPDATE_BUGS;
 import static com.devflow.auth.ProjectPermission.UPDATE_PROJECT;
 import static com.devflow.auth.ProjectPermission.UPDATE_TASKS;
 import static com.devflow.auth.ProjectPermission.VERIFY_BUGS;
+import static com.devflow.auth.ProjectPermission.VERIFY_TASKS;
 import static com.devflow.auth.ProjectPermission.VIEW;
 import static com.devflow.project.ProjectRole.BACKEND_DEVELOPER;
 import static com.devflow.project.ProjectRole.FRONTEND_DEVELOPER;
@@ -55,7 +57,8 @@ import java.util.Set;
  *   chat.manage_channels     ✓   ✓          ✓          ✓           ✓      ✓   ✓        ✓
  *   tasks.assign, bugs.assign✓   ✓          ✓                                           ✓
  *   bugs.triage, bugs.close  ✓   ✓          ✓                                           ✓
- *   bugs.verify                  ✓          ✓                              ✓            only with one of these roles
+ *   bugs.verify, qa.verify       ✓          ✓                              ✓            only with one of these roles
+ *   tasks.review                 ✓          ✓                                           only with one of these roles
  *   qa.create, qa.execute        ✓          ✓                              ✓   ✓        ✓
  *   releases.manage          ✓              ✓                                           ✓
  *   releases.deploy                         ✓                                           ✓
@@ -73,7 +76,7 @@ import java.util.Set;
  *   - a private channel's members change who is in it (with chat.manage_channels)
  * Leaving a private channel you're in isn't a permission: anyone in it can, restricted or not.
  *
- * Verifying a fix is never granted by the workspace role alone, so an admin can't approve QA
+ * Approvals (verifying a fix, passing a task's review or QA) are never granted by the workspace role alone, so an admin can't approve QA
  * without being one of the project's testers or leads, and restrictions apply to admins and
  * managers who are members like to anyone else: being an admin bypasses no workflow check.
  * Pure functions: unit tested in ProjectPermissionsTest against the same table as the frontend
@@ -83,6 +86,7 @@ public final class ProjectPermissions {
 
     private static final Set<ProjectRole> LEADS = EnumSet.of(PROJECT_MANAGER, TEAM_LEAD, TECH_LEAD);
     private static final Set<ProjectRole> TESTERS = EnumSet.of(TEAM_LEAD, TECH_LEAD, QA_ENGINEER);
+    private static final Set<ProjectRole> REVIEWERS = EnumSet.of(TEAM_LEAD, TECH_LEAD);
     private static final Set<ProjectRole> NO_QA = EnumSet.of(PROJECT_MANAGER, FRONTEND_DEVELOPER,
             BACKEND_DEVELOPER, UI_UX_DESIGNER);
     private static final Set<ProjectRole> RELEASE_PLANNERS = EnumSet.of(PROJECT_MANAGER, TECH_LEAD);
@@ -186,6 +190,10 @@ public final class ProjectPermissions {
         }
         if (any(roles, TESTERS)) {
             permissions.add(VERIFY_BUGS);
+            permissions.add(VERIFY_TASKS);
+        }
+        if (any(roles, REVIEWERS)) {
+            permissions.add(REVIEW_TASKS); // approvals: never from the workspace role alone
         }
         if (everyProject || roles.isEmpty() || roles.stream().anyMatch(projectRole -> !NO_QA.contains(projectRole))) {
             permissions.add(CREATE_TESTS);

@@ -64,10 +64,17 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   // Lists and pickers of people use `people` and membersOf(), which leave removed accounts out.
   const usersById = computed(() => Object.fromEntries(users.value.map((user) => [user.id, user])))
   const people = computed(() => users.value.filter((user) => !user.removed))
+  /** People who can be added to projects and channels or given work: not deactivated or removed. */
+  const activePeople = computed(() => people.value.filter((user) => user.active !== false))
 
   /** The project's members who haven't been removed, in the project's order. */
   function membersOf(project) {
     return (project?.memberIds ?? []).map((id) => usersById.value[id]).filter((user) => user && !user.removed)
+  }
+
+  /** The project's members who can be given work or mentioned now (deactivated accounts can't). */
+  function activeMembersOf(project) {
+    return membersOf(project).filter((user) => user.active !== false)
   }
   const projectsById = computed(() =>
     Object.fromEntries(projects.value.map((project) => [project.id, project])),
@@ -218,6 +225,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     users,
     usersById,
     people,
+    activePeople,
+    activeMembersOf,
     membersOf,
     projects,
     projectsById,

@@ -66,6 +66,7 @@ const board = useTaskList(
 )
 
 const actions = useTaskBoardActions(board, {
+  moveDenial: (task, status) => perms.moveDenial(task, status),
   removedMessage: (task) => {
     const assignee = workspace.usersById[task.assigneeId]
     return assignee
@@ -262,6 +263,7 @@ const defaultProjectId = computed(() => {
       :saving-status="actions.savingStatusTaskId.value === actions.openTask.value?.id"
       :feedback="actions.detailsFeedback.value"
       :read-only-reason="openTaskReadOnlyReason"
+      :status-denial="(status) => perms.moveDenial(actions.openTask.value, status)"
       @close="actions.closeTaskDetails"
       @edit="actions.openEditTask"
       @change-status="actions.changeStatus"

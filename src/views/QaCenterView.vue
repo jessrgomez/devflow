@@ -99,7 +99,8 @@ const rows = computed(() => buildTestCaseRows(qa.testCases.value, qa.results.val
 const suites = computed(() => listSuites(qa.testCases.value))
 const members = computed(() =>
   workspace
-    .membersOf(project.value)
+    .activeMembersOf(project.value)
+    .filter((user) => user.role !== 'viewer')
     .filter((user) => canAssignOthers.value || user.id === workspace.currentUser?.id),
 )
 

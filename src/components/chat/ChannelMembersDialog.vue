@@ -46,10 +46,13 @@ const sameAsSaved = computed(
     chosen.value.every((id) => props.channel.memberIds.includes(id)),
 )
 // Members who left the project stay listed until someone takes them off.
+// Deactivated people already in the channel stay listed; others can't be added (the API refuses them).
 const people = computed(() => {
+  const inChannel = new Set(props.channel?.memberIds ?? [])
+  const addable = props.members.filter((user) => user.active !== false || inChannel.has(user.id))
   const onProject = new Set(props.members.map((user) => user.id))
   const former = (props.channel?.memberIds ?? []).filter((id) => !onProject.has(id)).map((id) => props.usersById[id]).filter(Boolean)
-  return [...props.members, ...former]
+  return [...addable, ...former]
 })
 const currentMembers = computed(() => (props.channel?.memberIds ?? []).map((id) => props.usersById[id]).filter(Boolean))
 

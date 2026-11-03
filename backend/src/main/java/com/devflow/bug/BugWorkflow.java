@@ -36,7 +36,7 @@ import java.util.Set;
  *                         by someone else. Admins and managers only with one of those project roles:
  *                         no bypass.
  *   close                 bugs.close, or the bug's reporter
- *   fail_qa               bugs.update or bugs.verify
+ *   fail_qa               bugs.verify (QA sends the fix back), or the assignee pulling their own fix back
  *   reopen                bugs.reopen
  * Viewers and people outside the project can do none of it (checked by AccessPolicy first).
  * The frontend offers only the actions the API lists as available (BugService), and the API
@@ -196,9 +196,9 @@ public final class BugWorkflow {
                 yield actor.can(ProjectPermission.REOPEN_BUGS) ? null : Denial.notAllowed(actor.why(
                         ProjectPermission.REOPEN_BUGS, "You can’t reopen bugs in this project."));
             }
-            case FAIL_QA -> actor.can(ProjectPermission.UPDATE_BUGS) || actor.can(ProjectPermission.VERIFY_BUGS) ? null
-                    : Denial.notAllowed(actor.why(ProjectPermission.UPDATE_BUGS,
-                            "You can’t send fixes back in this project."));
+            case FAIL_QA -> actor.canOrOwns(ProjectPermission.VERIFY_BUGS, isAssignee) ? null
+                    : Denial.notAllowed(actor.why(ProjectPermission.VERIFY_BUGS,
+                            "Only QA, the project’s Team Lead or Tech Lead, or the assignee can send this fix back."));
         };
     }
 

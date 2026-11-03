@@ -22,7 +22,7 @@ const props = defineProps({
   open: { type: Boolean, default: false },
   project: { type: Object, default: null },
   usersById: { type: Object, default: () => ({}) },
-  /** People who can be added (not removed accounts). */
+  /** People who can be added (active accounts; deactivated members already here stay). */
   people: { type: Array, default: () => [] },
   currentUserId: { type: String, default: null },
   /** May this person change members and roles? */

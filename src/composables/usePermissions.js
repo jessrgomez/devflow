@@ -13,10 +13,13 @@
  *   perms.whyNot(PROJECT_PERMISSIONS.DEPLOY, '…')  // '' when allowed, else the reason to show
  *   perms.canWork.value                            // may change anything there at all
  *   perms.readOnlyReason.value                     // why not, for a viewer or outsider
+ *   perms.moveDenial(task, 'qa')                   // '' or why the task can't move there (TaskWorkflow)
  */
 import { computed, unref } from 'vue'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+import { restrictionsOf } from '@/utils/permissions.js'
+import { taskMoveDenial } from '@/utils/taskWorkflow.js'
 
 export function usePermissions(project = null) {
   const auth = useAuthStore()
@@ -34,5 +37,16 @@ export function usePermissions(project = null) {
     canOpenModule: (module) => auth.canOpenModule(module),
     canWork,
     readOnlyReason: computed(() => (!target.value || canWork.value ? '' : auth.whyReadOnly())),
+    /** Why the task can't move to this status now ('' if it can), in its project; bugs have their own flow. */
+    moveDenial: (task, status, other = null) => {
+      const inProject = other ?? workspace.projectsById[task?.projectId] ?? target.value
+      if (!task || !inProject || task.type === 'bug') return ''
+      const userId = auth.user?.id
+      return taskMoveDenial(task, status, {
+        userId,
+        permissions: workspace.permissionsByProject[inProject.id] ?? [],
+        restrictions: restrictionsOf(inProject, userId),
+      })
+    },
   }
 }

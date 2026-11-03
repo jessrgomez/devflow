@@ -52,6 +52,7 @@ const board = useTaskList(
 )
 
 const actions = useTaskBoardActions(board, {
+  moveDenial: (task, status) => perms.moveDenial(task, status),
   removedMessage: (task) => `${task.key} was moved out of this project.`,
 })
 
@@ -224,6 +225,7 @@ async function saveProject(values) {
         :saving-status="actions.savingStatusTaskId.value === actions.openTask.value?.id"
         :feedback="actions.detailsFeedback.value"
         :read-only-reason="taskReadOnlyReason"
+        :status-denial="(status) => perms.moveDenial(actions.openTask.value, status)"
         @close="actions.closeTaskDetails"
         @edit="actions.openEditTask"
         @change-status="actions.changeStatus"
