@@ -64,7 +64,7 @@ export function validateNewAccount(values, existingAccounts) {
   if (!email) errors.email = 'Enter an email address.'
   else if (email.length > EMAIL_MAX || !EMAIL_PATTERN.test(email)) {
     errors.email = 'Enter a valid email address, like name@company.com.'
-  } else if (existingAccounts.some((account) => account.email.toLowerCase() === email)) {
+  } else if (existingAccounts.some((account) => account.email?.toLowerCase() === email)) {
     errors.email = 'Someone in this workspace already uses this email.'
   }
 

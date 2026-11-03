@@ -8,8 +8,22 @@ package com.devflow.user;
 public record UserResponse(String id, String name, String initials, String email, String title, String avatarColor,
         String role, boolean active, boolean removed) {
 
+    /** Everything, email included: for the person themselves (session) and for admins. */
     public static UserResponse from(User user) {
-        return new UserResponse(user.getId(), user.getName(), user.getInitials(), user.getEmail(), user.getTitle(),
-                user.getAvatarColor(), user.getRole().value(), user.isActive(), user.isRemoved());
+        return of(user, true);
+    }
+
+    /**
+     * The workspace directory entry others see: no email (data minimisation; nothing in the app
+     * needs someone else's email except the admins' Team & roles page, which has its own API).
+     */
+    public static UserResponse publicProfile(User user) {
+        return of(user, false);
+    }
+
+    /** With the email when {@code withEmail}, e.g. for yourself or when the reader has users.view. */
+    public static UserResponse of(User user, boolean withEmail) {
+        return new UserResponse(user.getId(), user.getName(), user.getInitials(), withEmail ? user.getEmail() : null,
+                user.getTitle(), user.getAvatarColor(), user.getRole().value(), user.isActive(), user.isRemoved());
     }
 }

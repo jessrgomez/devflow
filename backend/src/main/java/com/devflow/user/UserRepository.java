@@ -1,5 +1,6 @@
 package com.devflow.user;
 
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -11,6 +12,7 @@ import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 
 public interface UserRepository extends JpaRepository<User, String> {
@@ -26,6 +28,16 @@ public interface UserRepository extends JpaRepository<User, String> {
     Optional<User> findByEmailIgnoreCase(String email);
 
     boolean existsByEmailIgnoreCase(String email);
+
+    /**
+     * Locks every active admin who can sign in until the transaction ends, so two admins demoting
+     * or deactivating each other at the same time can't leave the workspace without one.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select u from User u
+            where u.role = 'admin' and u.active = true and u.passwordHash is not null and u.deletedAt is null""")
+    List<User> lockUsableAdmins();
 
     /** Active admins who can sign in, apart from one person (pass "" to count everyone). */
     @Query("""

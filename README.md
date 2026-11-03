@@ -53,6 +53,21 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
+## Backend authorization (Phase 7)
+
+The API enforces everything the screens show, whatever a client sends. See **Authorization** in
+`backend/README.md`. In short:
+
+- **Every endpoint** needs a session (401 otherwise) and the right effective permission in the record's
+  project (403). A test lists every endpoint and fails when a new one isn't covered.
+- **Nothing from the client is trusted:** roles, permissions, ids and project ids in requests.
+- **No privilege escalation:** nobody raises their own role or changes their own project role or restrictions.
+- **Accounts:** removing one takes `users.remove` and 30 days' deactivation. The last active admin stays,
+  even when two admins act at once.
+- **Audit log:** membership changes (project members, roles, restrictions, private channels) are recorded.
+- **Emails:** other people's emails are only sent to admins.
+- **Revalidation:** changes apply at the next request.
+
 ## Navigation and access in the UI (Phase 6)
 
 The screens follow the same permissions as the API, from one place. Hiding a button is not a security
