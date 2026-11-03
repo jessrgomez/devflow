@@ -1,6 +1,7 @@
 package com.devflow.live;
 
-import com.devflow.auth.Permission;
+import com.devflow.auth.ProjectPermission;
+import com.devflow.auth.ProjectPermissions;
 import com.devflow.auth.SessionCheck;
 import com.devflow.project.ProjectRepository;
 import com.devflow.user.User;
@@ -139,8 +140,8 @@ public class LiveConnections extends TextWebSocketHandler implements HttpSession
         Set<String> members = Set.copyOf(projects.findMemberIds(event.projectId()));
         Map<String, User> accounts = users.findAllByIdAsMap(connections.values().stream()
                 .map(connection -> connection.userId).distinct().toList());
-        return userId -> members.contains(userId) || (accounts.containsKey(userId)
-                && accounts.get(userId).getRole().has(Permission.WORK_IN_ANY_PROJECT));
+        return userId -> accounts.containsKey(userId) && ProjectPermissions.of(accounts.get(userId).getRole(),
+                members.contains(userId), null).contains(ProjectPermission.VIEW);
     }
 
     @TransactionalEventListener(fallbackExecution = true)

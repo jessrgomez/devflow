@@ -6,6 +6,7 @@ import com.devflow.auth.ProjectPermission;
 import com.devflow.bug.BugService;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.FieldErrors;
+import com.devflow.common.ForbiddenException;
 import com.devflow.common.Ids;
 import com.devflow.common.NotFoundException;
 import com.devflow.common.Text;
@@ -223,7 +224,9 @@ public class TestResultService {
         Evidence item = evidence.findById(evidenceId)
                 .filter(found -> Evidence.FILE.equals(found.getType()))
                 .orElseThrow(() -> new NotFoundException("This file no longer exists."));
-        results.findById(item.getResultId()).ifPresent(result -> projects.requireVisible(result.getProjectId()));
+        TestResult result = results.findById(item.getResultId())
+                .orElseThrow(() -> new NotFoundException("This file no longer exists."));
+        projects.requireVisible(result.getProjectId());
         EvidenceFile file = evidenceFiles.findById(evidenceId)
                 .orElseThrow(() -> new NotFoundException("This file no longer exists."));
         return new EvidenceDownload(item.getName(), item.getContentType(), file.getContent());
@@ -288,7 +291,7 @@ public class TestResultService {
                 errors.add("handoff.assigneeId", "Choose someone on this project.");
             } else if (assigneeId != null && !assigneeId.equals(currentUser.id())
                     && !access.has(project, ProjectPermission.ASSIGN_TASKS)) {
-                errors.add("handoff.assigneeId", TaskService.ASSIGN_MESSAGE);
+                throw new ForbiddenException(TaskService.ASSIGN_MESSAGE);
             }
             return null;
         }

@@ -80,7 +80,14 @@ async function saveProject(values) {
 
 <template>
   <div class="projects-page">
-    <PageHeader title="Projects" subtitle="Every project in the workspace, with its team and progress.">
+    <PageHeader
+      title="Projects"
+      :subtitle="
+        canManageProjects
+          ? 'Every project in the workspace, with its team and progress.'
+          : 'The projects you’re a member of, with their team and progress.'
+      "
+    >
       <template #actions>
         <button v-if="canManageProjects" type="button" class="btn btn--primary" :disabled="isLoading" @click="openCreateDialog">
           <AppIcon name="plus" :size="16" />

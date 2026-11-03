@@ -52,8 +52,8 @@ class QaIT extends ApiIntegrationTest {
         postJson("/api/test-cases/tc-311/results", """
                 {"status": "failed", "notes": "Broken", "handoff": {"type": "create", "title": "Saved card fails",
                  "priority": "high", "assigneeId": "u-3"}}""")
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errors['handoff.assigneeId']").value(org.hamcrest.Matchers.startsWith(
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.startsWith(
                         "Only the project’s Project Manager, Team Lead or Tech Lead can assign work")));
         postJson("/api/test-cases/tc-311/results", """
                 {"status": "failed", "notes": "Broken", "handoff": {"type": "create", "title": "Saved card fails",

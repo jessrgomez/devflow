@@ -130,8 +130,8 @@ public class BugService {
     // ---------- Reading ----------
 
     /**
-     * One page of bugs in a project, or in every project when projectId is "all" (everyone
-     * signed in can read every project). Filters left out (or blank) aren't applied.
+     * One page of bugs in a project, or in every project the signed-in user can see when
+     * projectId is "all". Filters left out (or blank) aren't applied.
      */
     @Transactional(readOnly = true)
     public BugPage list(String projectId, String text, String status, String severity, String priority,
@@ -372,6 +372,9 @@ public class BugService {
 
     private void moveFromTest(Task task, BugDetails bug, Action action, String note, String field) {
         Denial denial = BugWorkflow.denial(action, actor(task), state(task, bug), time.now());
+        if (denial != null && denial.kind() == Denial.Kind.NOT_ALLOWED) {
+            throw new ForbiddenException(denial.message());
+        }
         if (denial != null) {
             throw ValidationException.of(field, denial.message());
         }
@@ -522,9 +525,9 @@ public class BugService {
         return new BugWorkflow.Actor(currentUser.id(), access.permissionsIn(projects.require(task.getProjectId())));
     }
 
-    private static BugWorkflow.BugState state(Task task, BugDetails bug) {
+    private BugWorkflow.BugState state(Task task, BugDetails bug) {
         return new BugWorkflow.BugState(bug.getStatus(), task.getAssigneeId(), task.getReporterId(),
-                bug.getClosedAt());
+                bug.getClosedAt(), events.findFixerIds(task.getId()));
     }
 
     /** Adds a line to the bug's history, always after the previous one (the history is ordered by time). */

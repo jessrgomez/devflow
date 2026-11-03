@@ -19,8 +19,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Releases and their deployments. Managers and admins create and edit releases
- * and record deployments; CI can record deployments too (DeploymentWebhookController).
+ * Releases and their deployments. The project's Project Manager or Tech Lead, managers and
+ * admins (releases.manage) create and edit releases and record deployments; CI can record
+ * deployments too (DeploymentWebhookController).
  * A successful production deployment ships the release.
  */
 @Service
