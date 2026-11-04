@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -55,6 +56,10 @@ public class ChatService {
 
     static final int MESSAGE_MAX = 2000;
     private static final int EXCERPT_LENGTH = 140;
+    /** The project group's channel name (in links); Team Chat shows the project's name instead. */
+    static final String PROJECT_GROUP_NAME = "general";
+    private static final String PROJECT_GROUP_DESCRIPTION =
+            "Project announcements, collaboration and project-related discussions.";
 
     /** A conversation with what messages and notifications need to know about it. */
     private record ConversationInfo(Conversation conversation, String projectId, String label, Task task,
@@ -112,7 +117,8 @@ public class ChatService {
                     String key = key(Conversation.channel(channel.getId()));
                     MessageRepository.ConversationStats stat = stats.get(key);
                     return new ChannelSummaryResponse(channel.getId(), channel.getProjectId(), channel.getName(),
-                            channel.getDescription(), channel.isPrivate(), ChatResponses.sortedMembers(channel),
+                            channel.getDescription(), channel.isPrivate(), channel.isProjectGroup(),
+                            ChatResponses.sortedMembers(channel),
                             channel.getCreatedById(), channel.getCreatedAt(),
                             stat == null ? 0 : stat.messageCount(), stat == null ? null : stat.lastMessageAt(),
                             stat == null ? 0 : stat.unreadCount(), mentions.getOrDefault(key, 0L));
@@ -243,6 +249,56 @@ public class ChatService {
         ChannelResponse saved = ChannelResponse.from(channel);
         live.channelCreated(saved);
         return saved;
+    }
+
+    /**
+     * Every new project gets its project group, in the transaction that creates the project (if this
+     * fails, the project isn't created either). It is a public channel, so the people who can read
+     * and post in it are the project's members, now and whenever they change; nobody else is added.
+     * DevFlow Bot posts one "Project created" message in it. A project that already has its group
+     * keeps it (and the database allows only one per project).
+     */
+    @EventListener
+    void onProjectCreated(ProjectService.ProjectCreated created) {
+        Project project = created.project();
+        if (channels.existsByProjectIdAndProjectGroupTrue(project.getId())) {
+            return;
+        }
+        Instant now = time.now();
+        Channel group = channels.save(Channel.projectGroup(Ids.newId("c"), project.getId(), PROJECT_GROUP_NAME,
+                PROJECT_GROUP_DESCRIPTION, currentUser.id(), now));
+        setReadMarker(Conversation.channel(group.getId()), now);
+        Message welcome = messages.save(Message.system(Ids.newId("m"), project.getId(),
+                Conversation.channel(group.getId()), currentUser.id(), projectCreatedMessage(project), now));
+        audit.projectEvent("channel.project_group_created", project.getId(), "Created the project group of "
+                + project.getName() + " for its " + memberCount(project));
+
+        ChannelResponse saved = ChannelResponse.from(group);
+        live.channelCreated(saved);
+        live.messagePosted(MessageResponse.from(welcome), saved);
+    }
+
+    /** DevFlow Bot's "Project created" message: who created the project and how many people are on it. */
+    private String projectCreatedMessage(Project project) {
+        User creator = users.findById(currentUser.id()).orElse(null);
+        String createdBy = creator == null ? "Someone"
+                : creator.getName() + " (" + roleLabel(creator.getRole().value()) + ")";
+        return "Project created\n"
+                + "Project: " + project.getName() + "\n"
+                + "Created by: " + createdBy + "\n"
+                + "Members: " + project.getMemberIds().size() + "\n\n"
+                + "Welcome to the " + project.getName() + " project group.\n"
+                + "Use this channel for project announcements, collaboration, and project-related discussions.";
+    }
+
+    /** "manager" -> "Manager", as the workspace role is shown in Team & roles. */
+    private static String roleLabel(String role) {
+        return role.isEmpty() ? role : Character.toUpperCase(role.charAt(0)) + role.substring(1);
+    }
+
+    private static String memberCount(Project project) {
+        int count = project.getMemberIds().size();
+        return count + (count == 1 ? " member" : " members");
     }
 
     /**

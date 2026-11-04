@@ -163,6 +163,18 @@ Emails are `firstname.lastname@devflow.example`.
 and start the API. It creates that admin (or makes an existing person with that email an admin) only while no
 admin can sign in; afterwards the settings are ignored, so remove them.
 
+### Project groups on an existing database
+
+`V10__project_groups.sql` only adds columns. New projects get their group when they are created; projects
+made before need `scripts/backfill-project-groups.sql`, run by hand once V10 has run (start the backend once):
+
+```bash
+mysql -h <host> -P <port> -u <user> -p <database> < scripts/backfill-project-groups.sql
+```
+
+A public `#general` becomes the group; a project without one gets a new `#general`. No message or membership
+changes, and running it again changes nothing. It lists every project and its group at the end.
+
 ### Demo data and an empty database
 
 The `demo` profile is on by default and loads the same people, projects, tasks, test runs, chat and
@@ -232,11 +244,11 @@ endpoints it maps to.
 | PATCH  | `/test-cases/{testCaseId}` | Changes any test case form field | `qaService.updateTestCase` |
 | POST   | `/test-cases/{testCaseId}/results` | Records a result and does the bug handoff; returns `{ result, bugTask }` | `qaService.recordTestResult` |
 | GET    | `/evidence/{evidenceId}/content` | Downloads an evidence file | evidence links |
-| GET    | `/projects/{projectId}/channels` | Channels you can see (public ones, and private ones you're in) with `isPrivate`, `memberIds` and your `messageCount`, `lastMessageAt`, `unreadCount`, `unreadMentionCount` | `chatService.fetchProjectChat` |
+| GET    | `/projects/{projectId}/channels` | Channels you can see (public ones, and private ones you're in) with `isPrivate`, `isProjectGroup` (the project's own group, made with the project), `memberIds` and your `messageCount`, `lastMessageAt`, `unreadCount`, `unreadMentionCount` | `chatService.fetchProjectChat` |
 | POST   | `/projects/{projectId}/channels` | Creates a channel (`{ name, description, isPrivate, memberIds }`; a private one starts with you and `memberIds`, who must be on the project) | `chatService.createChannel` |
 | PUT    | `/channels/{channelId}/members` | A private channel's members (`{ memberIds }`), changed by its members; leaving yourself out leaves it. A private channel you're not in answers **404** everywhere, admins included | `chatService.updateChannelMembers` |
 | GET    | `/projects/{projectId}/discussions` | Tasks that have messages, with the same counts, most recent first | `chatService.fetchProjectChat` |
-| GET    | `/channels/{channelId}/messages`, `/tasks/{taskId}/messages` | `{ messages, lastReadAt }` | `chatService.fetchConversation` |
+| GET    | `/channels/{channelId}/messages`, `/tasks/{taskId}/messages` | `{ messages, lastReadAt }`; a message's `kind` is `user`, or `system` for DevFlow Bot ("Project created") | `chatService.fetchConversation` |
 | POST   | `/channels/{channelId}/messages`, `/tasks/{taskId}/messages` | Posts `{ body }`; returns `{ message, notifiedUserIds }` | `chatService.postMessage` |
 | PUT    | `/channels/{channelId}/read`, `/tasks/{taskId}/read` | Marks the conversation (and your notifications about it) read; returns `{ lastReadAt }` | `chatService.markConversationRead` |
 | GET    | `/notifications` | Your notifications, newest first, each with its `actor` | `notificationService.fetchNotifications` |
@@ -377,9 +389,11 @@ src/main/resources/
   db/migration/V7__private_channels.sql channels.is_private and channel_members (existing channels stay public)
   db/migration/V8__member_restrictions.sql project_members.restrictions (permission keys turned off; NULL: none)
   db/migration/V9__settings.sql         notification_preferences, workspace_settings (one row: name, session timeout)
+  db/migration/V10__project_groups.sql  channels.is_project_group (one per project), messages.kind ('user' | 'system')
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links
+  db/demo/V10_1__demo_project_groups.sql  The demo projects' #general become their project groups
   db/demo/V4_1__demo_former_staff.sql  Two deactivated demo people: one eligible for removal, one not yet
   db/demo/V5_1__demo_bug_details.sql   Steps, results and environments for the demo bugs; WEB-131 triaged
   db/demo/V6_1__demo_project_roles.sql Project roles for the demo people, from their job titles

@@ -53,6 +53,23 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
+## Project groups (collaboration, Phase 2)
+
+Every project has a **project group** in Team Chat: one channel, listed first and shown under the project's
+name ("Customer Portal"), for announcements and anything about the project.
+
+- **Made with the project.** Creating a project adds its group in the same transaction (if one fails, neither
+  is saved). Only one per project: the database refuses a second one.
+- **Its members are the project's members.** It is a public channel, so who can read and post follows the
+  project: people added to the project see it (with its history) right away; people removed lose it, old
+  messages included, also by a direct API request. Their messages stay for the others. Deactivated accounts
+  can't sign in; reactivated ones get it back. Viewers read it but can't post (as in every channel).
+- **DevFlow Bot** posts one "Project created" message: the project, who created it (and their workspace role),
+  how many members. It is a `system` message, shown as the bot in a card; nobody is notified.
+- **Existing projects:** their public `#general` is their group (demo data). For a real database, run
+  `backend/scripts/backfill-project-groups.sql` by hand once (see that file); it is safe to run again.
+- Not in this phase: notifications about it, Lark or WhatsApp.
+
 ## Settings (step 4d)
 
 **Settings** replaces the "planned" page. Every section is checked again by the API.
