@@ -23,6 +23,21 @@ export function conversationKey(conversation) {
   return `${conversation.type}:${conversation.id}`
 }
 
+/**
+ * What a channel is called in Team Chat: the project's own group goes by the project's name
+ * ("Customer Portal"), every other channel by "#name".
+ */
+export function channelLabel(channel, projectName) {
+  return channel.isProjectGroup && projectName ? projectName : `#${channel.name}`
+}
+
+/** The project group first, then the other channels by name. */
+export function sortChannels(channels) {
+  return [...channels].sort(
+    (a, b) => Number(Boolean(b.isProjectGroup)) - Number(Boolean(a.isProjectGroup)) || a.name.localeCompare(b.name),
+  )
+}
+
 export function parseConversationKey(key) {
   const separator = key.indexOf(':')
   return { type: key.slice(0, separator), id: key.slice(separator + 1) }
@@ -108,7 +123,8 @@ export function parseMessageBody(body, { mentionedUsers = [], tasksByKey = {} } 
 
 /**
  * Messages (oldest first) grouped by local day. Within a day, consecutive
- * messages by one author a few minutes apart share a header (startsGroup).
+ * messages by one author a few minutes apart share a header (startsGroup);
+ * a DevFlow Bot message (kind "system") always has its own.
  * The first message by someone else after `unreadAfter` gets the "New" divider.
  * Returns [{ dayKey, items: [{ message, startsGroup, startsUnread }] }].
  */
@@ -133,6 +149,8 @@ export function groupMessagesByDay(messages, { unreadAfter = null, currentUserId
       startsUnread ||
       !previous ||
       previous.authorId !== message.authorId ||
+      previous.kind === 'system' ||
+      message.kind === 'system' ||
       createdMs - Date.parse(previous.createdAt) > GROUP_WINDOW_MS
     days.at(-1).items.push({ message, startsGroup, startsUnread })
     previous = message

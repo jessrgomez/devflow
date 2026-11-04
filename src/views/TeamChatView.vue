@@ -5,7 +5,7 @@
  *   /chat/:projectKey/tickets/:taskKey   the discussion of one task
  *   ?message=m-12                        scrolls to and highlights a message (from notifications)
  * Tablet and wider: conversations on the left, the open one on the right
- * (#general opens by default). Phones: the list, or the open conversation with a Back button.
+ * (the project group, else #general, opens by default). Phones: the list, or the open conversation with a Back button.
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -28,7 +28,7 @@ import { useNotificationStore } from '@/stores/notificationStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { canSeeChannel } from '@/utils/channelValidation.js'
-import { conversationKey, formatNameList } from '@/utils/chatMessages.js'
+import { channelLabel, conversationKey, formatNameList, sortChannels } from '@/utils/chatMessages.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -89,9 +89,7 @@ const {
 const isChatLoading = computed(
   () => isWorkspaceLoading.value || chatStatus.value === 'idle' || chatStatus.value === 'loading',
 )
-const channels = computed(() =>
-  [...(chat.value?.channels ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
-)
+const channels = computed(() => sortChannels(chat.value?.channels ?? []))
 const tasks = computed(() => chat.value?.tasks ?? [])
 const tasksById = computed(() => Object.fromEntries(tasks.value.map((task) => [task.id, task])))
 const tasksByKey = computed(() => Object.fromEntries(tasks.value.map((task) => [task.key, task])))
@@ -116,18 +114,21 @@ const conversationNotFound = computed(
   () => chatStatus.value === 'success' && hasConversationInUrl.value && !activeConversation.value,
 )
 const conversationLabel = computed(() => {
-  if (activeChannel.value) return `#${activeChannel.value.name}`
+  if (activeChannel.value) return channelLabel(activeChannel.value, project.value?.name)
   if (activeTask.value) return `${activeTask.value.key} discussion`
   return ''
 })
 
-// With room for both panes, open #general (or the first channel) instead of an empty pane.
+// With room for both panes, open the project group (or #general, or the first channel) instead of an empty pane.
 watch(
   () => [chatStatus.value, route.fullPath, isTabletUp.value],
   () => {
     if (route.name !== 'chat' || !route.params.projectKey || route.params.channelName) return
     if (!isTabletUp.value || chatStatus.value !== 'success') return
-    const first = channels.value.find((channel) => channel.name === 'general') ?? channels.value[0]
+    const first =
+      channels.value.find((channel) => channel.isProjectGroup) ??
+      channels.value.find((channel) => channel.name === 'general') ??
+      channels.value[0]
     if (first) router.replace({ name: 'chat', params: { projectKey: route.params.projectKey, channelName: first.name } })
   },
   { immediate: true },
@@ -315,7 +316,7 @@ useLiveEvents((event) => {
 })
 
 const composerPlaceholder = computed(() => {
-  if (activeChannel.value) return `Message #${activeChannel.value.name}`
+  if (activeChannel.value) return `Message ${channelLabel(activeChannel.value, project.value?.name)}`
   if (activeTask.value) return `Discuss ${activeTask.value.key}. @mention someone to notify them`
   return ''
 })
@@ -427,6 +428,7 @@ function dropChannel(channelId) {
         <ChatSidebar
           class="chat__sidebar"
           :project-key="project.key"
+          :project-name="project.name"
           :channels="channels"
           :discussions="discussions"
           :active-key="activeKey"
@@ -465,6 +467,7 @@ function dropChannel(channelId) {
               :task="activeTask"
               :users-by-id="workspace.usersById"
               :project-key="project.key"
+              :project-name="project.name"
               :show-back="!isTabletUp"
               @back="backToList"
               @members="membersDialog.open = true"

@@ -10,6 +10,8 @@ import { conversationKey } from '@/utils/chatMessages.js'
 
 const props = defineProps({
   projectKey: { type: String, required: true },
+  /** Shown as the name of the project group. */
+  projectName: { type: String, default: '' },
   /** Channels with { unreadCount, unreadMentionCount }, in display order. */
   channels: { type: Array, default: () => [] },
   /** [{ task, unreadCount, unreadMentionCount }] in display order. */
@@ -60,9 +62,14 @@ function unreadLabel(item) {
             :class="{ 'is-active': isActive('channel', channel.id), 'is-unread': channel.unreadCount > 0 }"
             :aria-current="isActive('channel', channel.id) ? 'page' : undefined"
           >
-            <AppIcon :name="channel.isPrivate ? 'lock' : 'hash'" :size="16" class="chat-nav__icon" />
-            <span class="chat-nav__name">{{ channel.name }}</span>
-            <span v-if="channel.isPrivate" class="visually-hidden">(private)</span>
+            <AppIcon
+              :name="channel.isProjectGroup ? 'users' : channel.isPrivate ? 'lock' : 'hash'"
+              :size="16"
+              class="chat-nav__icon"
+            />
+            <span class="chat-nav__name">{{ channel.isProjectGroup && projectName ? projectName : channel.name }}</span>
+            <span v-if="channel.isProjectGroup" class="visually-hidden">(project group)</span>
+            <span v-else-if="channel.isPrivate" class="visually-hidden">(private)</span>
             <span
               v-if="channel.unreadCount"
               class="chat-nav__count"

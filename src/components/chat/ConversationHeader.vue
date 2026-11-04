@@ -1,6 +1,7 @@
 <script setup>
 /*
- * Title bar of the open conversation: a channel's name and purpose, or for a
+ * Title bar of the open conversation: a channel's name and purpose (the project
+ * group goes by the project's name), or for a
  * ticket discussion the task's key, title, status and assignee with a link to it.
  */
 import AppIcon from '@/components/base/AppIcon.vue'
@@ -15,6 +16,8 @@ const props = defineProps({
   task: { type: Object, default: null },
   usersById: { type: Object, default: () => ({}) },
   projectKey: { type: String, required: true },
+  /** Shown as the name of the project group. */
+  projectName: { type: String, default: '' },
   /** Phones: a Back button to the conversation list. */
   showBack: { type: Boolean, default: false },
 })
@@ -38,9 +41,16 @@ const assignee = () => (props.task?.assigneeId ? props.usersById[props.task.assi
 
     <div v-if="channel" class="conversation-header__text">
       <h2 class="conversation-header__title">
-        <AppIcon :name="channel.isPrivate ? 'lock' : 'hash'" :size="18" class="conversation-header__hash" />
-        {{ channel.name }}
-        <span v-if="channel.isPrivate" class="conversation-header__private">Private</span>
+        <AppIcon
+          :name="channel.isProjectGroup ? 'users' : channel.isPrivate ? 'lock' : 'hash'"
+          :size="18"
+          class="conversation-header__hash"
+        />
+        <span class="conversation-header__name">
+          {{ channel.isProjectGroup && projectName ? projectName : channel.name }}
+        </span>
+        <span v-if="channel.isProjectGroup" class="conversation-header__private">Project group</span>
+        <span v-else-if="channel.isPrivate" class="conversation-header__private">Private</span>
       </h2>
       <p v-if="channel.description" class="conversation-header__meta">{{ channel.description }}</p>
     </div>
@@ -99,7 +109,15 @@ const assignee = () => (props.task?.assigneeId ? props.usersById[props.task.assi
   min-width: 0;
 }
 
+.conversation-header__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .conversation-header__private {
+  flex-shrink: 0;
   padding: 0 var(--space-2);
   border-radius: 999px;
   background: var(--color-bg-subtle);

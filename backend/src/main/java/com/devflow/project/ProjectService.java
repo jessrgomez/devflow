@@ -29,11 +29,16 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ProjectService {
+
+    /** Published in the creating transaction, so Team Chat can add the project's group (see ChatService). */
+    public record ProjectCreated(Project project) {
+    }
 
     private final ProjectRepository projects;
     private final UserRepository users;
@@ -42,9 +47,11 @@ public class ProjectService {
     private final LiveUpdates live;
     private final AuditService audit;
     private final CurrentUser currentUser;
+    private final ApplicationEventPublisher events;
 
     public ProjectService(ProjectRepository projects, UserRepository users, TaskRepository tasks,
-            AccessPolicy access, LiveUpdates live, AuditService audit, CurrentUser currentUser) {
+            AccessPolicy access, LiveUpdates live, AuditService audit, CurrentUser currentUser,
+            ApplicationEventPublisher events) {
         this.projects = projects;
         this.users = users;
         this.tasks = tasks;
@@ -52,6 +59,7 @@ public class ProjectService {
         this.live = live;
         this.audit = audit;
         this.currentUser = currentUser;
+        this.events = events;
     }
 
     /** The project, or a 404. For the services that work inside a project. */
@@ -154,9 +162,11 @@ public class ProjectService {
 
         Project project = new Project("p-" + values.key().toLowerCase(Locale.ROOT), values.key());
         apply(project, values);
-        ProjectResponse saved = ProjectResponse.from(projects.save(project));
+        Project created = projects.save(project);
+        ProjectResponse saved = ProjectResponse.from(created);
         auditMembers(project, List.of());
         live.projectSaved(saved);
+        events.publishEvent(new ProjectCreated(created));
         return saved;
     }
 

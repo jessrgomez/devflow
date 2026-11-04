@@ -15,6 +15,9 @@ import java.util.Set;
 /**
  * A project channel, shown as #name. A public channel is open to every project member; a private
  * one only to its members (channel_members), whatever their workspace role.
+ *
+ * The project group is the project's own public channel (one per project, made with the project):
+ * Team Chat shows it under the project's name, and its members are the project's members.
  */
 @Entity
 @Table(name = "channels")
@@ -33,6 +36,9 @@ public class Channel {
 
     @Column(name = "is_private")
     private boolean privateChannel;
+
+    @Column(name = "is_project_group")
+    private boolean projectGroup;
 
     @Column(name = "created_by_id")
     private String createdById;
@@ -66,6 +72,14 @@ public class Channel {
         return channel;
     }
 
+    /** The project's group: always public, so it follows the project's members. */
+    static Channel projectGroup(String id, String projectId, String name, String description, String createdById,
+            Instant createdAt) {
+        Channel channel = new Channel(id, projectId, name, description, createdById, createdAt);
+        channel.projectGroup = true;
+        return channel;
+    }
+
     public String getId() {
         return id;
     }
@@ -84,6 +98,10 @@ public class Channel {
 
     public boolean isPrivate() {
         return privateChannel;
+    }
+
+    public boolean isProjectGroup() {
+        return projectGroup;
     }
 
     public String getCreatedById() {
