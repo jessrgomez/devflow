@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeVersion, toDeploymentPayload, validateDeploymentForm, validateReleaseForm } from './releaseValidation.js'
+import { canSeeChannel, toChannelPayload } from './channelValidation.js'
 import { validateTaskForm } from './taskValidation.js'
 
 const releaseForm = (fields) => ({ version: '2.15.0', name: '', description: '', targetDate: '', ...fields })
@@ -75,5 +76,25 @@ describe('task form', () => {
     const past = taskForm({ dueDate: '2020-01-01' })
     expect(validateTaskForm(past, { isNew: true }).dueDate).toBe('The due date can’t be in the past.')
     expect(validateTaskForm(past, { isNew: false }).dueDate).toBeUndefined()
+  })
+})
+
+describe('channels', () => {
+  it('sends a private channel with its members, a public one without', () => {
+    const form = { name: ' leads ', description: '', memberIds: ['u-5'] }
+    expect(toChannelPayload({ ...form, isPrivate: false })).toEqual({ name: 'leads', description: '' })
+    expect(toChannelPayload({ ...form, isPrivate: true })).toEqual({
+      name: 'leads',
+      description: '',
+      isPrivate: true,
+      memberIds: ['u-5'],
+    })
+  })
+
+  it('shows a private channel only to its members', () => {
+    const leads = { isPrivate: true, memberIds: ['u-4', 'u-5'] }
+    expect(canSeeChannel(leads, 'u-5')).toBe(true)
+    expect(canSeeChannel(leads, 'u-1')).toBe(false)
+    expect(canSeeChannel({ isPrivate: false, memberIds: [] }, 'u-1')).toBe(true)
   })
 })

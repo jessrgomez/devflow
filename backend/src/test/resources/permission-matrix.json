@@ -1,0 +1,344 @@
+{
+  "about": "Expected project permissions per workspace role, membership and project role (no restrictions). Checked by ProjectPermissionsTest (backend) and permissions.test.js (frontend mirror).",
+  "cases": [
+    {
+      "note": "members outside the project get nothing",
+      "role": "member",
+      "member": false,
+      "projectRole": null,
+      "permissions": []
+    },
+    {
+      "note": "viewers outside the project get nothing",
+      "role": "viewer",
+      "member": false,
+      "projectRole": null,
+      "permissions": []
+    },
+    {
+      "note": "viewers only see their projects",
+      "role": "viewer",
+      "member": true,
+      "projectRole": null,
+      "permissions": [
+        "projects.view"
+      ]
+    },
+    {
+      "note": "a project role never lifts a viewer",
+      "role": "viewer",
+      "member": true,
+      "projectRole": "project_manager",
+      "permissions": [
+        "projects.view"
+      ]
+    },
+    {
+      "note": "a member without a project role",
+      "role": "member",
+      "member": true,
+      "projectRole": null,
+      "permissions": [
+        "bugs.create",
+        "bugs.reopen",
+        "bugs.update",
+        "chat.manage_channels",
+        "chat.send",
+        "projects.view",
+        "qa.create",
+        "qa.execute",
+        "tasks.create",
+        "tasks.update"
+      ]
+    },
+    {
+      "note": "developers",
+      "role": "member",
+      "member": true,
+      "projectRole": "frontend_developer",
+      "permissions": [
+        "bugs.create",
+        "bugs.reopen",
+        "bugs.update",
+        "chat.manage_channels",
+        "chat.send",
+        "projects.view",
+        "tasks.create",
+        "tasks.update"
+      ]
+    },
+    {
+      "note": "developers",
+      "role": "member",
+      "member": true,
+      "projectRole": "backend_developer",
+      "permissions": [
+        "bugs.create",
+        "bugs.reopen",
+        "bugs.update",
+        "chat.manage_channels",
+        "chat.send",
+        "projects.view",
+        "tasks.create",
+        "tasks.update"
+      ]
+    },
+    {
+      "note": "designers",
+      "role": "member",
+      "member": true,
+      "projectRole": "ui_ux_designer",
+      "permissions": [
+        "bugs.create",
+        "bugs.reopen",
+        "bugs.update",
+        "chat.manage_channels",
+        "chat.send",
+        "projects.view",
+        "tasks.create",
+        "tasks.update"
+      ]
+    },
+    {
+      "note": "QA engineers",
+      "role": "member",
+      "member": true,
+      "projectRole": "qa_engineer",
+      "permissions": [
+        "bugs.create",
+        "bugs.reopen",
+        "bugs.update",
+        "bugs.verify",
+        "chat.manage_channels",
+        "chat.send",
+        "projects.view",
+        "qa.create",
+        "qa.execute",
+        "qa.verify",
+        "tasks.create",
+        "tasks.update"
+      ]
+    },
+    {
+      "note": "the Project Manager",
+      "role": "member",
+      "member": true,
+      "projectRole": "project_manager",
+      "permissions": [
+        "bugs.assign",
+        "bugs.close",
+        "bugs.create",
+        "bugs.reopen",
+        "bugs.triage",
+        "bugs.update",
+        "chat.manage_channels",
+        "chat.send",
+        "projects.manage_members",
+        "projects.view",
+        "releases.manage",
+        "settings.manage_project",
+        "tasks.assign",
+        "tasks.create",
+        "tasks.update"
+      ]
+    },
+    {
+      "note": "the Team Lead",
+      "role": "member",
+      "member": true,
+      "projectRole": "team_lead",
+      "permissions": [
+        "bugs.assign",
+        "bugs.close",
+        "bugs.create",
+        "bugs.reopen",
+        "bugs.triage",
+        "bugs.update",
+        "bugs.verify",
+        "chat.manage_channels",
+        "chat.send",
+        "projects.manage_members",
+        "projects.view",
+        "qa.create",
+        "qa.execute",
+        "qa.verify",
+        "tasks.assign",
+        "tasks.create",
+        "tasks.review",
+        "tasks.update"
+      ]
+    },
+    {
+      "note": "the Tech Lead",
+      "role": "member",
+      "member": true,
+      "projectRole": "tech_lead",
+      "permissions": [
+        "bugs.assign",
+        "bugs.close",
+        "bugs.create",
+        "bugs.reopen",
+        "bugs.triage",
+        "bugs.update",
+        "bugs.verify",
+        "chat.manage_channels",
+        "chat.send",
+        "projects.view",
+        "qa.create",
+        "qa.execute",
+        "qa.verify",
+        "releases.deploy",
+        "releases.manage",
+        "tasks.assign",
+        "tasks.create",
+        "tasks.review",
+        "tasks.update"
+      ]
+    },
+    {
+      "note": "managers only see the projects they are members of",
+      "role": "manager",
+      "member": false,
+      "projectRole": null,
+      "permissions": []
+    },
+    {
+      "note": "a manager runs the projects they are on, without a project role",
+      "role": "manager",
+      "member": true,
+      "projectRole": null,
+      "permissions": [
+        "bugs.assign",
+        "bugs.close",
+        "bugs.create",
+        "bugs.reopen",
+        "bugs.triage",
+        "bugs.update",
+        "chat.manage_channels",
+        "chat.send",
+        "projects.manage_members",
+        "projects.update",
+        "projects.view",
+        "qa.create",
+        "qa.execute",
+        "releases.deploy",
+        "releases.manage",
+        "settings.manage_project",
+        "tasks.assign",
+        "tasks.create",
+        "tasks.update"
+      ]
+    },
+    {
+      "note": "admins work in every project, but never verify or review without a role for it",
+      "role": "admin",
+      "member": false,
+      "projectRole": null,
+      "permissions": [
+        "bugs.assign",
+        "bugs.close",
+        "bugs.create",
+        "bugs.reopen",
+        "bugs.triage",
+        "bugs.update",
+        "chat.manage_channels",
+        "chat.send",
+        "projects.manage_members",
+        "projects.update",
+        "projects.view",
+        "qa.create",
+        "qa.execute",
+        "releases.deploy",
+        "releases.manage",
+        "settings.manage_project",
+        "tasks.assign",
+        "tasks.create",
+        "tasks.update"
+      ]
+    },
+    {
+      "note": "a project role is ignored for someone who is not a member",
+      "role": "admin",
+      "member": false,
+      "projectRole": "qa_engineer",
+      "permissions": [
+        "bugs.assign",
+        "bugs.close",
+        "bugs.create",
+        "bugs.reopen",
+        "bugs.triage",
+        "bugs.update",
+        "chat.manage_channels",
+        "chat.send",
+        "projects.manage_members",
+        "projects.update",
+        "projects.view",
+        "qa.create",
+        "qa.execute",
+        "releases.deploy",
+        "releases.manage",
+        "settings.manage_project",
+        "tasks.assign",
+        "tasks.create",
+        "tasks.update"
+      ]
+    },
+    {
+      "note": "an admin who is the Tech Lead verifies and reviews",
+      "role": "admin",
+      "member": true,
+      "projectRole": "tech_lead",
+      "permissions": [
+        "bugs.assign",
+        "bugs.close",
+        "bugs.create",
+        "bugs.reopen",
+        "bugs.triage",
+        "bugs.update",
+        "bugs.verify",
+        "chat.manage_channels",
+        "chat.send",
+        "projects.manage_members",
+        "projects.update",
+        "projects.view",
+        "qa.create",
+        "qa.execute",
+        "qa.verify",
+        "releases.deploy",
+        "releases.manage",
+        "settings.manage_project",
+        "tasks.assign",
+        "tasks.create",
+        "tasks.review",
+        "tasks.update"
+      ]
+    },
+    {
+      "note": "a manager who is the PM still does not verify",
+      "role": "manager",
+      "member": true,
+      "projectRole": "project_manager",
+      "permissions": [
+        "bugs.assign",
+        "bugs.close",
+        "bugs.create",
+        "bugs.reopen",
+        "bugs.triage",
+        "bugs.update",
+        "chat.manage_channels",
+        "chat.send",
+        "projects.manage_members",
+        "projects.update",
+        "projects.view",
+        "qa.create",
+        "qa.execute",
+        "releases.deploy",
+        "releases.manage",
+        "settings.manage_project",
+        "tasks.assign",
+        "tasks.create",
+        "tasks.update"
+      ]
+    }
+  ]
+}

@@ -18,16 +18,15 @@ import TaskFormDialog from '@/components/tasks/TaskFormDialog.vue'
 import { useTaskBoardActions } from '@/composables/useTaskBoardActions.js'
 import { useTaskFilters } from '@/composables/useTaskFilters.js'
 import { useTaskList } from '@/composables/useTaskList.js'
-import { PERMISSIONS } from '@/constants/roles.js'
+import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { fetchProjectTasks } from '@/services/taskService.js'
-import { useAuthStore } from '@/stores/authStore.js'
+import { usePermissions } from '@/composables/usePermissions.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { filterTasks } from '@/utils/taskFilters.js'
 
 const route = useRoute()
 const workspace = useWorkspaceStore()
-const auth = useAuthStore()
 const toast = useToastStore()
 
 const project = computed(() => workspace.findProjectByKey(route.params.projectKey))
@@ -53,6 +52,7 @@ const board = useTaskList(
 )
 
 const actions = useTaskBoardActions(board, {
+  moveDenial: (task, status) => perms.moveDenial(task, status),
   removedMessage: (task) => `${task.key} was moved out of this project.`,
 })
 
@@ -80,11 +80,19 @@ const assigneeOptions = computed(() => [
 ])
 
 // ---------- What this person may change (the API enforces the same rules) ----------
-const canManageProjects = computed(() => auth.can(PERMISSIONS.MANAGE_PROJECTS))
-const canWork = computed(() => auth.canWorkIn(project.value))
-const readOnlyReason = computed(() => (canWork.value ? '' : auth.whyReadOnly()))
+const perms = usePermissions(project)
+const canEditProject = computed(
+  () => perms.canIn(PROJECT_PERMISSIONS.UPDATE_PROJECT) || perms.canIn(PROJECT_PERMISSIONS.MANAGE_PROJECT_SETTINGS),
+)
+const canCreateTasks = computed(() => perms.canIn(PROJECT_PERMISSIONS.CREATE_TASKS))
+const canUpdateTasks = computed(() => perms.canIn(PROJECT_PERMISSIONS.UPDATE_TASKS))
+const readOnlyReason = perms.readOnlyReason
+// The task drawer: editing needs tasks.update (restrictions can take it away).
+const taskReadOnlyReason = computed(() =>
+  perms.whyNot(PROJECT_PERMISSIONS.UPDATE_TASKS),
+)
 // Bugs move through the bug workflow (Issues & Bugs), so they can't be dragged to another column.
-const canMoveTask = (task) => canWork.value && task.type !== 'bug'
+const canMoveTask = (task) => canUpdateTasks.value && task.type !== 'bug'
 
 // ---------- Edit project (name, color, members) ----------
 const projectDialog = reactive({ open: false })
@@ -132,12 +140,12 @@ async function saveProject(values) {
         <template #subtitle>{{ project.description || 'No description yet.' }}</template>
         <template #actions>
           <AvatarStack :users="members" :size="30" class="board-page__members" />
-          <button v-if="canManageProjects" type="button" class="btn btn--secondary" @click="projectDialog.open = true">
+          <button v-if="canEditProject" type="button" class="btn btn--secondary" @click="projectDialog.open = true">
             <AppIcon name="pencil" :size="14" />
             Edit project
           </button>
           <button
-            v-if="canWork"
+            v-if="canCreateTasks"
             type="button"
             class="btn btn--primary"
             :disabled="isBoardLoading || board.status.value === 'error'"
@@ -177,10 +185,10 @@ async function saveProject(values) {
           v-if="!isBoardLoading && board.tasks.value.length === 0"
           icon="kanban"
           title="No tasks in this project yet"
-          :description="canWork ? 'Create the first task to start the board.' : 'Tasks will show up here once the team adds them.'"
+          :description="canCreateTasks ? 'Create the first task to start the board.' : 'Tasks will show up here once the team adds them.'"
           class="board-page__state"
         >
-          <button v-if="canWork" type="button" class="btn btn--primary btn--sm" @click="actions.openCreateTask">
+          <button v-if="canCreateTasks" type="button" class="btn btn--primary btn--sm" @click="actions.openCreateTask">
             <AppIcon name="plus" :size="14" />
             Create a task
           </button>
@@ -205,7 +213,7 @@ async function saveProject(values) {
           :can-move="canMoveTask"
           @move-task="actions.changeStatus"
         />
-        <p v-if="!isBoardLoading && visibleTasks.length && canWork" class="board-page__hint">
+        <p v-if="!isBoardLoading && visibleTasks.length && canUpdateTasks" class="board-page__hint">
           Drag cards between columns, or open a task to change its status.
         </p>
       </template>
@@ -218,7 +226,8 @@ async function saveProject(values) {
         :users-by-id="workspace.usersById"
         :saving-status="actions.savingStatusTaskId.value === actions.openTask.value?.id"
         :feedback="actions.detailsFeedback.value"
-        :read-only-reason="readOnlyReason"
+        :read-only-reason="taskReadOnlyReason"
+        :status-denial="(status) => perms.moveDenial(actions.openTask.value, status)"
         @close="actions.closeTaskDetails"
         @edit="actions.openEditTask"
         @change-status="actions.changeStatus"

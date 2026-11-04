@@ -30,6 +30,8 @@ const props = defineProps({
   feedback: { type: Object, default: null },
   /** Set when the person's role can't change this task: the reason to show. */
   readOnlyReason: { type: String, default: '' },
+  /** (status) => '' or why the task can't move there now (the development flow, TaskWorkflow). */
+  statusDenial: { type: Function, default: () => '' },
 })
 
 const emit = defineEmits(['close', 'edit', 'change-status'])
@@ -44,6 +46,18 @@ const discussionLink = computed(() =>
     ? { name: 'chat-ticket', params: { projectKey: props.project.key, taskKey: props.task.key } }
     : null,
 )
+// Statuses the person can't move the task to are shown but not offered; when there's none,
+// the next step's reason says who it's waiting for.
+const isBlocked = (statusKey) => statusKey !== props.task?.status && Boolean(props.statusDenial(statusKey))
+const waitingReason = computed(() => {
+  if (!props.task || props.task.type === 'bug') return ''
+  const others = TASK_STATUSES.filter((status) => status.key !== props.task.status)
+  if (others.some((status) => !isBlocked(status.key))) return ''
+  const index = TASK_STATUSES.findIndex((status) => status.key === props.task.status)
+  const next = TASK_STATUSES[index + 1] ?? TASK_STATUSES[index - 1]
+  return next ? props.statusDenial(next.key) : ''
+})
+
 // Bugs move through the bug workflow (Issues & Bugs), not the status menu.
 const isBug = computed(() => props.task?.type === 'bug')
 const bugLink = computed(() => (isBug.value ? { name: 'bug', params: { bugKey: props.task.key } } : null))
@@ -80,7 +94,12 @@ const projectBoardLink = computed(() =>
           aria-describedby="task-details-status-feedback"
           @change="emit('change-status', { task, status: $event.target.value })"
         >
-          <option v-for="status in TASK_STATUSES" :key="status.key" :value="status.key">
+          <option
+            v-for="status in TASK_STATUSES"
+            :key="status.key"
+            :value="status.key"
+            :disabled="isBlocked(status.key)"
+          >
             {{ status.label }}
           </option>
         </select>
@@ -93,6 +112,7 @@ const projectBoardLink = computed(() =>
           <template v-if="savingStatus">Saving…</template>
           <template v-else-if="feedback">{{ feedback.message }}</template>
           <template v-else-if="readOnlyReason">{{ readOnlyReason }}</template>
+          <template v-else-if="waitingReason">{{ waitingReason }}</template>
           <template v-else-if="isBug">Bugs move through triage, the fix and QA on their page.</template>
         </p>
         <RouterLink v-if="bugLink" :to="bugLink" class="btn btn--secondary btn--sm details__bug-link">

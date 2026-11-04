@@ -5,9 +5,17 @@
  */
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
+import { PERMISSIONS, PROJECT_PERMISSIONS, getPermissionLabel } from '@/constants/roles.js'
 import * as authService from '@/services/authService.js'
-import { hasPermission, readOnlyReason } from '@/utils/permissions.js'
+import { getModule } from '@/constants/modules.js'
+import {
+  canOpenModule as canOpenModuleFor,
+  canOpenTeamPage,
+  canWorkInProject,
+  hasPermission,
+  readOnlyReason,
+  restrictionsOf,
+} from '@/utils/permissions.js'
 import { useWorkspaceStore } from './workspaceStore.js'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -104,9 +112,32 @@ export const useAuthStore = defineStore('auth', () => {
     return hasPermission(permissions.value, permission)
   }
 
-  /** Tasks, bugs and comments in the project (the API's tasks.update permission there). */
+  /** The project object, from an id or the project itself. */
+  function projectOf(project) {
+    if (!project) return null
+    return typeof project === 'string' ? (useWorkspaceStore().projectsById[project] ?? null) : project
+  }
+
+  /**
+   * Can the workspace role and membership change anything in the project (not a viewer, not an
+   * outsider)? Each action then has its own permission (canIn), which restrictions can remove.
+   */
   function canWorkIn(project) {
-    return useWorkspaceStore().can(project, PROJECT_PERMISSIONS.EDIT_TASKS)
+    return canWorkInProject(permissions.value, projectOf(project), user.value?.id)
+  }
+
+  /**
+   * Why the person can't do this in the project, or '' if they can: a viewer or outsider, a
+   * restriction on their membership, or `fallback` (their roles don't give it).
+   */
+  function whyNotIn(project, permission, fallback = 'Your project role doesn’t include this.') {
+    const target = projectOf(project)
+    if (canIn(target, permission)) return ''
+    if (!canWorkIn(target)) return whyReadOnly()
+    if (restrictionsOf(target, user.value?.id).includes(permission)) {
+      return `“${getPermissionLabel(permission)}” is turned off for you in ${target.name}. Ask its Project Manager or Team Lead if you need it.`
+    }
+    return fallback
   }
 
   function canManageMembersOf(project) {
@@ -116,6 +147,24 @@ export const useAuthStore = defineStore('auth', () => {
   /** Any permission in a project (PROJECT_PERMISSIONS), as the API calculated it. */
   function canIn(project, permission) {
     return useWorkspaceStore().can(project, permission)
+  }
+
+  /**
+   * May the person open this module (a MODULES name or entry)? Sidebar, router guard and layout
+   * all ask this, so the rule lives in one place (canOpenModule in utils/permissions.js).
+   */
+  function canOpenModule(module) {
+    const workspace = useWorkspaceStore()
+    return canOpenModuleFor(typeof module === 'string' ? getModule(module) : module, {
+      permissions: permissions.value,
+      permissionsByProject: workspace.permissionsByProject,
+      workspaceLoaded: workspace.status === 'ready',
+    })
+  }
+
+  /** Team & roles: admins, and anyone who may change some project's members (once the workspace loaded). */
+  function canOpenTeam() {
+    return canOpenTeamPage(permissions.value, useWorkspaceStore().permissionsByProject)
   }
 
   function whyReadOnly() {
@@ -139,6 +188,9 @@ export const useAuthStore = defineStore('auth', () => {
     canWorkIn,
     canManageMembersOf,
     canIn,
+    whyNotIn,
+    canOpenModule,
+    canOpenTeam,
     whyReadOnly,
   }
 })

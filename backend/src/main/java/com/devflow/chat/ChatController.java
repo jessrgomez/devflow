@@ -25,7 +25,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 public class ChatController {
 
-    public record ChannelRequest(String name, String description) {
+    /** isPrivate and memberIds are optional: a public channel by default; a private one starts with you and memberIds. */
+    public record ChannelRequest(String name, String description, Boolean isPrivate, List<String> memberIds) {
+    }
+
+    public record ChannelMembersRequest(List<String> memberIds) {
     }
 
     public record MessageRequest(String body) {
@@ -45,7 +49,15 @@ public class ChatController {
     @PostMapping("/projects/{projectId}/channels")
     @ResponseStatus(HttpStatus.CREATED)
     public ChannelResponse createChannel(@PathVariable String projectId, @RequestBody ChannelRequest request) {
-        return chat.createChannel(projectId, request.name(), request.description());
+        return chat.createChannel(projectId, request.name(), request.description(),
+                Boolean.TRUE.equals(request.isPrivate()), request.memberIds());
+    }
+
+    /** A private channel's members: { memberIds }. Its members change it; leaving yourself out leaves it. */
+    @PutMapping("/channels/{channelId}/members")
+    public ChannelResponse updateChannelMembers(@PathVariable String channelId,
+            @RequestBody ChannelMembersRequest request) {
+        return chat.updateChannelMembers(channelId, request.memberIds());
     }
 
     @GetMapping("/projects/{projectId}/discussions")

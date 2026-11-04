@@ -23,7 +23,7 @@ import { useTaskFilters } from '@/composables/useTaskFilters.js'
 import { RESULT_FILTERS, getResultMeta } from '@/constants/qaMeta.js'
 import { getStatusMeta } from '@/constants/taskMeta.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
-import { useAuthStore } from '@/stores/authStore.js'
+import { usePermissions } from '@/composables/usePermissions.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { computeQaSummary } from '@/utils/dashboardMetrics.js'
@@ -46,17 +46,21 @@ const toast = useToastStore()
 const project = computed(() => workspace.findProjectByKey(route.params.projectKey))
 
 // Writing test cases and recording results needs work access to the project (the API checks the same).
-const auth = useAuthStore()
-// Writing tests and recording results needs qa.execute in the project: QA Engineers, the Team Lead
-// and Tech Lead, members without a project role, managers and admins (the API checks the same).
-const canWork = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.RUN_QA))
+// Writing test cases needs qa.create and recording results qa.execute in the project: QA Engineers,
+// the Team Lead and Tech Lead, members without a project role, managers and admins (the API checks the same).
+const perms = usePermissions(project)
+const canWrite = computed(() => perms.canIn(PROJECT_PERMISSIONS.CREATE_TESTS))
+const canRun = computed(() => perms.canIn(PROJECT_PERMISSIONS.RUN_QA))
 const readOnlyReason = computed(() => {
-  if (canWork.value || !project.value) return ''
-  if (!auth.canWorkIn(project.value)) return auth.whyReadOnly()
-  return 'Your project role doesn’t include QA: you can follow the tests and results here, and QA Engineers or leads run them.'
+  if ((canWrite.value && canRun.value) || !project.value) return ''
+  const fallback =
+    'Your project role doesn’t include QA: you can follow the tests and results here, and QA Engineers or leads run them.'
+  return (
+    perms.whyNot(PROJECT_PERMISSIONS.RUN_QA, fallback) || perms.whyNot(PROJECT_PERMISSIONS.CREATE_TESTS, fallback)
+  )
 })
-// Handing a failure to someone else needs tasks.assign; without it, a new bug goes to you or nobody.
-const canAssignOthers = computed(() => auth.canIn(project.value, PROJECT_PERMISSIONS.ASSIGN_TASKS))
+// Handing a failure to someone else needs bugs.assign; without it, a new bug goes to you or nobody.
+const canAssignOthers = computed(() => perms.canIn(PROJECT_PERMISSIONS.ASSIGN_BUGS))
 const isWorkspaceLoading = computed(() => workspace.status === 'idle' || workspace.status === 'loading')
 const hasNoProjects = computed(() => workspace.status === 'ready' && workspace.projects.length === 0)
 const projectNotFound = computed(
@@ -95,7 +99,8 @@ const rows = computed(() => buildTestCaseRows(qa.testCases.value, qa.results.val
 const suites = computed(() => listSuites(qa.testCases.value))
 const members = computed(() =>
   workspace
-    .membersOf(project.value)
+    .activeMembersOf(project.value)
+    .filter((user) => user.role !== 'viewer')
     .filter((user) => canAssignOthers.value || user.id === workspace.currentUser?.id),
 )
 
@@ -294,7 +299,7 @@ async function submitResult(payload) {
         </template>
         <template #actions>
           <button
-            v-if="canWork"
+            v-if="canWrite"
             type="button"
             class="btn btn--primary"
             :disabled="isLoading || qa.status.value === 'error'"
@@ -330,7 +335,7 @@ async function submitResult(payload) {
           description="Write the first test case: the steps to run and what should happen. Then record results as you test."
           class="qa-page__state"
         >
-          <button v-if="canWork" type="button" class="btn btn--primary btn--sm" @click="openCreateCase">
+          <button v-if="canWrite" type="button" class="btn btn--primary btn--sm" @click="openCreateCase">
             <AppIcon name="plus" :size="14" />
             Create a test case
           </button>
@@ -365,7 +370,7 @@ async function submitResult(payload) {
               :project-key="project.key"
               :case-link="caseLink"
               :loading="isLoading"
-              :can-run="canWork"
+              :can-run="canRun"
               @run="openRecordResult"
             />
           </BasePanel>
@@ -382,6 +387,8 @@ async function submitResult(payload) {
         :tasks-by-id="tasksById"
         :feedback="detailsFeedback"
         :read-only-reason="readOnlyReason"
+        :can-edit="canWrite"
+        :can-run="canRun"
         @close="closeCaseDetails"
         @edit="openEditCase"
         @record="openRecordResult"

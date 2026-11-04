@@ -29,6 +29,7 @@ import {
   getEnvironmentMeta,
   getSeverityMeta,
 } from '@/constants/bugMeta.js'
+import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { getStatusMeta, getTypeMeta } from '@/constants/taskMeta.js'
 import {
   attachFiles,
@@ -39,6 +40,7 @@ import {
   updateBug,
 } from '@/services/bugService.js'
 import { useAuthStore } from '@/stores/authStore.js'
+import { usePermissions } from '@/composables/usePermissions.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { changedBugFields } from '@/utils/bugValidation.js'
@@ -57,7 +59,8 @@ const history = useAsyncData(bugKey, fetchBugHistory)
 const qaRuns = useAsyncData(() => bug.value?.id ?? null, fetchBugTestResults)
 
 const isLoading = computed(() => status.value === 'idle' || status.value === 'loading')
-const isNotFound = computed(() => status.value === 'error' && error.value?.status === 404)
+// A bug in a project you're not on reads as not found, like every other page of such a project.
+const isNotFound = computed(() => status.value === 'error' && [403, 404].includes(error.value?.status))
 const project = computed(() => (bug.value ? workspace.projectsById[bug.value.projectId] : null))
 
 watch(
@@ -93,31 +96,53 @@ useLiveEvents((event) => {
 })
 
 // ---------- Permissions (from the API: what this person can do now) ----------
-const canWork = computed(() => auth.canWorkIn(project.value))
+const perms = usePermissions(project)
+const canWork = perms.canWork
 const readOnlyReason = computed(() => {
   if (!bug.value) return ''
-  if (!canWork.value) return auth.whyReadOnly()
+  if (!canWork.value) return perms.readOnlyReason.value
+  const cantEdit = perms.whyNot(PROJECT_PERMISSIONS.UPDATE_BUGS)
+  if (cantEdit) return cantEdit
   if (!bug.value.canEdit) return `${bug.value.key} is closed. Reopen it to change it or add files.`
   return ''
 })
+const canComment = computed(() => perms.canIn(PROJECT_PERMISSIONS.CHAT))
 const availableActions = computed(() =>
   BUG_ACTIONS.filter((action) => bug.value?.availableActions.includes(action.key)),
 )
 
-/** Why there's nothing to do here (shown when no step is available to this person). */
+/** The step that moves a bug forward from each status. */
+const NEXT_STEP = {
+  open: 'triage',
+  triaged: 'start',
+  in_progress: 'submit_for_qa',
+  ready_for_qa: 'start_qa',
+  qa_testing: 'pass_qa',
+  verified: 'close',
+}
+
+/**
+ * Who the bug is waiting for, shown when this person can't take its next step themselves
+ * (other steps, like Fail QA, may still be offered). Mirrors the rules in BugWorkflow.java.
+ */
 const waitingFor = computed(() => {
   const current = bug.value
-  if (!current || !canWork.value || availableActions.value.length > 0) return ''
+  if (!current || !canWork.value) return ''
+  const next = NEXT_STEP[current.status]
+  if (next && current.availableActions.includes(next)) return ''
   const name = (id) => workspace.usersById[id]?.name
+  const canAssign = perms.canIn(PROJECT_PERMISSIONS.ASSIGN_BUGS)
   return {
-    open: 'Waiting for a manager or admin to triage it.',
+    open: 'Waiting for the Project Manager, Team Lead or Tech Lead to triage it.',
     triaged: current.assigneeId
       ? `Waiting for ${name(current.assigneeId) ?? 'the assignee'} to start work.`
-      : 'Assign someone (Edit) so work can start.',
+      : canAssign
+        ? 'Assign someone (Edit) so work can start.'
+        : 'Waiting for the Project Manager or a lead to assign it.',
     in_progress: `Being fixed by ${name(current.assigneeId) ?? 'the assignee'}.`,
-    ready_for_qa: 'Waiting for someone other than the assignee to test the fix.',
-    qa_testing: `Being tested by ${name(current.qaTesterId) ?? 'QA'}.`,
-    verified: 'Waiting for the reporter, a manager or an admin to close it.',
+    ready_for_qa: 'Waiting for a QA Engineer, Team Lead or Tech Lead who didn’t work on the fix to test it.',
+    qa_testing: `Being tested by ${name(current.qaTesterId) ?? 'QA'}. Only a QA Engineer, Team Lead or Tech Lead who didn’t work on the fix can verify it.`,
+    verified: 'Waiting for the reporter, the Project Manager, Team Lead or Tech Lead to close it.',
     closed: 'This bug is closed.',
   }[current.status]
 })
@@ -187,7 +212,7 @@ const qaEvidence = computed(() =>
       v-else-if="isNotFound"
       icon="bug"
       title="Bug not found"
-      :description="`There's no bug with the ID “${bugKey}”. It may be a task, or the ID may be mistyped.`"
+      :description="`There's no bug with the ID “${bugKey}” in your projects. It may be a task, belong to a project you're not on, or the ID may be mistyped.`"
       class="bug-page__state"
     >
       <RouterLink :to="{ name: 'issues' }" class="btn btn--secondary btn--sm">Back to Issues & Bugs</RouterLink>
@@ -304,8 +329,8 @@ const qaEvidence = computed(() =>
               :members="workspace.membersOf(project)"
               :users-by-id="workspace.usersById"
               :current-user-id="auth.user?.id"
-              :can-comment="canWork"
-              :read-only-reason="auth.whyReadOnly()"
+              :can-comment="canComment"
+              :read-only-reason="perms.whyNot(PROJECT_PERMISSIONS.CHAT)"
             />
           </BasePanel>
 

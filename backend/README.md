@@ -76,15 +76,20 @@ Everyone signs in with their email and password. Passwords are stored only as sa
 | Role    | Can do |
 | ------- | ------ |
 | admin   | Everything below, plus add people, change roles, deactivate, reset passwords |
-| manager | Create and edit projects (name, color, members); see and work in every project |
+| manager | Create projects; run the projects they're members of (name, color, members, the leads' permissions), only those |
 | member  | See and work in the projects they're a member of; their **project role** there decides the details |
 | viewer  | See the projects they're a member of, change nothing (except marking their own notifications and conversations read) |
 
 **Project roles and permissions.** Each project member can have a project role (Project Manager, Team Lead,
 Tech Lead, Frontend/Backend Developer, UI/UX Designer, QA Engineer). `auth/ProjectPermissions.java` turns
-the workspace role, membership and project role into permissions per project (`projects.view`,
-`tasks.update`, `tasks.assign`, `bugs.triage`, `bugs.verify`, `bugs.close`, `qa.execute`, `chat.send`,
-`releases.manage`, `projects.manage_members`); the table is in that class. `auth/AccessPolicy.java` checks
+the workspace role, membership, project roles and the membership's **restrictions**
+(`project_members.restrictions`) into effective permissions per project (`projects.view`,
+`projects.update`, `projects.manage_members`, `tasks.create|update|assign`,
+`bugs.create|update|assign|triage|verify|close|reopen`, `qa.create|execute`, `chat.send|manage_channels`,
+`releases.manage|deploy`). The table is in that class. Ownership (assignee, reporter, channel member) is
+checked by the services through `ProjectPermissions.Result#hasOrOwns`. Workspace permissions
+(`auth/Permission.java`): `projects.create`, `projects.manage_all`, `projects.work_in_any|own`,
+`users.view|manage|deactivate|remove|restore`. `auth/AccessPolicy.java` checks
 them before every read of a project's data and every change: someone who can't see a project gets **403**
 ("You're not a member of this project."), and its records are left out of lists, search and live updates.
 Verifying a fix (`bugs.verify`) is never given by the workspace role alone. Roles and memberships are read
@@ -104,7 +109,51 @@ from the database on each request, so changes apply at once. There is always at 
 - **No automatic deletion:** nothing is ever deleted automatically, and nothing is ever deleted permanently.
 - **Audit log:** every account operation is written in the same transaction to the admin-only audit log
   (`audit/`): created, role changed, deactivated, reactivated, password reset or changed, removed, restored,
-  and the first admin's setup.
+  and the first admin's setup. So are membership changes: project members added or removed, project roles,
+  member restrictions, and who is in a private channel (created, added, removed, left).
+
+### Authorization (Phase 7)
+
+How the API protects itself, whatever the client sends:
+
+- **Authentication:** every `/api/**` endpoint needs a session, except checking the session, signing in, the
+  health check and the two integration webhooks, which check a token or signature of their own.
+  `ActiveAccountFilter` reads the account on every request and ends the session at once when the account is
+  deactivated, removed, or its password changed afterwards.
+- **Membership and permissions:** every service checks the signed-in user's effective permissions in the
+  record's project (`AccessPolicy`, `ProjectPermissions`) before reading or changing it. Records of another
+  project answer 403, or 404 for a private channel you're not in. Lists and search leave them out.
+- **Nothing is trusted from the client.**
+  - The acting user, their role and permissions always come from the session and the database.
+  - Ids in bodies are checked against the record's project: assignees, related tasks, releases, linked
+    tests and channel members.
+  - Fields the API doesn't accept, such as `projectId`, `reporterId` or `key` on a task, are ignored.
+  - Unknown roles and permission keys are refused.
+- **No privilege escalation:**
+  - Only admins change workspace roles, and there's no role above admin to raise yourself to.
+  - Nobody changes their own project role or restrictions.
+  - Only managers and admins add or remove a Project Manager, or restrict a PM, manager or admin.
+  - A project role never lifts a viewer.
+  - No workspace role bypasses `bugs.verify` or a restriction.
+- **Accounts:** each account action has its own key (`users.manage`, `users.deactivate`, `users.remove`,
+  `users.restore`, all admin). Removal only applies to accounts deactivated for 30 days, never to yourself.
+  The last active admin can't be demoted or deactivated. The admins are locked while that's checked
+  (`UserRepository.lockUsableAdmins`), so two admins demoting each other at once can't leave none.
+- **Directory:** `/api/users`, project members, notification actors and live updates carry no one else's
+  email; only admins (`users.view`) and the person themselves see it.
+- **Consistent errors:** 401 `{"detail": "Sign in to continue."}` and 403 with the reason, both as
+  `application/problem+json`. A bad CSRF token is a 403 asking to reload. Every 403 from a service is logged
+  (method, path, user, reason).
+- **Revalidation:** roles, memberships and restrictions are read from the database on every request and every
+  live event, so a change applies to the next request; the people affected get a live event to reload theirs.
+- **Tested end to end:** `EndpointSecurityIT` lists every endpoint with who it's for, and fails when a new
+  endpoint isn't added to it. It checks the following for every endpoint:
+  - 401 without a session
+  - nothing of a project for someone outside it
+  - no changes by a viewer
+  - nothing admin-only for members and managers
+
+  It also checks request bodies, the last admin, account removal, emails and the audit of membership changes.
 
 **Demo accounts** (`demo` profile only; every one uses the password `DevFlow-demo-2026`): Daniel Okafor
 (admin), Sofia Alvarez (manager), Alex Rivera, Priya Natarajan and Marcus Chen (members), Hana Kim (viewer).
@@ -156,12 +205,18 @@ endpoints it maps to.
 | POST   | `/admin/users/{userId}/restore` | Admins: back from removed, as deactivated | `accountService.restoreAccount` |
 | GET    | `/admin/audit-log?userId=&page=&size=` | Admins: account operations, newest first | `accountService.fetchAccountHistory` |
 | GET    | `/me` | The signed-in user | (the session answer has it too) |
+| PATCH  | `/me` | Your own `{ name?, title?, avatarColor? }`; email and role can't change here | `settingsService.updateProfile` |
+| GET    | `/me/preferences` | Your notification settings `{ assigned, mentions, discussions, bugUpdates }` | `settingsService.fetchPreferences` |
+| PATCH  | `/me/preferences` | Any of those; a kind that's off isn't created for you | `settingsService.updatePreferences` |
+| GET    | `/workspace` | `{ name, sessionTimeoutMinutes }`, for every signed-in page | `settingsService.fetchWorkspace` |
+| GET    | `/admin/settings` | Admins (`settings.manage_system`): the workspace settings, the timeout choices and a read-only `security` overview | `settingsService.fetchSystemSettings` |
+| PATCH  | `/admin/settings` | Admins: `{ workspaceName?, sessionTimeoutMinutes? }` (60, 240, 480, 720 or 1440); audited, `workspace.saved` live | `settingsService.updateSystemSettings` |
 | GET    | `/users` | Everyone in the workspace, by name, with `role`, `active` and `removed` (removed people stay, for history) | `workspaceService.fetchUsers` |
 | GET    | `/projects` | The projects you can see, by name, each with `memberIds` and `memberRoles` (`{ userId: projectRole }`) | `workspaceService.fetchProjects` |
 | GET    | `/projects/permissions` | Your permissions in each project you can see: `{ projectId: ["projects.view", "tasks.update", ...] }` | `workspaceService.fetchProjectPermissions` |
 | POST   | `/projects` | Creates a project (`{ name, key, description, color, memberIds }`), id `p-<key>` | `projectService.createProject` |
 | PATCH  | `/projects/{projectId}` | Changes name, description, color or memberIds (the key can't change). Members who stay keep their project role; new ones have none | `projectService.updateProject` |
-| PUT    | `/projects/{projectId}/members` | `{ members: [{ userId, projectRole }] }`, the whole list in order. Managers, admins and the project's Project Manager or Team Lead. **403** when changing your own role, or (not a manager/admin) adding, changing or removing a Project Manager. Audited | `projectService.updateProjectMembers` |
+| PUT    | `/projects/{projectId}/members` | `{ members: [{ userId, projectRole, restrictions? }] }`, the whole list in order; `restrictions` are permission keys turned off for that member (left out: unchanged; not `projects.view`). Managers, admins and the project's Project Manager or Team Lead. **403** when changing your own role or restrictions, or (not a manager/admin) adding, changing or removing a Project Manager, or restricting a Project Manager, manager or admin. Audited | `projectService.updateProjectMembers` |
 | GET    | `/projects/stats` | Task counts per project | `projectService.fetchProjectStats` |
 | GET    | `/projects/{projectId}/members` | The project's members, in order | dashboard |
 | GET    | `/projects/{projectId}/tasks` | The project's tasks | `taskService.fetchProjectTasks`, dashboard |
@@ -177,8 +232,9 @@ endpoints it maps to.
 | PATCH  | `/test-cases/{testCaseId}` | Changes any test case form field | `qaService.updateTestCase` |
 | POST   | `/test-cases/{testCaseId}/results` | Records a result and does the bug handoff; returns `{ result, bugTask }` | `qaService.recordTestResult` |
 | GET    | `/evidence/{evidenceId}/content` | Downloads an evidence file | evidence links |
-| GET    | `/projects/{projectId}/channels` | Channels with your `messageCount`, `lastMessageAt`, `unreadCount`, `unreadMentionCount` | `chatService.fetchProjectChat` |
-| POST   | `/projects/{projectId}/channels` | Creates a channel (`{ name, description }`) | `chatService.createChannel` |
+| GET    | `/projects/{projectId}/channels` | Channels you can see (public ones, and private ones you're in) with `isPrivate`, `memberIds` and your `messageCount`, `lastMessageAt`, `unreadCount`, `unreadMentionCount` | `chatService.fetchProjectChat` |
+| POST   | `/projects/{projectId}/channels` | Creates a channel (`{ name, description, isPrivate, memberIds }`; a private one starts with you and `memberIds`, who must be on the project) | `chatService.createChannel` |
+| PUT    | `/channels/{channelId}/members` | A private channel's members (`{ memberIds }`), changed by its members; leaving yourself out leaves it. A private channel you're not in answers **404** everywhere, admins included | `chatService.updateChannelMembers` |
 | GET    | `/projects/{projectId}/discussions` | Tasks that have messages, with the same counts, most recent first | `chatService.fetchProjectChat` |
 | GET    | `/channels/{channelId}/messages`, `/tasks/{taskId}/messages` | `{ messages, lastReadAt }` | `chatService.fetchConversation` |
 | POST   | `/channels/{channelId}/messages`, `/tasks/{taskId}/messages` | Posts `{ body }`; returns `{ message, notifiedUserIds }` | `chatService.postMessage` |
@@ -318,12 +374,16 @@ src/main/resources/
   db/migration/V4__account_lifecycle.sql  deactivated_at, deleted_at (soft removal) on users; audit_log
   db/migration/V5__bug_tracking.sql    bug_details, bug_attachments(+files), bug_events; existing bugs join the workflow
   db/migration/V6__project_roles.sql   project_members.project_role (nullable: existing members keep their rights)
+  db/migration/V7__private_channels.sql channels.is_private and channel_members (existing channels stay public)
+  db/migration/V8__member_restrictions.sql project_members.restrictions (permission keys turned off; NULL: none)
+  db/migration/V9__settings.sql         notification_preferences, workspace_settings (one row: name, session timeout)
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links
   db/demo/V4_1__demo_former_staff.sql  Two deactivated demo people: one eligible for removal, one not yet
   db/demo/V5_1__demo_bug_details.sql   Steps, results and environments for the demo bugs; WEB-131 triaged
   db/demo/V6_1__demo_project_roles.sql Project roles for the demo people, from their job titles
+  db/demo/V7_1__demo_private_channel.sql #leads in the Customer Portal, private to Sofia and Daniel
 ```
 
 Each feature has an entity per table, a Spring Data repository, a service holding the rules (transactions,

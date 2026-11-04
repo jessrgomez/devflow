@@ -7,10 +7,13 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
+import { useDiscardConfirm } from '@/composables/useDiscardConfirm.js'
 import FormField from '@/components/base/FormField.vue'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '@/constants/taskMeta.js'
 import { useAuthStore } from '@/stores/authStore.js'
+import { usePermissions } from '@/composables/usePermissions.js'
+import { NEW_TASK_STATUSES } from '@/utils/taskWorkflow.js'
 import { allowedAssignees, isAssigneeLocked } from '@/utils/permissions.js'
 import {
   STORY_POINT_OPTIONS,
@@ -75,10 +78,22 @@ const isDirty = computed(() => JSON.stringify(form) !== initialSnapshot.value)
 const selectedProject = computed(() => props.projects.find((project) => project.id === form.projectId) ?? null)
 const memberIds = computed(() => selectedProject.value?.memberIds ?? [])
 
-// Assigning work to someone else needs tasks.assign in the project (the API checks the same).
+// The development flow (TaskWorkflow): new tasks start in To do or In progress; an edit offers the
+// statuses this person may move the task to now. The API checks the same.
+const perms = usePermissions(selectedProject)
+function statusBlocked(statusKey) {
+  if (statusLocked.value) return false
+  if (!isEdit.value) return !NEW_TASK_STATUSES.includes(statusKey)
+  return statusKey !== props.task.status && Boolean(perms.moveDenial(props.task, statusKey, selectedProject.value))
+}
+
+// Assigning work to someone else needs tasks.assign (bugs.assign for a bug) in the project (the API checks the same).
 const auth = useAuthStore()
 const assignRule = computed(() => ({
-  canAssignOthers: auth.canIn(form.projectId, PROJECT_PERMISSIONS.ASSIGN_TASKS),
+  canAssignOthers: auth.canIn(
+    form.projectId,
+    form.type === 'bug' ? PROJECT_PERMISSIONS.ASSIGN_BUGS : PROJECT_PERMISSIONS.ASSIGN_TASKS,
+  ),
   userId: auth.user?.id,
   currentAssigneeId: props.task?.assigneeId ?? null,
 }))
@@ -93,10 +108,11 @@ const memberAssigneeOptions = computed(() => {
   if (currentAssigneeId && !ids.includes(currentAssigneeId)) ids.push(currentAssigneeId)
   return ids
     .map((id) => props.usersById[id])
-    .filter((user) => user && (!user.removed || user.id === currentAssigneeId))
+    .filter((user) => user && ((!user.removed && user.active !== false && user.role !== 'viewer') || user.id === currentAssigneeId))
     .map((user) => {
       let label = user.name
       if (user.removed) label = `${user.name} (removed)`
+      else if (user.active === false) label = `${user.name} (deactivated)`
       else if (!memberIds.value.includes(user.id)) label = `${user.name} (not on this project)`
       return { value: user.id, label }
     })
@@ -209,13 +225,15 @@ async function handleSubmit() {
   }
 }
 
-function confirmClose() {
+const confirmDiscard = useDiscardConfirm()
+
+async function confirmClose() {
   if (saving.value) return false
-  return !isDirty.value || window.confirm('Discard your changes to this task?')
+  return !isDirty.value || (await confirmDiscard('Discard your changes to this task?'))
 }
 
-function cancel() {
-  if (confirmClose()) emit('close')
+async function cancel() {
+  if (await confirmClose()) emit('close')
 }
 </script>
 
@@ -348,7 +366,12 @@ function cancel() {
                 :aria-describedby="describedBy"
                 :aria-invalid="invalid"
               >
-                <option v-for="status in TASK_STATUSES" :key="status.key" :value="status.key">
+                <option
+                  v-for="status in TASK_STATUSES"
+                  :key="status.key"
+                  :value="status.key"
+                  :disabled="statusBlocked(status.key)"
+                >
                   {{ status.label }}
                 </option>
               </select>

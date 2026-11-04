@@ -9,8 +9,10 @@ const props = defineProps({
   /** { totalCount, openCount, doneCount, openBugCount } or null while loading */
   stats: { type: Object, default: null },
   members: { type: Array, default: () => [] },
-  /** Shows the edit button (managers and admins). */
+  /** Shows the edit button (projects.update: managers and admins). */
   editable: { type: Boolean, default: false },
+  /** projects.manage_members: the members button reads "Members & roles", otherwise "Members" (view only). */
+  canManageMembers: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['edit', 'members'])
@@ -72,12 +74,12 @@ const percentDone = computed(() => {
       <button
         type="button"
         class="project-card__members"
-        :aria-label="`Members and project roles of ${project.name}`"
-        title="Members & roles"
+        :aria-label="canManageMembers ? `Members and project roles of ${project.name}` : `Members of ${project.name}`"
+        :title="canManageMembers ? 'Members & roles' : 'Members'"
         @click="emit('members', project)"
       >
         <AvatarStack :users="members" :size="26" />
-        <span class="project-card__members-label">Members &amp; roles</span>
+        <span class="project-card__members-label">{{ canManageMembers ? 'Members & roles' : 'Members' }}</span>
       </button>
       <RouterLink :to="boardLink" class="btn btn--secondary btn--sm">
         Open board
@@ -89,6 +91,7 @@ const percentDone = computed(() => {
 
 <style scoped>
 .project-card {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -201,11 +204,41 @@ const percentDone = computed(() => {
   white-space: nowrap;
 }
 
+/*
+ * Narrow card (phones, three cards side by side): the members on their own line, then a
+ * full-width Open board. From 340px inside the card, side by side again. A container query, so it
+ * follows the card's width rather than the screen's.
+ */
 .project-card__footer {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: stretch;
   gap: var(--space-3);
   margin-top: auto;
+}
+
+.project-card__footer .project-card__members {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.project-card__footer .btn {
+  justify-content: center;
+}
+
+@container (min-width: 340px) {
+  .project-card__footer {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .project-card__footer .project-card__members {
+    align-self: auto;
+  }
+
+  .project-card__footer .btn {
+    flex: none;
+  }
 }
 </style>

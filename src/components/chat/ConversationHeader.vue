@@ -19,7 +19,7 @@ const props = defineProps({
   showBack: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['back'])
+const emit = defineEmits(['back', 'members'])
 
 const assignee = () => (props.task?.assigneeId ? props.usersById[props.task.assigneeId] : null)
 </script>
@@ -38,11 +38,22 @@ const assignee = () => (props.task?.assigneeId ? props.usersById[props.task.assi
 
     <div v-if="channel" class="conversation-header__text">
       <h2 class="conversation-header__title">
-        <AppIcon name="hash" :size="18" class="conversation-header__hash" />
+        <AppIcon :name="channel.isPrivate ? 'lock' : 'hash'" :size="18" class="conversation-header__hash" />
         {{ channel.name }}
+        <span v-if="channel.isPrivate" class="conversation-header__private">Private</span>
       </h2>
       <p v-if="channel.description" class="conversation-header__meta">{{ channel.description }}</p>
     </div>
+
+    <button
+      v-if="channel?.isPrivate"
+      type="button"
+      class="btn btn--secondary btn--sm conversation-header__members"
+      @click="emit('members')"
+    >
+      <AppIcon name="users" :size="16" />
+      {{ channel.memberIds.length }} {{ channel.memberIds.length === 1 ? 'member' : 'members' }}
+    </button>
 
     <div v-else-if="task" class="conversation-header__text">
       <h2 class="conversation-header__title">
@@ -84,7 +95,21 @@ const assignee = () => (props.task?.assigneeId ? props.usersById[props.task.assi
 }
 
 .conversation-header__text {
+  flex: 1;
   min-width: 0;
+}
+
+.conversation-header__private {
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  background: var(--color-bg-subtle);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+.conversation-header__members {
+  flex-shrink: 0;
 }
 
 .conversation-header__title {

@@ -10,6 +10,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
+import { useDiscardConfirm } from '@/composables/useDiscardConfirm.js'
 import FormField from '@/components/base/FormField.vue'
 import TestResultBadge from './TestResultBadge.vue'
 import { FIX_READY_STATUSES, TEST_RESULT_STATUSES } from '@/constants/qaMeta.js'
@@ -239,13 +240,15 @@ async function handleSubmit() {
   }
 }
 
-function confirmClose() {
+const confirmDiscard = useDiscardConfirm()
+
+async function confirmClose() {
   if (saving.value) return false
-  return !isDirty.value || window.confirm('Discard this result? It hasn’t been saved.')
+  return !isDirty.value || (await confirmDiscard('Discard this result? It hasn’t been saved.'))
 }
 
-function cancel() {
-  if (confirmClose()) emit('close')
+async function cancel() {
+  if (await confirmClose()) emit('close')
 }
 </script>
 

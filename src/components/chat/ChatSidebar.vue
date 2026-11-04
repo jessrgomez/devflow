@@ -60,8 +60,9 @@ function unreadLabel(item) {
             :class="{ 'is-active': isActive('channel', channel.id), 'is-unread': channel.unreadCount > 0 }"
             :aria-current="isActive('channel', channel.id) ? 'page' : undefined"
           >
-            <AppIcon name="hash" :size="16" class="chat-nav__icon" />
+            <AppIcon :name="channel.isPrivate ? 'lock' : 'hash'" :size="16" class="chat-nav__icon" />
             <span class="chat-nav__name">{{ channel.name }}</span>
+            <span v-if="channel.isPrivate" class="visually-hidden">(private)</span>
             <span
               v-if="channel.unreadCount"
               class="chat-nav__count"

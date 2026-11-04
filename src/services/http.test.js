@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, api, onUnauthorized } from './http.js'
+import { ApiError, api, onForbidden, onUnauthorized } from './http.js'
 
 function jsonResponse(status, body) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/problem+json' } })
@@ -69,6 +69,18 @@ describe('http', () => {
     expect(handler).toHaveBeenCalledTimes(1)
     await api.post('/auth/login', { body: {}, quietUnauthorized: true }).catch(() => {})
     expect(handler).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a 403 to the access handler, so permissions can be loaded again', async () => {
+    const handler = vi.fn()
+    onForbidden(handler)
+    fetchMock.mockResolvedValue(jsonResponse(403, { detail: 'You’re not a member of this project.' }))
+
+    const error = await api.post('/projects/p-web/tasks', { body: {} }).catch((err) => err)
+    expect(error.status).toBe(403)
+    expect(error.message).toBe('You’re not a member of this project.')
+    expect(handler).toHaveBeenCalledWith(error)
+    onForbidden(null)
   })
 
   it('explains when the server can’t be reached', async () => {

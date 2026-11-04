@@ -9,6 +9,7 @@
  *   postMessage(conversation, input)    -> POST .../messages
  *   markConversationRead(conversation)  -> PUT  .../read
  *   createChannel(projectId, input)     -> POST /api/projects/{projectId}/channels
+ *   updateChannelMembers(id, memberIds) -> PUT  /api/channels/{id}/members   (private channels)
  * Messages from others arrive live ("message.created", see liveService.js).
  */
 import { api } from './http.js'
@@ -45,7 +46,12 @@ export function markConversationRead(conversation) {
   return api.put(`${conversationPath(conversation)}/read`)
 }
 
-/** input: { name, description } */
+/** input: { name, description, isPrivate?, memberIds? } (a private channel starts with you and memberIds) */
 export function createChannel(projectId, input) {
   return api.post(`/projects/${encodeURIComponent(projectId)}/channels`, { body: input })
+}
+
+/** A private channel's members (its members change them; leaving yourself out leaves it). Resolves with the channel. */
+export function updateChannelMembers(channelId, memberIds) {
+  return api.put(`/channels/${encodeURIComponent(channelId)}/members`, { body: { memberIds } })
 }

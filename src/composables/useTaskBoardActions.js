@@ -16,7 +16,12 @@ import { useToastStore } from '@/stores/toastStore.js'
  * @param {Object} options
  * @param {(task) => string} options.removedMessage  Shown when a saved task no longer belongs on this board.
  */
-export function useTaskBoardActions(board, { removedMessage }) {
+/**
+ * @param {object} options
+ *   moveDenial(task, status): '' or why the person can't move the task there (the development
+ *   flow); the move is then explained without calling the API.
+ */
+export function useTaskBoardActions(board, { removedMessage, moveDenial = () => '' }) {
   const route = useRoute()
   const router = useRouter()
   const toast = useToastStore()
@@ -67,6 +72,11 @@ export function useTaskBoardActions(board, { removedMessage }) {
 
   async function changeStatus({ task, status }) {
     const newLabel = getStatusMeta(status).label
+    const denial = moveDenial(task, status)
+    if (denial) {
+      notify('error', `${task.key} stays in ${getStatusMeta(task.status).label}. ${denial}`)
+      return
+    }
     savingStatusTaskId.value = task.id
     try {
       await board.moveTask(task.id, status)

@@ -8,18 +8,19 @@ import ProjectFormDialog from '@/components/projects/ProjectFormDialog.vue'
 import ProjectMembersDialog from '@/components/projects/ProjectMembersDialog.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
-import { PERMISSIONS } from '@/constants/roles.js'
+import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { fetchProjectStats } from '@/services/projectService.js'
-import { useAuthStore } from '@/stores/authStore.js'
+import { usePermissions } from '@/composables/usePermissions.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 
 const workspace = useWorkspaceStore()
 const toast = useToastStore()
-const auth = useAuthStore()
 
 // Creating and editing projects is for managers and admins (the API checks the same).
-const canManageProjects = computed(() => auth.can(PERMISSIONS.MANAGE_PROJECTS))
+const perms = usePermissions()
+const canCreateProjects = computed(() => perms.can(PERMISSIONS.CREATE_PROJECTS))
+const seesEveryProject = computed(() => perms.can(PERMISSIONS.WORK_IN_ANY_PROJECT))
 
 const { data: stats, status, error, reload, refresh, refreshSoon } = useAsyncData('all-projects', () =>
   fetchProjectStats(),
@@ -80,9 +81,16 @@ async function saveProject(values) {
 
 <template>
   <div class="projects-page">
-    <PageHeader title="Projects" subtitle="Every project in the workspace, with its team and progress.">
+    <PageHeader
+      title="Projects"
+      :subtitle="
+        seesEveryProject
+          ? 'Every project in the workspace, with its team and progress.'
+          : 'The projects you’re a member of, with their team and progress.'
+      "
+    >
       <template #actions>
-        <button v-if="canManageProjects" type="button" class="btn btn--primary" :disabled="isLoading" @click="openCreateDialog">
+        <button v-if="canCreateProjects" type="button" class="btn btn--primary" :disabled="isLoading" @click="openCreateDialog">
           <AppIcon name="plus" :size="16" />
           New project
         </button>
@@ -112,10 +120,10 @@ async function saveProject(values) {
       v-else-if="workspace.projects.length === 0"
       icon="folder"
       title="No projects yet"
-      :description="canManageProjects ? 'Create a project to start planning tasks with your team.' : 'A manager or admin can create the first project.'"
+      :description="canCreateProjects ? 'Create a project to start planning tasks with your team.' : 'A manager or admin can create the first project.'"
       class="projects-page__state"
     >
-      <button v-if="canManageProjects" type="button" class="btn btn--primary btn--sm" @click="openCreateDialog">
+      <button v-if="canCreateProjects" type="button" class="btn btn--primary btn--sm" @click="openCreateDialog">
         <AppIcon name="plus" :size="14" />
         Create a project
       </button>
@@ -128,7 +136,11 @@ async function saveProject(values) {
         :project="project"
         :stats="statsByProjectId[project.id] ?? null"
         :members="membersOf(project)"
-        :editable="canManageProjects"
+        :editable="
+          perms.canIn(PROJECT_PERMISSIONS.UPDATE_PROJECT, project) ||
+            perms.canIn(PROJECT_PERMISSIONS.MANAGE_PROJECT_SETTINGS, project)
+        "
+        :can-manage-members="perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEMBERS, project)"
         @edit="openEditDialog"
         @members="openMembersDialog"
       />
@@ -138,10 +150,10 @@ async function saveProject(values) {
       :open="membersDialog.open"
       :project="membersProject"
       :users-by-id="workspace.usersById"
-      :people="workspace.people"
+      :people="workspace.activePeople"
       :current-user-id="workspace.currentUser?.id"
-      :can-manage="auth.canManageMembersOf(membersProject)"
-      :can-manage-project-manager="canManageProjects"
+      :can-manage="perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEMBERS, membersProject)"
+      :can-manage-project-manager="perms.can(PERMISSIONS.MANAGE_PROJECTS)"
       :submit="saveMembers"
       @close="membersDialog.open = false"
     />

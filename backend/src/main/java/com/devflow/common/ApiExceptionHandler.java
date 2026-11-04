@@ -36,8 +36,12 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, ex.getMessage());
     }
 
+    /** Refusals are logged (who, what), so repeated attempts at something not allowed can be reviewed. */
     @ExceptionHandler(ForbiddenException.class)
-    ProblemDetail forbidden(ForbiddenException ex) {
+    ProblemDetail forbidden(ForbiddenException ex, jakarta.servlet.http.HttpServletRequest request) {
+        java.security.Principal principal = request.getUserPrincipal();
+        log.warn("403 {} {} for {}: {}", request.getMethod(), request.getRequestURI(),
+                principal == null ? "anonymous" : principal.getName(), ex.getMessage());
         return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, ex.getMessage());
     }
 

@@ -67,16 +67,20 @@ class TasksIT extends ApiIntegrationTest {
 
     @Test
     void patchingChangesOnlyTheFieldsSent() throws Exception {
-        patchJson("/api/tasks/t-142", "{\"status\": \"qa\"}")
+        patchJson("/api/tasks/t-142", "{\"status\": \"in_review\"}")
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("qa"))
+                .andExpect(jsonPath("$.status").value("in_review"))
                 .andExpect(jsonPath("$.title").value("Build responsive invoice history table"))
                 .andExpect(jsonPath("$.assigneeId").value("u-1"));
         getJson("/api/projects/p-web/activity?limit=1")
                 .andExpect(jsonPath("$[0].type").value("status_change"))
-                .andExpect(jsonPath("$[0].detail").value("to In QA"));
+                .andExpect(jsonPath("$[0].detail").value("to In review"));
 
+        actAs(ADMIN); // Tech Lead: passes the review
+        patchJson("/api/tasks/t-142", "{\"status\": \"qa\"}").andExpect(status().isOk());
+        actAs("u-2"); // QA Engineer: passes QA
         patchJson("/api/tasks/t-142", "{\"status\": \"done\"}").andExpect(status().isOk());
+        actAs(MEMBER);
         getJson("/api/projects/p-web/activity?limit=1")
                 .andExpect(jsonPath("$[0].type").value("completed"))
                 .andExpect(jsonPath("$[0].detail").doesNotExist());
@@ -111,16 +115,16 @@ class TasksIT extends ApiIntegrationTest {
     void membersTakeWorkButOnlyLeadsGiveItToOthers() throws Exception {
         // Alex, a Frontend Developer: can take work and give up his own, not assign others.
         postJson("/api/projects/p-web/tasks", newTask("u-3", null))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errors.assigneeId").value(
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail").value(
                         "Only the project’s Project Manager, Team Lead or Tech Lead can assign work to someone else."
                                 + " You can assign it to yourself."));
         postJson("/api/projects/p-web/tasks", newTask(MEMBER, null)).andExpect(status().isCreated());
-        patchJson("/api/tasks/t-152", "{\"assigneeId\": \"u-4\"}").andExpect(status().isBadRequest());
+        patchJson("/api/tasks/t-152", "{\"assigneeId\": \"u-4\"}").andExpect(status().isForbidden());
         patchJson("/api/tasks/t-152", "{\"assigneeId\": \"u-1\"}").andExpect(status().isOk());
         patchJson("/api/tasks/t-152", "{\"assigneeId\": null}").andExpect(status().isOk());
         // Taking work away from someone else is assigning too.
-        patchJson("/api/tasks/t-147", "{\"assigneeId\": null}").andExpect(status().isBadRequest());
+        patchJson("/api/tasks/t-147", "{\"assigneeId\": null}").andExpect(status().isForbidden());
 
         actAs(ADMIN); // Tech Lead of Customer Portal
         patchJson("/api/tasks/t-147", "{\"assigneeId\": \"u-1\"}").andExpect(status().isOk());

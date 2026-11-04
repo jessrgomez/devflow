@@ -144,8 +144,8 @@ class ProjectRolesIT extends ApiIntegrationTest {
         actAs(ADMIN);
         getJson("/api/admin/audit-log?size=3")
                 .andExpect(jsonPath("$.items[*].summary", hasItems("Removed Hana Kim from Customer Portal")));
-        // A new member joins without a project role.
-        actAs(MANAGER);
+        // A new member joins without a project role (an admin: Sofia isn't on PAY).
+        actAs(ADMIN);
         patchJson("/api/projects/p-pay", "{\"memberIds\": [\"u-1\", \"u-2\", \"u-3\", \"u-5\", \"u-6\"]}")
                 .andExpect(jsonPath("$.memberRoles.u-6").doesNotExist())
                 .andExpect(jsonPath("$.memberRoles.u-2").value("qa_engineer"));

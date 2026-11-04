@@ -3,6 +3,7 @@ package com.devflow.user;
 import com.devflow.audit.AuditService;
 import com.devflow.auth.AccessPolicy;
 import com.devflow.auth.PasswordRules;
+import com.devflow.auth.Permission;
 import com.devflow.auth.Role;
 import com.devflow.common.ConflictException;
 import com.devflow.common.CurrentUser;
@@ -85,7 +86,7 @@ public class AccountService {
      */
     @Transactional(readOnly = true)
     public AccountPage list(String status, String query, String role, boolean eligibleOnly, int page, int size) {
-        access.requireManageUsers();
+        access.requireWorkspace(Permission.VIEW_USERS, "Only admins can see every account.");
         if (!STATUSES.contains(status)) {
             throw ValidationException.of("status", "Choose active, deactivated or removed.");
         }
@@ -139,10 +140,18 @@ public class AccountService {
         return announce(user);
     }
 
-    /** Changes role and/or active. Fields left out of the body keep their value. */
+    /** Changes role (users.manage) and/or active (users.deactivate). Fields left out of the body keep their value. */
     @Transactional
     public AccountResponse update(String userId, PatchBody changes) {
-        access.requireManageUsers();
+        if (changes.has("role") || !changes.has("active")) {
+            access.requireManageUsers();
+        }
+        if (changes.has("active")) {
+            access.requireWorkspace(Permission.DEACTIVATE_USERS, "Only admins can deactivate or reactivate accounts.");
+        }
+        // Before reading anyone: lock the admins, so the "keep one admin" check below sees every
+        // concurrent change (two admins demoting each other wait for one another).
+        List<User> usableAdmins = users.lockUsableAdmins();
         User user = require(userId);
         requireNotRemoved(user);
         Role role = Role.fromValue(changes.string("role", user.getRole().value())).orElse(null);
@@ -158,7 +167,7 @@ public class AccountService {
         boolean staysUsableAdmin = role == Role.ADMIN && active;
         boolean isUsableAdmin = user.getRole() == Role.ADMIN && user.isActive() && user.getPasswordHash() != null;
         if (errors.isEmpty() && isUsableAdmin && !staysUsableAdmin
-                && users.countUsableAdminsExcept(user.getId()) == 0) {
+                && usableAdmins.stream().noneMatch(admin -> !admin.getId().equals(user.getId()))) {
             errors.add(active ? "role" : "active",
                     "Keep at least one active admin, so someone can manage the workspace.");
         }
@@ -179,6 +188,30 @@ public class AccountService {
         AccountResponse saved = announce(user); // user.saved first, then the account's sessions are checked
         live.accountChanged(user.getId());
         return saved;
+    }
+
+    /**
+     * Settings > Profile: the signed-in person's own name, job title and avatar color. Email,
+     * role and password are changed elsewhere (by an admin, or Change password).
+     */
+    @Transactional
+    public UserResponse updateOwnProfile(PatchBody changes) {
+        User user = require(currentUser.id());
+        String name = Text.trim(changes.string("name", user.getName()));
+        String title = Text.trim(changes.string("title", user.getTitle()));
+        String color = changes.string("avatarColor", user.getAvatarColor());
+        FieldErrors errors = new FieldErrors();
+        checkName(errors, name);
+        if (title.length() > TITLE_MAX) {
+            errors.add("title", "Keep the job title under " + TITLE_MAX + " characters.");
+        }
+        if (!AVATAR_COLORS.contains(color)) {
+            errors.add("avatarColor", "Choose a color.");
+        }
+        errors.throwIfAny();
+        user.setProfile(name, initialsOf(name), title, color);
+        live.userSaved(UserResponse.publicProfile(user)); // names and avatars everywhere update
+        return UserResponse.from(user);
     }
 
     /** Sets a new temporary password. The person's open sessions are signed out. */
@@ -202,7 +235,7 @@ public class AccountService {
      */
     @Transactional
     public AccountResponse remove(String userId) {
-        access.requireManageUsers();
+        access.requireWorkspace(Permission.REMOVE_USERS, "Only admins can remove accounts.");
         User user = require(userId);
         Instant now = time.now();
         if (user.getId().equals(currentUser.id())) {
@@ -233,7 +266,7 @@ public class AccountService {
     /** Brings a removed account back as deactivated; an admin can then reactivate it. */
     @Transactional
     public AccountResponse restore(String userId) {
-        access.requireManageUsers();
+        access.requireWorkspace(Permission.RESTORE_USERS, "Only admins can restore accounts.");
         User user = require(userId);
         if (!user.isRemoved()) {
             throw new ConflictException(user.getName() + " isn't removed.");
@@ -255,7 +288,7 @@ public class AccountService {
 
     /** Tells every open page (user.saved) and returns the admin view. */
     private AccountResponse announce(User user) {
-        live.userSaved(UserResponse.from(user));
+        live.userSaved(UserResponse.publicProfile(user)); // sent to everyone: no email
         return AccountResponse.from(user, time.now());
     }
 

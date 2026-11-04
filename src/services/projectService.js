@@ -18,7 +18,10 @@ export function createProject(input) {
   return api.post('/projects', { body: input })
 }
 
-/** members: [{ userId, projectRole }] in order, the whole list; projectRole is a PROJECT_ROLES key or null. */
+/**
+ * members: [{ userId, projectRole, restrictions }] in order, the whole list; projectRole is a
+ * PROJECT_ROLES key or null, restrictions the permission keys turned off for them (left out: unchanged).
+ */
 export function updateProjectMembers(projectId, members) {
   return api.put(`/projects/${encodeURIComponent(projectId)}/members`, { body: { members } })
 }

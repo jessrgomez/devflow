@@ -8,8 +8,6 @@ import TaskStatusBadge from '@/components/tasks/TaskStatusBadge.vue'
 import TaskTypeIcon from '@/components/tasks/TaskTypeIcon.vue'
 import { selectRecentTasks } from '@/utils/dashboardMetrics.js'
 
-const RECENT_LIMIT = 6
-
 const props = defineProps({
   tasks: { type: Array, default: () => [] },
   /** Map of userId -> user, used to show assignees. */
@@ -17,6 +15,16 @@ const props = defineProps({
   loading: { type: Boolean, default: false },
   /** Used to link each task to its card on the project board. */
   projectKey: { type: String, default: null },
+  /**
+   * Tasks already chosen and ordered (e.g. the testing queue); shown as given, up to `limit`.
+   * Without it, the most recently updated of `tasks` are shown.
+   */
+  items: { type: Array, default: null },
+  limit: { type: Number, default: 6 },
+  title: { type: String, default: 'Recent tasks' },
+  subtitle: { type: String, default: 'Most recently updated in this project' },
+  emptyTitle: { type: String, default: 'No tasks in this project yet' },
+  emptyDescription: { type: String, default: 'Tasks appear here as soon as the team starts creating them.' },
 })
 
 function taskLink(task) {
@@ -24,7 +32,7 @@ function taskLink(task) {
 }
 
 const rows = computed(() =>
-  selectRecentTasks(props.tasks, RECENT_LIMIT).map((task) => ({
+  (props.items ? props.items.slice(0, props.limit) : selectRecentTasks(props.tasks, props.limit)).map((task) => ({
     ...task,
     assignee: task.assigneeId ? (props.usersById[task.assigneeId] ?? null) : null,
   })),
@@ -32,13 +40,8 @@ const rows = computed(() =>
 </script>
 
 <template>
-  <BasePanel title="Recent tasks" subtitle="Most recently updated in this project" flush>
-    <StateMessage
-      v-if="!loading && rows.length === 0"
-      compact
-      title="No tasks in this project yet"
-      description="Tasks appear here as soon as the team starts creating them."
-    />
+  <BasePanel :title="title" :subtitle="subtitle" flush>
+    <StateMessage v-if="!loading && rows.length === 0" compact :title="emptyTitle" :description="emptyDescription" />
 
     <!--
       On narrow panels each row is restyled as a stacked card (see CSS).
@@ -47,7 +50,7 @@ const rows = computed(() =>
     -->
     <div v-else class="table-wrap">
       <table class="task-table" role="table" :aria-busy="loading">
-        <caption class="visually-hidden">Recently updated tasks</caption>
+        <caption class="visually-hidden">{{ title }}</caption>
         <thead role="rowgroup">
           <tr role="row">
             <th role="columnheader" scope="col" class="col-id">ID</th>
