@@ -3,9 +3,10 @@ import { createPinia } from 'pinia'
 
 import App from './App.vue'
 import router from './router/index.js'
-import { onUnauthorized } from './services/http.js'
+import { onForbidden, onUnauthorized } from './services/http.js'
 import { useAuthStore } from './stores/authStore.js'
 import { useLiveStore } from './stores/liveStore.js'
+import { useWorkspaceStore } from './stores/workspaceStore.js'
 
 import './assets/styles/tokens.css'
 import './assets/styles/base.css'
@@ -27,6 +28,9 @@ function showSignInAfterSessionEnded() {
   router.push({ name: 'login', query: { redirect: current.fullPath, reason: 'expired' } })
 }
 onUnauthorized(showSignInAfterSessionEnded)
+// The API refused something the screen offered: access was probably revoked or restricted since
+// the permissions were loaded, so load them again (the layout then leaves pages no longer open).
+onForbidden(() => useWorkspaceStore().refreshAccess())
 useLiveStore().onSessionEnded(showSignInAfterSessionEnded)
 
 app.mount('#app')

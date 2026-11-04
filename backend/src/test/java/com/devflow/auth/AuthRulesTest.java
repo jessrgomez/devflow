@@ -20,10 +20,13 @@ class AuthRulesTest {
     @Test
     void rolesGrantOnlyTheirPermissions() {
         assertThat(Role.ADMIN.permissionValues())
-                .containsExactly("projects:manage", "users:manage", "work:any-project", "work:own-projects");
+                .containsExactly("projects.create", "projects.manage", "projects.work_in_any", "projects.work_in_own",
+                        "settings.manage_system", "users.deactivate", "users.manage", "users.remove", "users.restore",
+                        "users.view");
         assertThat(Role.MANAGER.has(Permission.MANAGE_USERS)).isFalse();
-        assertThat(Role.MANAGER.has(Permission.MANAGE_PROJECTS)).isTrue();
-        assertThat(Role.MEMBER.permissionValues()).containsExactly("work:own-projects");
+        assertThat(Role.MANAGER.permissionValues())
+                .containsExactly("projects.create", "projects.manage", "projects.work_in_own"); // not every project
+        assertThat(Role.MEMBER.permissionValues()).containsExactly("projects.work_in_own");
         assertThat(Role.VIEWER.permissionValues()).isEmpty();
         assertThat(Role.fromValue("owner")).isEmpty();
         assertThat(Role.fromValue("viewer")).contains(Role.VIEWER);

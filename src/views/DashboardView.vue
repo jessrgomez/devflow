@@ -4,27 +4,41 @@
  * Data flow: workspace store (selected project) -> dashboardService (REST API)
  * -> pure metric functions -> presentational panels. Changes anyone makes in
  * the project arrive live and refresh it in the background.
+ *
+ * What comes first depends on who you are in the project (utils/dashboardFocus.js):
+ * admins and leads see project performance and team workload, developers their work,
+ * QA the testing queue, UI/UX their design work in review, viewers a read-only overview.
  */
 import { computed } from 'vue'
+import AppIcon from '@/components/base/AppIcon.vue'
 import PageHeader from '@/components/base/PageHeader.vue'
+import ReadOnlyNotice from '@/components/base/ReadOnlyNotice.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import ActivityFeed from '@/components/dashboard/ActivityFeed.vue'
 import MyTasksPanel from '@/components/dashboard/MyTasksPanel.vue'
 import RecentTasksPanel from '@/components/dashboard/RecentTasksPanel.vue'
 import SprintPanel from '@/components/dashboard/SprintPanel.vue'
 import StatCard from '@/components/dashboard/StatCard.vue'
+import TeamWorkloadPanel from '@/components/dashboard/TeamWorkloadPanel.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
+import { PERMISSIONS, getProjectRoleMeta, getRoleMeta } from '@/constants/roles.js'
 import { fetchProjectDashboard } from '@/services/dashboardService.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+import { DASHBOARD_FOCUS, dashboardFocus, showsTeamWorkload } from '@/utils/dashboardFocus.js'
 import {
   computeQaSummary,
   computeSprintProgress,
   computeTaskSummary,
+  selectMyInReview,
+  selectQaQueue,
 } from '@/utils/dashboardMetrics.js'
 import { formatLongDate } from '@/utils/dates.js'
+import { projectRoleOf } from '@/utils/permissions.js'
 
 const workspace = useWorkspaceStore()
+const auth = useAuthStore()
 
 const { data, status, error, reload, refresh, refreshSoon } = useAsyncData(
   () => workspace.currentProjectId,
@@ -56,60 +70,166 @@ const usersById = computed(() =>
   Object.fromEntries((data.value?.members ?? []).map((user) => [user.id, user])),
 )
 
-const taskSummary = computed(() => computeTaskSummary(tasks.value, workspace.currentUser?.id))
+const userId = computed(() => workspace.currentUser?.id ?? null)
+const projectRole = computed(() => projectRoleOf(workspace.currentProject, userId.value))
+const focus = computed(() => dashboardFocus(workspace.currentUser?.role, projectRole.value))
+const members = computed(() => (data.value?.members ?? []).filter((user) => !user.removed))
+
+const taskSummary = computed(() => computeTaskSummary(tasks.value, userId.value))
 const qaSummary = computed(() => computeQaSummary(data.value?.qaSummary))
 const sprintProgress = computed(() => computeSprintProgress(data.value?.sprint, tasks.value))
+const qaQueue = computed(() => selectQaQueue(tasks.value))
+const myInReview = computed(() => selectMyInReview(tasks.value, userId.value))
 
-const statCards = computed(() => {
-  const summary = taskSummary.value
-  const qa = qaSummary.value
+/** "Frontend Developer in Customer Portal", or the workspace role for admins, managers and viewers. */
+const roleLabel = computed(() => {
+  const inProject = getProjectRoleMeta(projectRole.value)?.label
+  const role = workspace.currentUser?.role
+  if (role === 'member' || (inProject && role !== 'viewer')) return inProject ?? null
+  return role ? getRoleMeta(role).label : null
+})
 
+// ---------- Summary cards (four per focus) ----------
+
+const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
+
+const CARDS = {
+  assigned: (s) => ({
+    id: 'assigned',
+    label: 'Assigned to me',
+    icon: 'user',
+    tone: 'blue',
+    value: s.assignedCount,
+    meta: s.assignedOverdueCount
+      ? `${s.assignedOverdueCount} overdue · ${s.assignedDueThisWeekCount} due this week`
+      : `${s.assignedDueThisWeekCount} due this week`,
+    metaTone: s.assignedOverdueCount ? 'danger' : 'neutral',
+  }),
+  inProgress: (s) => ({
+    id: 'in-progress',
+    label: 'In progress',
+    icon: 'activity',
+    tone: 'violet',
+    value: s.inProgressCount,
+    meta: `${s.inReviewCount} more in code review`,
+    metaTone: 'neutral',
+  }),
+  bugs: (s) => ({
+    id: 'bugs',
+    label: 'Open bugs',
+    icon: 'bug',
+    tone: 'red',
+    value: s.openBugCount,
+    meta: s.urgentBugCount ? `${s.urgentBugCount} high or critical` : 'None high or critical',
+    metaTone: s.urgentBugCount ? 'danger' : 'success',
+  }),
+  awaitingQa: (s, qa) => ({
+    id: 'awaiting-qa',
+    label: 'Awaiting QA',
+    icon: 'qa',
+    tone: 'teal',
+    value: s.awaitingQaCount,
+    meta: qa?.passRate != null ? `Last run: ${qa.passRate}% passed · ${qa.failed} failed` : 'No test runs yet',
+    metaTone: qa?.failed ? 'warning' : 'neutral',
+  }),
+  openWork: (s) => ({
+    id: 'open-work',
+    label: 'Open work',
+    icon: 'check-square',
+    tone: 'blue',
+    value: s.openCount,
+    meta: s.overdueCount ? `${s.overdueCount} overdue` : 'Nothing overdue',
+    metaTone: s.overdueCount ? 'danger' : 'success',
+  }),
+  unassigned: (s) => ({
+    id: 'unassigned',
+    label: 'Without an assignee',
+    icon: 'user',
+    tone: 'violet',
+    value: s.unassignedCount,
+    meta: s.unassignedCount ? 'Open work nobody has yet' : 'Everything has an owner',
+    metaTone: s.unassignedCount ? 'warning' : 'success',
+  }),
+  myProgress: (s) => ({
+    id: 'my-progress',
+    label: 'My work in progress',
+    icon: 'activity',
+    tone: 'violet',
+    value: s.myInProgressCount,
+    meta: `${s.myInReviewCount} in code review · ${s.myInQaCount} in QA`,
+    metaTone: 'neutral',
+  }),
+  myBugs: (s) => ({
+    id: 'my-bugs',
+    label: 'Bugs assigned to me',
+    icon: 'bug',
+    tone: 'red',
+    value: s.myOpenBugCount,
+    meta: `${plural(s.openBugCount, 'open bug', 'open bugs')} in the project`,
+    metaTone: 'neutral',
+  }),
+  testingQueue: (s) => ({
+    id: 'testing-queue',
+    label: 'Testing queue',
+    icon: 'qa',
+    tone: 'teal',
+    value: s.awaitingQaCount,
+    meta: s.bugsToVerifyCount ? `${plural(s.bugsToVerifyCount, 'bug fix', 'bug fixes')} to verify` : 'No bug fixes to verify',
+    metaTone: s.bugsToVerifyCount ? 'warning' : 'success',
+  }),
+  lastRun: (s, qa) => ({
+    id: 'last-run',
+    label: 'Last test run',
+    icon: 'activity',
+    tone: 'violet',
+    value: qa?.passRate != null ? `${qa.passRate}%` : '—',
+    meta: qa ? `${qa.failed} failed · ${qa.blocked} blocked · ${qa.notRun} not run` : 'No test runs yet',
+    metaTone: qa?.failed ? 'warning' : 'neutral',
+  }),
+  inReview: (s) => ({
+    id: 'my-review',
+    label: 'In review',
+    icon: 'activity',
+    tone: 'violet',
+    value: s.myInReviewCount,
+    meta: `${s.myInProgressCount} more in progress`,
+    metaTone: 'neutral',
+  }),
+  myDone: (s) => ({
+    id: 'my-done',
+    label: 'Done',
+    icon: 'check-square',
+    tone: 'teal',
+    value: s.myDoneCount,
+    meta: 'Assigned to you and finished',
+    metaTone: 'success',
+  }),
+}
+
+const CARDS_BY_FOCUS = {
+  [DASHBOARD_FOCUS.ADMIN]: ['openWork', 'unassigned', 'bugs', 'awaitingQa'],
+  [DASHBOARD_FOCUS.LEAD]: ['openWork', 'unassigned', 'bugs', 'awaitingQa'],
+  [DASHBOARD_FOCUS.DEVELOPER]: ['assigned', 'myProgress', 'myBugs', 'awaitingQa'],
+  [DASHBOARD_FOCUS.QA]: ['testingQueue', 'assigned', 'bugs', 'lastRun'],
+  [DASHBOARD_FOCUS.DESIGN]: ['assigned', 'inReview', 'myDone', 'awaitingQa'],
+  [DASHBOARD_FOCUS.VIEWER]: ['openWork', 'inProgress', 'bugs', 'awaitingQa'],
+}
+
+const statCards = computed(() =>
+  CARDS_BY_FOCUS[focus.value].map((name) => CARDS[name](taskSummary.value, qaSummary.value)),
+)
+
+// ---------- Workspace overview (admins) ----------
+
+const workspaceOverview = computed(() => {
+  const people = workspace.people
   return [
-    {
-      id: 'assigned',
-      label: 'Assigned to me',
-      icon: 'user',
-      tone: 'blue',
-      value: summary.assignedCount,
-      meta: summary.assignedOverdueCount
-        ? `${summary.assignedOverdueCount} overdue · ${summary.assignedDueThisWeekCount} due this week`
-        : `${summary.assignedDueThisWeekCount} due this week`,
-      metaTone: summary.assignedOverdueCount ? 'danger' : 'neutral',
-    },
-    {
-      id: 'in-progress',
-      label: 'In progress',
-      icon: 'activity',
-      tone: 'violet',
-      value: summary.inProgressCount,
-      meta: `${summary.inReviewCount} more in code review`,
-      metaTone: 'neutral',
-    },
-    {
-      id: 'bugs',
-      label: 'Open bugs',
-      icon: 'bug',
-      tone: 'red',
-      value: summary.openBugCount,
-      meta: summary.urgentBugCount
-        ? `${summary.urgentBugCount} high or critical`
-        : 'None high or critical',
-      metaTone: summary.urgentBugCount ? 'danger' : 'success',
-    },
-    {
-      id: 'awaiting-qa',
-      label: 'Awaiting QA',
-      icon: 'qa',
-      tone: 'teal',
-      value: summary.awaitingQaCount,
-      meta:
-        qa?.passRate != null
-          ? `Last run: ${qa.passRate}% passed · ${qa.failed} failed`
-          : 'No test runs yet',
-      metaTone: qa?.failed ? 'warning' : 'neutral',
-    },
+    { label: 'Projects', value: workspace.projects.length },
+    { label: 'Active accounts', value: people.filter((user) => user.active).length },
+    { label: 'Deactivated', value: people.filter((user) => !user.active).length },
   ]
 })
+const canManageUsers = computed(() => auth.can(PERMISSIONS.VIEW_USERS))
 
 const firstName = computed(() => workspace.currentUser?.name.split(' ')[0] ?? '')
 
@@ -133,9 +253,31 @@ const todayLabel = formatLongDate()
       <template #subtitle>
         <span v-if="workspace.currentProject">
           Here's what's happening in <strong>{{ workspace.currentProject.name }}</strong>.
+          <template v-if="roleLabel">
+            <span class="dashboard__role">{{ roleLabel }}</span>
+          </template>
         </span>
       </template>
     </PageHeader>
+
+    <section
+      v-if="focus === DASHBOARD_FOCUS.ADMIN"
+      class="workspace-overview"
+      aria-label="Workspace overview"
+    >
+      <dl class="workspace-overview__stats">
+        <div v-for="item in workspaceOverview" :key="item.label" class="workspace-overview__stat">
+          <dt>{{ item.label }}</dt>
+          <dd>{{ item.value }}</dd>
+        </div>
+      </dl>
+      <RouterLink v-if="canManageUsers" :to="{ name: 'team' }" class="btn btn--secondary btn--sm">
+        <AppIcon name="shield" :size="16" />
+        Team &amp; roles
+      </RouterLink>
+    </section>
+
+    <ReadOnlyNotice v-if="focus === DASHBOARD_FOCUS.VIEWER" :message="auth.whyReadOnly()" class="dashboard__notice" />
 
     <StateMessage
       v-if="status === 'error'"
@@ -154,13 +296,45 @@ const todayLabel = formatLongDate()
 
       <div class="dashboard__columns">
         <div class="dashboard__main">
-          <MyTasksPanel
+          <TeamWorkloadPanel
+            v-if="showsTeamWorkload(focus)"
             :tasks="tasks"
-            :user-id="workspace.currentUser?.id"
+            :members="members"
             :project-key="workspace.currentProject?.key"
             :loading="isLoading"
           />
           <RecentTasksPanel
+            v-if="focus === DASHBOARD_FOCUS.QA"
+            :items="qaQueue"
+            :limit="8"
+            :users-by-id="usersById"
+            :project-key="workspace.currentProject?.key"
+            :loading="isLoading"
+            title="Testing queue"
+            subtitle="In QA: bug fixes to verify first, then by priority"
+            empty-title="Nothing waiting for QA"
+            empty-description="Tasks and bug fixes sent to QA show up here."
+          />
+          <MyTasksPanel
+            v-if="focus !== DASHBOARD_FOCUS.VIEWER && !showsTeamWorkload(focus)"
+            :tasks="tasks"
+            :user-id="userId"
+            :project-key="workspace.currentProject?.key"
+            :loading="isLoading"
+          />
+          <RecentTasksPanel
+            v-if="focus === DASHBOARD_FOCUS.DESIGN"
+            :items="myInReview"
+            :users-by-id="usersById"
+            :project-key="workspace.currentProject?.key"
+            :loading="isLoading"
+            title="Your work in review"
+            subtitle="Design and UI work waiting for review"
+            empty-title="Nothing of yours in review"
+            empty-description="When you move your work to In review, it shows up here."
+          />
+          <RecentTasksPanel
+            v-if="focus !== DASHBOARD_FOCUS.QA && focus !== DASHBOARD_FOCUS.DESIGN"
             :tasks="tasks"
             :users-by-id="usersById"
             :project-key="workspace.currentProject?.key"
@@ -186,6 +360,59 @@ const todayLabel = formatLongDate()
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-bg-surface);
+}
+
+.dashboard__role {
+  display: inline-block;
+  margin-left: var(--space-1);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full, 999px);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+.dashboard__notice {
+  margin-bottom: var(--space-4);
+}
+
+/* ---------- Workspace overview (admins) ---------- */
+.workspace-overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-6);
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+}
+
+.workspace-overview__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  margin: 0;
+}
+
+.workspace-overview__stat {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.workspace-overview__stat dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.workspace-overview__stat dd {
+  margin: 0;
+  color: var(--color-text);
+  font-weight: var(--weight-semibold);
 }
 
 /* ---------- Summary cards ---------- */

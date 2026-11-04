@@ -28,6 +28,10 @@ const props = defineProps({
   feedback: { type: Object, default: null },
   /** Set when the person's role can't change test cases here: the reason to show. */
   readOnlyReason: { type: String, default: '' },
+  /** qa.create: shows Edit test case. */
+  canEdit: { type: Boolean, default: false },
+  /** qa.execute: shows Record result / Retest. */
+  canRun: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['close', 'edit', 'record'])
@@ -139,13 +143,13 @@ const createdBy = computed(() => props.usersById[props.row?.createdById] ?? null
     />
 
     <template v-if="row" #footer>
-      <p v-if="readOnlyReason" class="details__read-only">{{ readOnlyReason }}</p>
+      <p v-if="readOnlyReason && !canEdit && !canRun" class="details__read-only">{{ readOnlyReason }}</p>
       <template v-else>
-        <button type="button" class="btn btn--secondary" @click="emit('edit', row)">
+        <button v-if="canEdit" type="button" class="btn btn--secondary" @click="emit('edit', row)">
           <AppIcon name="pencil" :size="14" />
           Edit test case
         </button>
-        <button type="button" class="btn btn--primary" @click="emit('record', row)">
+        <button v-if="canRun" type="button" class="btn btn--primary" @click="emit('record', row)">
           <AppIcon :name="row.status === 'failed' ? 'refresh' : 'play'" :size="14" />
           {{ row.status === 'failed' ? 'Retest' : 'Record result' }}
         </button>

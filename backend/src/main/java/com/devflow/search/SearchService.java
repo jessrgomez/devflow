@@ -32,10 +32,12 @@ import org.springframework.transaction.annotation.Transactional;
  * Global search (GET /api/search): tasks, bugs, projects, people, test cases and
  * releases matching the text, case-insensitively, up to `limit` per category.
  *
- * Who sees what: everyone signed in may read every project, task, test case and
- * release (the app's rule), so they're all searchable. People are limited to
- * accounts that can sign in (deactivated and removed ones are left out), and
- * nothing admin-only (account states, the audit log) is ever searched.
+ * Who sees what: only the projects the signed-in user can see (their own; every
+ * project for admins and managers, see AccessPolicy), and their tasks, bugs, test
+ * cases and releases. People are limited to accounts that can sign in (deactivated
+ * and removed ones are left out) who share one of those projects (everyone for
+ * admins and managers), and nothing admin-only (account states, the audit log) is
+ * ever searched.
  *
  * One query per category, each with the user's text as a parameter (never part of
  * the query) and % and _ escaped. Results: exact ID first, then IDs starting with

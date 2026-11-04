@@ -52,7 +52,7 @@ class CsrfCookieIT extends ApiIntegrationTest {
                 .andExpect(jsonPath("$.user.id").value("u-1"))
                 .andExpect(jsonPath("$.user.role").value("member"))
                 .andExpect(jsonPath("$.user.passwordHash").doesNotExist())
-                .andExpect(jsonPath("$.permissions", contains("work:own-projects")))
+                .andExpect(jsonPath("$.permissions", contains("projects.work_in_own")))
                 .andReturn();
         String rotated = xsrfSetCookie(signedIn);
         assertThat(rotated).as("signing in issues a new CSRF token").isNotNull();

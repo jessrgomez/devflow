@@ -12,6 +12,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import ChannelFormDialog from '@/components/chat/ChannelFormDialog.vue'
+import ChannelMembersDialog from '@/components/chat/ChannelMembersDialog.vue'
 import ChatSidebar from '@/components/chat/ChatSidebar.vue'
 import ConversationHeader from '@/components/chat/ConversationHeader.vue'
 import MessageComposer from '@/components/chat/MessageComposer.vue'
@@ -20,11 +21,13 @@ import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useConversation } from '@/composables/useConversation.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { MEDIA_QUERIES, useMediaQuery } from '@/composables/useMediaQuery.js'
-import { createChannel, fetchProjectChat, markConversationRead } from '@/services/chatService.js'
-import { useAuthStore } from '@/stores/authStore.js'
+import { createChannel, fetchProjectChat, markConversationRead, updateChannelMembers } from '@/services/chatService.js'
+import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
+import { usePermissions } from '@/composables/usePermissions.js'
 import { useNotificationStore } from '@/stores/notificationStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+import { canSeeChannel } from '@/utils/channelValidation.js'
 import { conversationKey, formatNameList } from '@/utils/chatMessages.js'
 
 const route = useRoute()
@@ -37,9 +40,10 @@ const isTabletUp = useMediaQuery(MEDIA_QUERIES.tabletUp)
 // ---------- Project (from the URL) ----------
 const project = computed(() => workspace.findProjectByKey(route.params.projectKey))
 
-// Posting and adding channels needs work access to the project (the API checks the same).
-const auth = useAuthStore()
-const canWork = computed(() => auth.canWorkIn(project.value))
+// Posting needs chat.send, adding channels and changing who is in one chat.manage_channels (the API checks the same).
+const perms = usePermissions(project)
+const canPost = computed(() => perms.canIn(PROJECT_PERMISSIONS.CHAT))
+const canManageChannels = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_CHANNELS))
 const currentUserId = computed(() => workspace.currentUser?.id ?? null)
 const isWorkspaceLoading = computed(() => workspace.status === 'idle' || workspace.status === 'loading')
 const hasNoProjects = computed(() => workspace.status === 'ready' && workspace.projects.length === 0)
@@ -63,7 +67,15 @@ watch(project, (current) => {
 }, { immediate: true })
 
 const members = computed(() => workspace.membersOf(project.value))
-const mentionableMembers = computed(() => members.value.filter((user) => user.id !== currentUserId.value))
+// Deactivated people can't be mentioned or added to a channel (the API refuses them too).
+const activeMembers = computed(() => workspace.activeMembersOf(project.value))
+// In a private channel only its members can be mentioned (the API ignores anyone else).
+const mentionableMembers = computed(() =>
+  activeMembers.value.filter(
+    (user) =>
+      user.id !== currentUserId.value && (!activeChannel.value?.isPrivate || activeChannel.value.memberIds.includes(user.id)),
+  ),
+)
 
 // ---------- Channels, discussions and tasks ----------
 const {
@@ -293,6 +305,8 @@ useLiveEvents((event) => {
   if (!project.value || event.projectId !== project.value.id) return
   if (event.type === 'message.created') receiveMessage(event.data)
   else if (event.type === 'channel.created') receiveChannel(event.data)
+  else if (event.type === 'channel.saved') applyChannel(event.data)
+  else if (event.type === 'channel.removed') dropChannel(event.data.id)
   else if (event.type === 'task.saved') receiveTask(event.data)
   // You read it in another tab (a discussion with no messages yet isn't listed, so it's skipped).
   else if (event.type === 'conversation.read' && summaryOf(event.data)) {
@@ -325,6 +339,46 @@ async function submitChannel(values) {
     router.push({ name: 'chat', params: { projectKey: project.value.key, channelName: created.name } })
   }
   toast.success(`Created #${created.name}.`)
+}
+
+// ---------- Private channel members ----------
+const membersDialog = reactive({ open: false })
+
+/** Called by ChannelMembersDialog. Throws on failure so the dialog can show the error. */
+async function submitChannelMembers(memberIds) {
+  const saved = await updateChannelMembers(activeChannel.value.id, memberIds)
+  const left = !canSeeChannel(saved, currentUserId.value)
+  applyChannel(saved)
+  toast.success(left ? `You left #${saved.name}.` : `Saved the members of #${saved.name}.`)
+}
+
+/** A channel was saved (its members changed): show it if you're in it, otherwise drop it. */
+function applyChannel(channel) {
+  if (!chat.value) return
+  if (!canSeeChannel(channel, currentUserId.value)) {
+    dropChannel(channel.id)
+    return
+  }
+  const existing = chat.value.channels.find((item) => item.id === channel.id)
+  chat.value = {
+    ...chat.value,
+    channels: existing
+      ? chat.value.channels.map((item) => (item.id === channel.id ? { ...item, ...channel } : item))
+      : [...chat.value.channels, { ...channel, messageCount: 0, lastMessageAt: null, unreadCount: 0, unreadMentionCount: 0 }],
+  }
+}
+
+/** You're no longer in a private channel: it disappears, and if it was open you go back to the list. */
+function dropChannel(channelId) {
+  if (!chat.value) return
+  const dropped = chat.value.channels.find((item) => item.id === channelId)
+  if (!dropped) return
+  const wasOpen = activeChannel.value?.id === channelId
+  chat.value = { ...chat.value, channels: chat.value.channels.filter((item) => item.id !== channelId) }
+  if (wasOpen) {
+    membersDialog.open = false
+    router.replace({ name: 'chat', params: { projectKey: project.value.key } })
+  }
 }
 </script>
 
@@ -377,7 +431,7 @@ async function submitChannel(values) {
           :discussions="discussions"
           :active-key="activeKey"
           :loading="isChatLoading"
-          :can-create-channel="canWork"
+          :can-create-channel="canManageChannels"
           @create-channel="channelDialog.open = true"
         />
 
@@ -413,6 +467,7 @@ async function submitChannel(values) {
               :project-key="project.key"
               :show-back="!isTabletUp"
               @back="backToList"
+              @members="membersDialog.open = true"
             />
 
             <StateMessage
@@ -457,7 +512,7 @@ async function submitChannel(values) {
             </MessageList>
 
             <MessageComposer
-              v-if="canWork"
+              v-if="canPost"
               :conversation-key="activeKey"
               :label="`Message ${conversationLabel}`"
               :placeholder="composerPlaceholder"
@@ -468,7 +523,7 @@ async function submitChannel(values) {
             />
             <p v-else class="chat__read-only" role="note">
               <AppIcon name="shield" :size="16" />
-              {{ auth.whyReadOnly() }} You can still read the conversation.
+              {{ perms.whyNot(PROJECT_PERMISSIONS.CHAT) }} You can still read the conversation.
             </p>
           </template>
         </section>
@@ -478,8 +533,22 @@ async function submitChannel(values) {
         :open="channelDialog.open"
         :project-name="project.name"
         :existing-names="channelNames"
+        :members="activeMembers"
+        :current-user-id="currentUserId"
         :submit="submitChannel"
         @close="channelDialog.open = false"
+      />
+
+      <ChannelMembersDialog
+        :open="membersDialog.open && Boolean(activeChannel?.isPrivate)"
+        :channel="activeChannel"
+        :members="members"
+        :users-by-id="workspace.usersById"
+        :current-user-id="currentUserId"
+        :can-edit="canManageChannels"
+        :can-leave="canPost"
+        :submit="submitChannelMembers"
+        @close="membersDialog.open = false"
       />
     </template>
   </div>

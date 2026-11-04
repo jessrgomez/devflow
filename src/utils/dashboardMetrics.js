@@ -29,16 +29,74 @@ export function computeTaskSummary(tasks, userId, now = new Date()) {
   const myOpenTasks = openTasks.filter((task) => task.assigneeId === userId)
   const openBugs = openTasks.filter((task) => task.type === 'bug')
 
+  const inQa = tasks.filter((task) => task.status === 'qa')
+
   return {
     assignedCount: myOpenTasks.length,
     assignedDueThisWeekCount: countWhere(myOpenTasks, (task) => isDueThisWeek(task, now)),
     assignedOverdueCount: countWhere(myOpenTasks, (task) => isOverdue(task, now)),
     inProgressCount: countWhere(tasks, (task) => task.status === 'in_progress'),
     inReviewCount: countWhere(tasks, (task) => task.status === 'in_review'),
-    awaitingQaCount: countWhere(tasks, (task) => task.status === 'qa'),
+    awaitingQaCount: inQa.length,
     openBugCount: openBugs.length,
     urgentBugCount: countWhere(openBugs, (task) => URGENT_PRIORITIES.includes(task.priority)),
+    // The whole project (leads, viewers)
+    openCount: openTasks.length,
+    overdueCount: countWhere(openTasks, (task) => isOverdue(task, now)),
+    unassignedCount: countWhere(openTasks, (task) => !task.assigneeId),
+    // Bug fixes waiting for verification: bugs in the QA column (ready for QA or being tested)
+    bugsToVerifyCount: countWhere(inQa, (task) => task.type === 'bug'),
+    // The signed-in user's own work (developers, QA, UI/UX)
+    myInProgressCount: countWhere(myOpenTasks, (task) => task.status === 'in_progress'),
+    myInReviewCount: countWhere(myOpenTasks, (task) => task.status === 'in_review'),
+    myInQaCount: countWhere(myOpenTasks, (task) => task.status === 'qa'),
+    myOpenBugCount: countWhere(myOpenTasks, (task) => task.type === 'bug'),
+    myDoneCount: countWhere(tasks, (task) => task.assigneeId === userId && task.status === 'done'),
   }
+}
+
+/**
+ * Open work per person, for leads: one row per member (most open work first), and the
+ * open tasks nobody has yet. `members` are users ({ id, name, ... }).
+ */
+export function computeTeamWorkload(tasks, members, now = new Date()) {
+  const openTasks = tasks.filter(isOpenTask)
+  const rows = members.map((user) => {
+    const mine = openTasks.filter((task) => task.assigneeId === user.id)
+    return {
+      user,
+      openCount: mine.length,
+      inProgressCount: countWhere(mine, (task) => task.status === 'in_progress' || task.status === 'in_review'),
+      inQaCount: countWhere(mine, (task) => task.status === 'qa'),
+      overdueCount: countWhere(mine, (task) => isOverdue(task, now)),
+      openPoints: sumPoints(mine),
+    }
+  })
+  rows.sort((a, b) => b.openCount - a.openCount || a.user.name.localeCompare(b.user.name))
+  const busiest = Math.max(0, ...rows.map((row) => row.openCount))
+  return {
+    rows: rows.map((row) => ({ ...row, share: busiest ? Math.round((row.openCount / busiest) * 100) : 0 })),
+    unassignedCount: countWhere(openTasks, (task) => !task.assigneeId),
+  }
+}
+
+/** The testing queue: everything in the QA column, bugs first, then by priority and the oldest first. */
+export function selectQaQueue(tasks) {
+  return tasks
+    .filter((task) => task.status === 'qa')
+    .sort(
+      (a, b) =>
+        Number(b.type === 'bug') - Number(a.type === 'bug') ||
+        getPriorityMeta(a.priority).rank - getPriorityMeta(b.priority).rank ||
+        a.updatedAt.localeCompare(b.updatedAt),
+    )
+}
+
+/** Someone's work waiting for review (in code or design review), most recently updated first. */
+export function selectMyInReview(tasks, userId) {
+  return tasks
+    .filter((task) => task.assigneeId === userId && task.status === 'in_review')
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 }
 
 /** Pass rate is passed / executed. "Not run" cases don't count against it. */

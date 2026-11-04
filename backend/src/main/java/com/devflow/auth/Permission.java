@@ -1,22 +1,47 @@
 package com.devflow.auth;
 
 /**
- * What someone may do. Roles are bundles of these (see {@link Role}); the
- * frontend receives the same strings to decide which buttons to offer.
+ * What someone may do in the workspace as a whole, from their workspace role (see {@link Role}).
+ * What they may do inside one project is a {@link ProjectPermission}. The frontend receives the
+ * same strings (GET /api/auth/session) to decide which buttons and pages to offer.
+ *
+ * Only features that exist have a key.
  */
 public enum Permission {
 
-    /** Create projects and change any project's name, color and members. */
-    MANAGE_PROJECTS("projects:manage"),
+    /** Create projects. */
+    CREATE_PROJECTS("projects.create"),
 
-    /** Create and change tasks, test cases, results and chat in every project. */
-    WORK_IN_ANY_PROJECT("work:any-project"),
+    /**
+     * Run the projects you can see: projects.update, projects.manage_members and the leads'
+     * permissions there, including adding, changing or removing a Project Manager. Admins see every
+     * project; managers only those they're members of.
+     */
+    MANAGE_PROJECTS("projects.manage"),
 
-    /** The same, but only in projects the person is a member of. */
-    WORK_IN_OWN_PROJECTS("work:own-projects"),
+    /** See and work in every project, member or not (admins; still within the project permissions). */
+    WORK_IN_ANY_PROJECT("projects.work_in_any"),
 
-    /** Create accounts, change roles, deactivate people, reset passwords. */
-    MANAGE_USERS("users:manage");
+    /** See and work in the projects the person is a member of. */
+    WORK_IN_OWN_PROJECTS("projects.work_in_own"),
+
+    /** See every account on the Team & roles page, deactivated and removed ones too. */
+    VIEW_USERS("users.view"),
+
+    /** Add accounts, change workspace roles and reset passwords. */
+    MANAGE_USERS("users.manage"),
+
+    /** Deactivate and reactivate accounts. */
+    DEACTIVATE_USERS("users.deactivate"),
+
+    /** Remove accounts that have been deactivated long enough (soft delete). */
+    REMOVE_USERS("users.remove"),
+
+    /** Bring removed accounts back. */
+    RESTORE_USERS("users.restore"),
+
+    /** Change the workspace settings (name, session timeout) and see its security overview. */
+    MANAGE_SYSTEM_SETTINGS("settings.manage_system");
 
     private final String value;
 

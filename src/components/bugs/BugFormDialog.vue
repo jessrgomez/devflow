@@ -11,6 +11,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
+import { useDiscardConfirm } from '@/composables/useDiscardConfirm.js'
 import FormField from '@/components/base/FormField.vue'
 import { BUG_ENVIRONMENTS, BUG_SEVERITIES } from '@/constants/bugMeta.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
@@ -73,10 +74,10 @@ const isDirty = computed(() => JSON.stringify(form) !== initialSnapshot.value ||
 const selectedProject = computed(() => props.projects.find((project) => project.id === form.projectId) ?? null)
 const memberIds = computed(() => selectedProject.value?.memberIds ?? [])
 
-// Assigning the bug to someone else needs tasks.assign in the project (the API checks the same).
+// Assigning the bug to someone else needs bugs.assign in the project (the API checks the same).
 const auth = useAuthStore()
 const assignRule = computed(() => ({
-  canAssignOthers: auth.canIn(form.projectId, PROJECT_PERMISSIONS.ASSIGN_TASKS),
+  canAssignOthers: auth.canIn(form.projectId, PROJECT_PERMISSIONS.ASSIGN_BUGS),
   userId: auth.user?.id,
   currentAssigneeId: props.bug?.assigneeId ?? null,
 }))
@@ -90,10 +91,10 @@ const memberAssigneeOptions = computed(() => {
   if (currentAssigneeId && !ids.includes(currentAssigneeId)) ids.push(currentAssigneeId)
   return ids
     .map((id) => props.usersById[id])
-    .filter((user) => user && (!user.removed || user.id === currentAssigneeId))
+    .filter((user) => user && ((!user.removed && user.active !== false && user.role !== 'viewer') || user.id === currentAssigneeId))
     .map((user) => ({
       value: user.id,
-      label: user.removed ? `${user.name} (removed)` : user.name,
+      label: user.removed ? `${user.name} (removed)` : user.active === false ? `${user.name} (deactivated)` : user.name,
     }))
 })
 
@@ -227,13 +228,15 @@ async function focusFirstError() {
   return true
 }
 
-function confirmClose() {
+const confirmDiscard = useDiscardConfirm()
+
+async function confirmClose() {
   if (saving.value) return false
-  return !isDirty.value || window.confirm(isEdit.value ? 'Discard your changes to this bug?' : 'Discard this bug report?')
+  return !isDirty.value || (await confirmDiscard(isEdit.value ? 'Discard your changes to this bug?' : 'Discard this bug report?'))
 }
 
-function cancel() {
-  if (confirmClose()) emit('close')
+async function cancel() {
+  if (await confirmClose()) emit('close')
 }
 
 const counter = (value, max) => `${value.trim().length} / ${max} characters`

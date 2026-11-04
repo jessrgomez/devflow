@@ -53,11 +53,227 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
+## Settings (step 4d)
+
+**Settings** replaces the "planned" page. Every section is checked again by the API.
+
+| Section | Who | What |
+|---|---|---|
+| Profile | everyone | Name, job title, avatar color (initials follow the name). Email and workspace role stay with an admin. |
+| Notifications | everyone | Work assigned to me, mentions, replies on my work, bug updates. A kind that's off isn't created at all. |
+| Password & security | everyone | Change password, the password rules, how long a session lasts. |
+| Projects | admins, managers on the project, its Project Manager (`settings.manage_project`) | The project's name, description and color. The key never changes; members stay in Team & roles. |
+| Workspace | admins (`settings.manage_system`) | Workspace name (shown under DevFlow in the sidebar, live) and the session timeout (1–24 hours, from the next sign-in). Changes are in the audit log. Also a read-only security overview: password rules, sign-in pauses, CSRF, secure cookies, account removal, webhooks. |
+
+- **New permission keys:** `settings.manage_system` (workspace) and `settings.manage_project` (project,
+  restrictable). The Project Manager now edits their project's details too, from Settings or **Edit project**.
+- **Migration** `V9__settings.sql` only adds tables: `notification_preferences` (no row means everything on, as
+  before) and `workspace_settings` (one row: name "DevFlow", 8 hours, the session timeout used until now).
+- Still to come: release approvals (step 4c).
+
+## Testing and regression (Phase 9)
+
+**Managers now see only their projects.** Admins see and run every project. Managers create projects and
+run the ones they're members of, with the leads' permissions there; they join a project they create. A
+project role is still needed for approvals (`bugs.verify`, `tasks.review`, `qa.verify`), and the workspace
+permission is now `projects.manage`. Demo: Sofia (manager) sees Customer Portal and Field Service App, not
+Payments API.
+
+What was run, and where each scenario is checked:
+
+| Scenario | Checked by |
+|---|---|
+| Admin: every project, people, audit log, workspace settings | `RoleScenariosIT`, `SettingsIT`, `EndpointSecurityIT`, browser (sweep, Settings) |
+| Manager: assigned projects only | `RoleScenariosIT`, `ProjectAccessIT`, `AccessIT`, browser (project list, `/projects/PAY`) |
+| Tech Lead runs work only where they lead | `RoleScenariosIT` (Marcus: Tech Lead in PAY, developer in WEB) |
+| Developer works on their own assignments | `RoleScenariosIT`, `WorkflowRbacIT`, browser (Phase 8) |
+| QA runs tests and verifies fixes | `RoleScenariosIT`, `QaIT`, `BugsIT`, browser (Phase 8) |
+| UI/UX works on design tasks, not QA or releases | `RoleScenariosIT` |
+| Viewer attempts restricted actions | `EndpointSecurityIT` (every write endpoint), `RoleScenariosIT`, browser |
+| Several projects, different roles per project | `RoleScenariosIT`, `ProjectPermissionsTest`, browser (dashboard focus per project) |
+| Project switching | browser (Phase 6: permissions reload on switch; Phase 4a: dashboard focus) |
+| Direct API calls without permission | `EndpointSecurityIT` (lists every endpoint; 401 / 403 / 404) |
+| Direct route navigation without permission | browser (Phase 6 and the Phase 9 sweep: `/team`, `/issues`, another project's URL) |
+| Role change during a session | `AuthIT`, browser (Phase 6: demoted while on Team & roles) |
+| Deactivated account | `AuthIT`, `EndpointSecurityIT`, `WorkflowRbacIT` (no new work) |
+| Soft-deleted account | `RoleScenariosIT` (session ends, sign-in refused) |
+| Search filtering | `ProjectAccessIT`, `RoleScenariosIT` (other projects, private channels), `EndpointSecurityIT` |
+| Existing features after RBAC | the whole suite, and every earlier browser check run again |
+| Desktop, tablet, mobile | browser sweep: 5 people × 10 pages at 1280, 820 and 375 px (layout, sidebar mode, no sideways scroll) |
+
+Not tested, and why:
+- **Release approvals:** not built yet (step 4c).
+- **Real phones, tablets and other browsers:** the checks use headless Microsoft Edge (Chromium) at phone
+  and tablet sizes, not real devices, Safari or Firefox.
+
+## Workflows with RBAC (Phase 8)
+
+The existing workflows, with who may take each step. No status was added: tasks keep To do, In progress,
+In review, In QA and Done, and bugs keep their workflow.
+
+- **Development flow** (stories and tasks, `task/TaskWorkflow.java`, mirrored in `src/utils/taskWorkflow.js`):
+
+  | Step | Move | Who |
+  |---|---|---|
+  | PM / BA creates the requirement | new task in To do (or In progress) | `tasks.create`; new tasks can't start further on |
+  | Lead assigns work | assignee | `tasks.assign` (anyone can take work themselves) |
+  | Developer implements | To do → In progress → In review | the assignee, anyone picking up unassigned work, or a lead |
+  | Technical review | In review → In QA | `tasks.review`: the Team Lead or Tech Lead, **not** whoever sent it to review |
+  | QA testing | In QA → Done | `qa.verify`: QA Engineers, Team Lead, Tech Lead, **not** the implementer or the reviewer who passed it |
+  | Changes / QA failed | back to an earlier status | the stage's reviewer or QA, the assignee, or a lead; reopening Done: QA or a lead |
+  | Release approvals, deployment | the release's own steps | `releases.deploy` (approvals come with step 4c) |
+
+  - Forward moves go one step at a time, so review and QA can't be skipped.
+  - No workspace role grants `tasks.review` or `qa.verify`: an admin approves only as the project's lead.
+  - The board and the task panel only offer the moves allowed, and say whom the task is waiting for. A move
+    that isn't allowed is explained without calling the API, and the API refuses it anyway (403).
+  - The history decides who worked on a task. Only forward moves count, so requesting changes or failing QA
+    doesn't stop a reviewer or tester from approving later.
+- **Bug fixing flow** (unchanged `BugWorkflow`):
+  1. QA or a developer reports.
+  2. A lead triages or assigns.
+  3. The assignee fixes it and sends it to QA.
+  4. QA verifies (never the fixer). A pass makes it verified, then closed.
+
+  **Fail:** a fix now goes back to development by QA (`bugs.verify`) or by its own assignee, not by any
+  other developer.
+- **Account management:**
+  - The lifecycle is unchanged: active → deactivated → removable after 30 days → admin-confirmed soft removal
+    → optional restore.
+  - Project roles don't bypass account restrictions: deactivated and removed accounts, and viewers whatever
+    their project role, aren't offered and can't be given new work.
+  - Deactivated and removed accounts also can't be added to a project or private channel, or be
+    @mentioned.
+  - What they already have (assignments, memberships, roles) stays for when they come back.
+
+## Backend authorization (Phase 7)
+
+The API enforces everything the screens show, whatever a client sends. See **Authorization** in
+`backend/README.md`. In short:
+
+- **Every endpoint** needs a session (401 otherwise) and the right effective permission in the record's
+  project (403). A test lists every endpoint and fails when a new one isn't covered.
+- **Nothing from the client is trusted:** roles, permissions, ids and project ids in requests.
+- **No privilege escalation:** nobody raises their own role or changes their own project role or restrictions.
+- **Accounts:** removing one takes `users.remove` and 30 days' deactivation. The last active admin stays,
+  even when two admins act at once.
+- **Audit log:** membership changes (project members, roles, restrictions, private channels) are recorded.
+- **Emails:** other people's emails are only sent to admins.
+- **Revalidation:** changes apply at the next request.
+
+## Navigation and access in the UI (Phase 6)
+
+The screens follow the same permissions as the API, from one place. Hiding a button is not a security
+control: the API still checks every request (`AccessPolicy`).
+
+- **One rule for modules.** Each module in `src/constants/modules.js` says who it is for (`access`): everyone
+  (Dashboard, Settings), people on at least one project (My Tasks, Projects, Issues & Bugs, QA Center, Team
+  Chat, Releases; admins and managers always), or Team & roles (admins, and whoever manages some project's
+  members). `canOpenModule` (`src/utils/permissions.js`) is the only place this is decided. The sidebar, the
+  user menu, the router guard (`meta.module` on each route) and the layout all ask it, so a hidden link is
+  also a refused URL (**No access** page).
+- **One helper for actions.** Components ask `usePermissions(project)` (`src/composables/usePermissions.js`):
+  `can` for workspace keys, `canIn` and `whyNot` per project, `canWork` and `readOnlyReason`. Buttons a person
+  can't use aren't shown:
+  - New task, Edit project and Edit test case
+  - Record result, Record deployment and Mark as released
+  - assigning to others, the members of private channels
+  - on Team & roles, Add person, the role picker and Reset password (`users.manage`), Deactivate
+    (`users.deactivate`), Remove (`users.remove`) and Restore (`users.restore`)
+
+  Project cards say **Members** (view only) instead of **Members & roles** for people who can't manage them.
+- **Permissions stay current.** They're loaded again:
+  - when another project is chosen in the project selector or by URL
+  - after any **403** from the API (the screen offered something no longer allowed)
+  - when the tab comes back into view
+  - on the live events that already did so (project or role changes)
+- **Revoked access.** Taken off the project a page shows: you're moved to the module's page for a project you
+  still have, with "You no longer have access to WEB." Role changed so a page is no longer yours (e.g. Team &
+  roles after becoming a viewer): back to the dashboard, with a notice. Session ended elsewhere (password
+  reset, deactivated, timed out): the sign-in page says so and returns you afterwards.
+- The layout, the responsive sidebar (drawer, rail, full) and the project selector are unchanged.
+
+## Granular permissions (Phase 5)
+
+Every action checks its own permission key, and a lead can turn a permission off for one member of one
+project.
+
+- **Keys.** Workspace (from the workspace role, sent with the session): `projects.create`,
+  `projects.manage_all`, `projects.work_in_any`, `projects.work_in_own`, `users.view`, `users.manage`,
+  `users.deactivate`, `users.remove`, `users.restore`. Per project (`GET /api/projects/permissions`):
+
+  | | PM | Team Lead | Tech Lead | Developers | UI/UX | QA | no project role | admin / manager |
+  |---|---|---|---|---|---|---|---|---|
+  | `projects.view` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (admins: every project; managers: theirs, Phase 9) |
+  | `tasks.create`, `tasks.update`, `bugs.create`, `bugs.update`, `bugs.reopen` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+  | `chat.send`, `chat.manage_channels` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+  | `tasks.assign`, `bugs.assign`, `bugs.triage`, `bugs.close` | ✓ | ✓ | ✓ | | | | | ✓ |
+  | `bugs.verify`, `qa.verify` | | ✓ | ✓ | | | ✓ | | only with one of those roles |
+  | `tasks.review` (Phase 8) | | ✓ | ✓ | | | | | only with one of those roles |
+  | `qa.create`, `qa.execute` | | ✓ | ✓ | | | ✓ | ✓ | ✓ |
+  | `releases.manage` (plan releases) | ✓ | | ✓ | | | | | ✓ |
+  | `releases.deploy` (record deployments) | | | ✓ | | | | | ✓ |
+  | `projects.manage_members` | ✓ | ✓ | | | | | | ✓ |
+  | `projects.update` | | | | | | | | ✓ |
+
+  Viewers only get `projects.view`. Seeing a project means seeing all of its modules, so there are no separate
+  `tasks.view`, `bugs.view`, `qa.view`, `chat.view` or `releases.view` keys. Documented for later and not
+  built yet: `releases.approve_technical`, `releases.approve_qa` and `releases.approve_business` (step 4c).
+  `settings.manage_system` and `settings.manage_project` came with Settings (step 4d).
+- **How effective permissions are worked out** (`auth/ProjectPermissions.java`):
+  1. the workspace role
+  2. membership
+  3. the project role (several roles add up)
+  4. ownership of the record: anyone can take work themselves; the assignee starts and sends their own fix;
+     the reporter closes their own bug; anyone in a private channel can leave it
+  5. explicit restrictions on the membership, which only take away and also switch off the ownership paths
+
+  The same table is checked by the backend and frontend tests (`backend/src/test/resources/permission-matrix.json`).
+- **Restrictions.** In **Members & roles**, each member has a **Permissions** panel listing what their roles
+  give. Turning one off applies in that project only and is audited. Nobody changes their own restrictions.
+  Only managers and admins restrict a Project Manager, a manager or an admin. `projects.view` can't be
+  restricted: take the person off the project instead. A restricted action answers 403 with the reason
+  ("“Assign tasks” is turned off for you in Customer Portal…"), and the screens hide or explain it.
+- **No admin bypass.** Restrictions apply to admins and managers who are members, like anyone else.
+  `bugs.verify` still needs a QA or lead project role, and no one verifies a fix they worked on.
+- **Changed behaviour:** a Project Manager plans releases (`releases.manage`) but recording deployments is
+  now the Tech Lead's (`releases.deploy`), plus managers and admins.
+
+## Module access, step 4a: dashboards, team workload and Team & roles
+
+Same sidebar and pages; what each page puts first now follows your role in the selected project.
+
+- **Dashboard** (`src/utils/dashboardFocus.js`):
+
+  | Who | Summary cards | Panels |
+  |---|---|---|
+  | Admin | Open work, without an assignee, open bugs, awaiting QA | Workspace overview (projects, accounts), team workload |
+  | Manager, PM, Team Lead, Tech Lead | the same | Team workload (links to the board filtered to each person) |
+  | Developers, no project role | Assigned to me, my work in progress, bugs assigned to me, awaiting QA | My tasks |
+  | QA Engineer | Testing queue (bug fixes to verify), assigned to me, open bugs, last test run | Testing queue, my tasks |
+  | UI/UX Designer | Assigned to me, in review, done, awaiting QA | My tasks, your work in review |
+  | Viewer | Open work, in progress, open bugs, awaiting QA (read-only notice) | Recent tasks |
+
+  Someone who is a developer in one project and a lead in another sees the matching dashboard per project.
+- **My Tasks:** whoever assigns work in a project (PM, leads, managers, admins) also gets **Team workload**
+  (`/my-tasks?view=team`): open work per member for each of those projects, updated live.
+- **Team & roles:** admins keep **People & workspace roles** (accounts, deactivation, removal, unchanged) and
+  get a **Project members** section. Managers and a project's Project Manager or Team Lead now open Team &
+  roles too, but only see **Project members** for the projects they manage. Developers, QA, UI/UX and viewers
+  don't see it. Global user management stays admin-only (the API checks the same).
+- **Team Chat, private channels (step 4b):** a new channel is **public** (everyone on the project) or
+  **private** (only the people chosen; you're always in channels you create). A private channel shows a lock
+  and its member count; its members add people or leave from **Members**. Anyone else, admins and managers
+  included, doesn't see it at all: it isn't listed, a link to it reads as "no such channel", its messages
+  aren't sent to them live, only its members can be @mentioned in it, and it stays out of the activity feed.
+  Demo: `#leads` in the Customer Portal (Sofia and Daniel).
+- Next step: release approvals (4c). Settings (4d) is done, see above.
+
 ## Role-based access, step 3: permissions per project
 
 What you can see and do now depends on your workspace role **and** your role in each project.
 
-- **Seeing projects:** admins and managers see every project; everyone else (viewers too) sees only the
+- **Seeing projects:** admins see every project; everyone else (managers and viewers too) sees only the
   projects they're members of. Other projects are left out of the project list, boards, My Tasks, Issues &
   Bugs (also "All projects"), QA, chat, releases, search and live updates, and the API refuses their data
   (403). Taking someone off a project removes it from their screen right away.
@@ -76,7 +292,7 @@ What you can see and do now depends on your workspace role **and** your role in 
   Everyone can still assign work to themselves. Viewers stay read-only whatever their project role.
 - **No approval bypass:** a fix is verified only by a QA Engineer or lead of the project who didn't make it;
   being an admin or manager isn't enough.
-- Not in this step (documented for later): release approvals, Settings, dashboards per role.
+- Not in this step: release approvals, Settings, dashboards per role (step 4a above adds the dashboards).
 
 ## Role-based access, step 2: project roles
 

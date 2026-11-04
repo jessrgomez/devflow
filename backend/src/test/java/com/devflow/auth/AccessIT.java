@@ -54,10 +54,12 @@ class AccessIT extends ApiIntegrationTest {
     }
 
     @Test
-    void managersRunProjectsAndWorkEverywhere() throws Exception {
-        actAs(MANAGER); // Sofia isn't a member of PAY
-        postJson("/api/projects/p-pay/tasks", NEW_TASK).andExpect(status().isCreated());
-        patchJson("/api/projects/p-pay", "{\"name\": \"Payments Platform\"}").andExpect(status().isOk());
+    void managersRunTheProjectsTheyreOnOnly() throws Exception {
+        actAs(MANAGER); // Sofia: on WEB and FLD, not PAY
+        postJson("/api/projects/p-web/tasks", NEW_TASK).andExpect(status().isCreated());
+        patchJson("/api/projects/p-web", "{\"name\": \"Customer Portal 2\"}").andExpect(status().isOk());
+        postJson("/api/projects/p-pay/tasks", NEW_TASK).andExpect(status().isForbidden());
+        patchJson("/api/projects/p-pay", "{\"name\": \"Payments Platform\"}").andExpect(status().isForbidden());
         postJson("/api/admin/users", "{}")
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.detail").value("Only admins can manage people and roles."));

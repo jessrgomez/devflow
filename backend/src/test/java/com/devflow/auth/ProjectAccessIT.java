@@ -36,8 +36,8 @@ class ProjectAccessIT extends ApiIntegrationTest {
 
         actAs(ADMIN);
         getJson("/api/projects").andExpect(jsonPath("$[*].id", containsInAnyOrder("p-web", "p-pay", "p-fld")));
-        actAs(MANAGER); // Sofia isn't on Payments API, but managers see every project
-        getJson("/api/projects").andExpect(jsonPath("$[*].id", hasItem("p-pay")));
+        actAs(MANAGER); // Sofia isn't on Payments API: managers see only their projects
+        getJson("/api/projects").andExpect(jsonPath("$[*].id", containsInAnyOrder("p-web", "p-fld")));
     }
 
     @Test
@@ -78,6 +78,25 @@ class ProjectAccessIT extends ApiIntegrationTest {
         actAs(MEMBER); // Alex is on Field Service
         mvc.perform(get("/api/search").param("q", "offline map").with(signedIn()))
                 .andExpect(jsonPath("$.results[*].key", hasItem(key)));
+    }
+
+    @Test
+    void someoneTakenOffAProjectGetsAndSeesNoMoreOfItsNotifications() throws Exception {
+        // Alex has notifications from Payments API (a mention in #api-design); then he's taken off it.
+        getJson("/api/notifications").andExpect(jsonPath("$[*].projectId", hasItem("p-pay")));
+        jdbc.update("delete from project_members where project_id = 'p-pay' and user_id = 'u-1'");
+        jdbc.update("update project_members set position = position - 1 where project_id = 'p-pay'");
+
+        // A comment on PAY-55 (he's still its assignee) doesn't reach him...
+        actAs(ADMIN);
+        postJson("/api/tasks/t-p55/messages", "{\"body\": \"Secret plans for PAY-55\"}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.notifiedUserIds", not(hasItem(MEMBER))));
+        // ...and his list no longer shows Payments API, while Customer Portal's stay.
+        actAs(MEMBER);
+        getJson("/api/notifications")
+                .andExpect(jsonPath("$[*].projectId", not(hasItem("p-pay"))))
+                .andExpect(jsonPath("$[*].projectId", hasItem("p-web")));
     }
 
     @Test

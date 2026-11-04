@@ -13,6 +13,7 @@ import {
   updateProjectMembers as apiUpdateProjectMembers,
 } from '@/services/projectService.js'
 import { fetchProjectPermissions, fetchProjects, fetchUsers } from '@/services/workspaceService.js'
+import { fetchWorkspace } from '@/services/settingsService.js'
 import { hasProjectPermission } from '@/utils/permissions.js'
 import { useAuthStore } from './authStore.js'
 import { useLiveStore } from './liveStore.js'
@@ -52,6 +53,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const projects = ref([])
   /** Your permissions per project, from the API: { projectId: [keys] }. */
   const permissionsByProject = ref({})
+  /** { name, sessionTimeoutMinutes } of the workspace (Settings > Workspace), or null until loaded. */
+  const settings = ref(null)
   const currentProjectId = ref(null)
   /** 'idle' | 'loading' | 'ready' | 'error' */
   const status = ref('idle')
@@ -64,16 +67,37 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   // Lists and pickers of people use `people` and membersOf(), which leave removed accounts out.
   const usersById = computed(() => Object.fromEntries(users.value.map((user) => [user.id, user])))
   const people = computed(() => users.value.filter((user) => !user.removed))
+  /** People who can be added to projects and channels or given work: not deactivated or removed. */
+  const activePeople = computed(() => people.value.filter((user) => user.active !== false))
 
   /** The project's members who haven't been removed, in the project's order. */
   function membersOf(project) {
     return (project?.memberIds ?? []).map((id) => usersById.value[id]).filter((user) => user && !user.removed)
   }
+
+  /** The project's members who can be given work or mentioned now (deactivated accounts can't). */
+  function activeMembersOf(project) {
+    return membersOf(project).filter((user) => user.active !== false)
+  }
   const projectsById = computed(() =>
     Object.fromEntries(projects.value.map((project) => [project.id, project])),
   )
 
-  async function loadWorkspace() {
+  let pendingLoad = null
+
+  function loadWorkspace() {
+    pendingLoad = load()
+    return pendingLoad
+  }
+
+  /** Waits for the workspace (e.g. the router, before a page that depends on project permissions). */
+  function ensureLoaded() {
+    if (status.value === 'ready') return Promise.resolve()
+    if (status.value === 'loading' && pendingLoad) return pendingLoad
+    return loadWorkspace()
+  }
+
+  async function load() {
     status.value = 'loading'
     error.value = null
 
@@ -121,6 +145,28 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  /**
+   * Loads users, projects and permissions again, at most every few seconds: after the API refused
+   * something (403) or when the tab comes back into view, as access may have changed meanwhile.
+   */
+  let lastAccessRefresh = 0
+  function refreshAccess({ minIntervalMs = 2000 } = {}) {
+    if (status.value !== 'ready') return Promise.resolve()
+    const now = Date.now()
+    if (now - lastAccessRefresh < minIntervalMs) return Promise.resolve()
+    lastAccessRefresh = now
+    return refreshWorkspace()
+  }
+
+  /** The workspace's name and session timeout; failures keep what we have (it's only shown). */
+  async function loadSettings() {
+    try {
+      settings.value = await fetchWorkspace()
+    } catch {
+      // Keep the default name.
+    }
+  }
+
   async function refreshPermissions() {
     try {
       permissionsByProject.value = await fetchProjectPermissions()
@@ -135,8 +181,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       // Members and project roles may have changed, yours included.
       projects.value = upsertById(projects.value, event.data)
       refreshPermissions()
+    } else if (event.type === 'workspace.saved') {
+      settings.value = event.data
     } else if (event.type === 'user.saved') {
-      users.value = upsertById(users.value, event.data)
+      // Live updates go to everyone, so they carry no email: keep the one we may already have.
+      const known = users.value.find((user) => user.id === event.data.id)
+      users.value = upsertById(users.value, { ...event.data, email: event.data.email ?? known?.email ?? null })
     } else if (['resync', 'access.changed', 'session.changed'].includes(event.type)) {
       refreshWorkspace()
     }
@@ -177,8 +227,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return project
   }
 
-  watch(currentProjectId, (projectId) => {
+  // Choosing another project (selector or URL) loads the permissions again, so the screens show
+  // what the person may do there now, even if a change didn't reach them live.
+  watch(currentProjectId, (projectId, previousId) => {
     if (projectId) saveProjectId(projectId)
+    if (projectId && previousId && status.value === 'ready') refreshPermissions()
   })
 
   return {
@@ -186,17 +239,23 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     users,
     usersById,
     people,
+    activePeople,
+    activeMembersOf,
     membersOf,
     projects,
     projectsById,
     permissionsByProject,
+    settings,
+    loadSettings,
     can,
     refreshWorkspace,
+    refreshAccess,
     currentProjectId,
     currentProject,
     status,
     error,
     loadWorkspace,
+    ensureLoaded,
     selectProject,
     findProjectByKey,
     createProject,

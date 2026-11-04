@@ -115,6 +115,36 @@ class LiveIT extends ApiIntegrationTest {
     }
 
     @Test
+    void aPrivateChannelsMessagesOnlyReachItsMembers() throws Exception {
+        Browser sofia = signIn(SOFIA);
+        Live danielLive = signIn(DANIEL).openLive(sameOrigin()); // in #leads
+        Live alexLive = signIn(ALEX).openLive(sameOrigin()); // on the project, not in #leads
+
+        assertThat(sofia.send("POST", "/api/channels/c-web-leads/messages", "{\"body\": \"Staffing plan\"}")
+                .statusCode()).isEqualTo(201);
+        assertThat(sofia.send("POST", "/api/channels/c-web-general/messages", "{\"body\": \"Demo on Thursday\"}")
+                .statusCode()).isEqualTo(201);
+
+        assertThat(danielLive.next().at("/data/conversationId").asString()).isEqualTo("c-web-leads");
+        // Alex's first event is the #general message: the private one never reached him.
+        JsonNode first = alexLive.next();
+        assertThat(first.get("type").asString()).isEqualTo("message.created");
+        assertThat(first.at("/data/conversationId").asString()).isEqualTo("c-web-general");
+
+        // Added to the channel, he's sent it; taken off again, he's told to drop it.
+        assertThat(sofia.send("PUT", "/api/channels/c-web-leads/members", "{\"memberIds\": [\"u-4\", \"u-5\", \"u-1\"]}")
+                .statusCode()).isEqualTo(200);
+        JsonNode added = alexLive.next();
+        assertThat(added.get("type").asString()).isEqualTo("channel.saved");
+        assertThat(added.at("/data/name").asString()).isEqualTo("leads");
+        assertThat(sofia.send("PUT", "/api/channels/c-web-leads/members", "{\"memberIds\": [\"u-4\", \"u-5\"]}")
+                .statusCode()).isEqualTo(200);
+        JsonNode removed = alexLive.next();
+        assertThat(removed.get("type").asString()).isEqualTo("channel.removed");
+        assertThat(removed.at("/data/id").asString()).isEqualTo("c-web-leads");
+    }
+
+    @Test
     void notificationsOnlyReachTheirRecipient() throws Exception {
         Live alexLive = signIn(ALEX).openLive(sameOrigin());
         Live priyaLive = signIn(PRIYA).openLive(sameOrigin());

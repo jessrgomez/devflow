@@ -49,8 +49,8 @@ class ReleasesIT extends ApiIntegrationTest {
         postJson("/api/projects/p-web/releases", """
                 {"version": "2.15 final", "name": "", "description": ""}""")
                 .andExpect(jsonPath("$.errors.version").value("Use letters, digits, dots and dashes, like 2.14.0."));
-        // The same version is fine in another project.
-        postJson("/api/projects/p-pay/releases", """
+        // The same version is fine in another project (one of Sofia's).
+        postJson("/api/projects/p-fld/releases", """
                 {"version": "2.13.0", "name": "", "description": ""}""")
                 .andExpect(status().isCreated());
     }

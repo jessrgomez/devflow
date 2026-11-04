@@ -233,6 +233,40 @@ class BugsIT extends ApiIntegrationTest {
     }
 
     @Test
+    void whoeverWorkedOnAFixCantVerifyItEvenAfterReassigning() throws Exception {
+        String selfMade = "You worked on this fix, so someone else has to test it.";
+        // Priya (QA Engineer) reports a bug, takes it, fixes it and sends it to QA...
+        actAs(PRIYA);
+        String body = postJson("/api/projects/p-web/bugs", NEW_BUG.replace("\"relatedTaskId\": \"t-142\",",
+                "\"relatedTaskId\": \"t-142\", \"assigneeId\": \"u-2\",")).andReturn().getResponse().getContentAsString();
+        String key = JsonPath.read(body, "$.key");
+        actAs(ADMIN);
+        move(key, "triage", "").andExpect(status().isOk());
+        actAs(PRIYA);
+        move(key, "start", "").andExpect(status().isOk());
+        move(key, "submit_for_qa", "Fixed it.").andExpect(status().isOk());
+        // ...then gives the bug up: she still can't test her own fix.
+        patchJson("/api/bugs/" + key, "{\"assigneeId\": null}").andExpect(status().isOk());
+        move(key, "start_qa", "").andExpect(status().isForbidden()).andExpect(jsonPath("$.detail").value(selfMade));
+        getJson("/api/bugs/" + key).andExpect(jsonPath("$.availableActions", not(hasItem("start_qa"))));
+
+        // Daniel (Tech Lead) fixes another one himself and hands it to Alex: same.
+        actAs(ADMIN);
+        String other = JsonPath.read(postJson("/api/projects/p-web/bugs", NEW_BUG.replace("\"relatedTaskId\": \"t-142\",",
+                "\"relatedTaskId\": \"t-142\", \"assigneeId\": \"u-5\",")).andReturn().getResponse().getContentAsString(), "$.key");
+        move(other, "triage", "");
+        move(other, "start", "");
+        move(other, "submit_for_qa", "Fixed.");
+        patchJson("/api/bugs/" + other, "{\"assigneeId\": \"u-1\"}").andExpect(status().isOk());
+        move(other, "start_qa", "").andExpect(status().isForbidden()).andExpect(jsonPath("$.detail").value(selfMade));
+
+        // Someone who didn't work on it can.
+        actAs(PRIYA);
+        move(other, "start_qa", "").andExpect(status().isOk());
+        move(other, "pass_qa", "Checked.").andExpect(jsonPath("$.status").value("verified"));
+    }
+
+    @Test
     void aStepIsRefusedWhenTheBugMovedInTheMeantime() throws Exception {
         actAs(MANAGER);
         postJson("/api/bugs/WEB-145/transitions", "{\"action\": \"triage\", \"expectedStatus\": \"triaged\"}")
@@ -377,8 +411,8 @@ class BugsIT extends ApiIntegrationTest {
         actAs(ADMIN); // Tech Lead: may verify, but not a fix assigned to himself
         jdbc.update("update tasks set assignee_id = 'u-5' where id = 't-p63'");
         postJson("/api/test-cases/tc-88/results", "{\"status\": \"passed\", \"closeBug\": true}")
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errors.closeBug").value("You worked on this fix, so someone else has to test it."));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail").value("You worked on this fix, so someone else has to test it."));
         jdbc.update("update tasks set assignee_id = 'u-3' where id = 't-p63'");
 
         actAs(PRIYA);

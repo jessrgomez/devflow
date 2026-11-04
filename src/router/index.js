@@ -1,8 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { MODULES } from '@/constants/modules.js'
-import { PERMISSIONS } from '@/constants/roles.js'
+import { MODULES, getModule } from '@/constants/modules.js'
 import AppLayout from '@/layouts/AppLayout.vue'
 import { useAuthStore } from '@/stores/authStore.js'
+import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import DashboardView from '@/views/DashboardView.vue'
 
 // Modules that aren't built yet get an honest "planned" page instead of a dead link.
@@ -10,12 +10,13 @@ const plannedModuleRoutes = MODULES.filter((module) => !module.available).map((m
   path: module.path.slice(1), // child routes use relative paths
   name: module.name,
   component: () => import('@/views/ModulePlaceholderView.vue'),
-  meta: { title: module.label, moduleName: module.name },
+  meta: { title: module.label, moduleName: module.name, module: module.name },
 }))
 
 /*
  * Every page needs a signed-in session except those marked `public`.
- * `permission` limits a page to roles that have it (the API checks the same).
+ * `module` names the MODULES entry a page belongs to; the guard lets in only people who may open
+ * that module (canOpenModule), as the sidebar shows. The API checks every request again.
  */
 const routes = [
   {
@@ -28,44 +29,46 @@ const routes = [
     path: '/',
     component: AppLayout,
     children: [
-      { path: '', name: 'dashboard', component: DashboardView, meta: { title: 'Dashboard' } },
+      { path: '', name: 'dashboard', component: DashboardView, meta: { title: 'Dashboard', module: 'dashboard' } },
       {
         path: 'my-tasks',
         name: 'my-tasks',
         component: () => import('@/views/MyTasksView.vue'),
-        meta: { title: 'My Tasks' },
+        meta: { title: 'My Tasks', module: 'my-tasks' },
       },
       {
         path: 'projects',
         name: 'projects',
         component: () => import('@/views/ProjectsView.vue'),
-        meta: { title: 'Projects' },
+        meta: { title: 'Projects', module: 'projects' },
       },
       {
         // The view sets the title itself, because it includes the project name.
         path: 'projects/:projectKey',
         name: 'project-board',
         component: () => import('@/views/ProjectBoardView.vue'),
+        meta: { module: 'projects' },
       },
       {
         // ?project=WEB (or all) and the filters are in the query; the view sets the title.
         path: 'issues',
         name: 'issues',
         component: () => import('@/views/IssuesView.vue'),
-        meta: { title: 'Issues & Bugs' },
+        meta: { title: 'Issues & Bugs', module: 'issues' },
       },
       {
         // One bug by key: /issues/WEB-145. The view sets the title.
         path: 'issues/:bugKey',
         name: 'bug',
         component: () => import('@/views/BugDetailView.vue'),
+        meta: { module: 'issues' },
       },
       {
         // /qa opens the selected project (the view adds its key); the view sets the full title.
         path: 'qa/:projectKey?',
         name: 'qa',
         component: () => import('@/views/QaCenterView.vue'),
-        meta: { title: 'QA Center' },
+        meta: { title: 'QA Center', module: 'qa' },
       },
       {
         // /releases opens the selected project (the view adds its key); ?release=2.14.0 opens a release.
@@ -73,6 +76,7 @@ const routes = [
         path: 'releases/:projectKey?',
         name: 'releases',
         component: () => import('@/views/ReleasesView.vue'),
+        meta: { module: 'releases' },
       },
       // Team Chat: both routes use the same view, which sets the title itself.
       // "tickets" can't be a channel name, so /chat/WEB/tickets/... is never a channel.
@@ -80,17 +84,27 @@ const routes = [
         path: 'chat/:projectKey?/:channelName?',
         name: 'chat',
         component: () => import('@/views/TeamChatView.vue'),
+        meta: { module: 'chat' },
       },
       {
         path: 'chat/:projectKey/tickets/:taskKey',
         name: 'chat-ticket',
         component: () => import('@/views/TeamChatView.vue'),
+        meta: { module: 'chat' },
       },
       {
         path: 'team',
         name: 'team',
         component: () => import('@/views/TeamView.vue'),
-        meta: { title: 'Team & roles', permission: PERMISSIONS.MANAGE_USERS },
+        // Admins (accounts) and anyone who may change some project's members (project members).
+        meta: { title: 'Team & roles', module: 'team' },
+      },
+      {
+        // Your profile, notifications and password; project settings; the workspace (admins).
+        path: 'settings',
+        name: 'settings',
+        component: () => import('@/views/SettingsView.vue'),
+        meta: { title: 'Settings', module: 'settings' },
       },
       {
         path: 'forbidden',
@@ -146,8 +160,11 @@ router.beforeEach(async (to, from) => {
     if (wasSignedIn && from.name) query.reason = 'expired'
     return { name: 'login', query }
   }
-  if (to.meta.permission && !auth.can(to.meta.permission)) {
-    return { name: 'forbidden', query: { from: to.fullPath } }
+  const module = getModule(to.meta.module)
+  if (module && (module.access ?? 'everyone') !== 'everyone') {
+    // Project permissions come with the workspace, which may still be loading on a direct visit.
+    await useWorkspaceStore().ensureLoaded()
+    if (!auth.canOpenModule(module)) return { name: 'forbidden', query: { from: to.fullPath } }
   }
   return true
 })

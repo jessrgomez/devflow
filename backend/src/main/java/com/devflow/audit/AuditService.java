@@ -54,6 +54,12 @@ public class AuditService {
         save(currentUser.id(), action, userId, summary);
     }
 
+    /** A change to the workspace's settings, by the signed-in admin. */
+    public void workspaceEvent(String action, String summary) {
+        entries.save(new AuditEntry(Ids.newId("au"), currentUser.id(), action, "workspace", "workspace",
+                Text.truncate(summary, SUMMARY_MAX), time.now()));
+    }
+
     /** A change to a project's members or their project roles, by the signed-in user. */
     public void projectEvent(String action, String projectId, String summary) {
         entries.save(new AuditEntry(Ids.newId("au"), currentUser.id(), action, TARGET_PROJECT, projectId,

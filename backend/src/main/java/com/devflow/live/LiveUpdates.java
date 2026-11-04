@@ -14,6 +14,7 @@ import com.devflow.task.TaskResponse;
 import com.devflow.user.UserResponse;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
@@ -22,7 +23,8 @@ import org.springframework.stereotype.Component;
  * type; the frontend handles them in src/services/liveService.js and in the
  * views that show the data.
  *
- * Everyone signed in may read every project, so project changes go to everyone.
+ * A project's changes go to the people who can see it (its members, admins and managers;
+ * LiveConnections filters them).
  * Notifications and read state go only to the user they belong to (their other tabs).
  * Nothing is sent until the transaction commits, so a change that fails is never announced.
  */
@@ -85,12 +87,39 @@ public class LiveUpdates {
         toEveryone("git.linked", link.projectId(), link);
     }
 
+    /** A private channel is announced to its members only. */
     public void channelCreated(ChannelResponse channel) {
-        toEveryone("channel.created", channel.projectId(), channel);
+        toChannel("channel.created", channel, channel);
     }
 
-    public void messagePosted(MessageResponse message) {
-        toEveryone("message.created", message.projectId(), message);
+    /**
+     * A private channel's members changed: the members get the channel (new members see it appear),
+     * and the people taken off it are told to drop it.
+     */
+    public void channelMembersChanged(ChannelResponse channel, Set<String> removedIds) {
+        toChannel("channel.saved", channel, channel);
+        if (!removedIds.isEmpty()) {
+            events.publishEvent(new LiveEvent("channel.removed", channel.projectId(),
+                    new ChannelRemoved(channel.id(), channel.projectId()), null, Set.copyOf(removedIds)));
+        }
+    }
+
+    /** @param channel the message's channel, or null for a ticket discussion (open to the project) */
+    public void messagePosted(MessageResponse message, ChannelResponse channel) {
+        if (channel == null) {
+            toEveryone("message.created", message.projectId(), message);
+        } else {
+            toChannel("message.created", channel, message);
+        }
+    }
+
+    /** data of "channel.removed". */
+    public record ChannelRemoved(String id, String projectId) {
+    }
+
+    private void toChannel(String type, ChannelResponse channel, Object data) {
+        Set<String> audience = channel.isPrivate() ? Set.copyOf(channel.memberIds()) : null;
+        events.publishEvent(new LiveEvent(type, channel.projectId(), data, null, audience));
     }
 
     /** The reader's other tabs clear the conversation's unread count. */
@@ -107,6 +136,11 @@ public class LiveUpdates {
     }
 
     /** Someone was added or their profile, role or active state changed (the people list). */
+    /** The workspace's name or session timeout changed (every open page shows the name). */
+    public void workspaceSaved(Object workspace) {
+        toEveryone("workspace.saved", null, workspace);
+    }
+
     public void userSaved(UserResponse user) {
         toEveryone("user.saved", null, user);
     }

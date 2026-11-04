@@ -19,7 +19,9 @@ import StatCard from '@/components/dashboard/StatCard.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { attachFiles, createBug, fetchBugs } from '@/services/bugService.js'
+import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { useAuthStore } from '@/stores/authStore.js'
+import { usePermissions } from '@/composables/usePermissions.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import {
@@ -36,6 +38,7 @@ const route = useRoute()
 const router = useRouter()
 const workspace = useWorkspaceStore()
 const auth = useAuthStore()
+const perms = usePermissions()
 const toast = useToastStore()
 
 // ---------- Scope and filters (from the URL) ----------
@@ -135,10 +138,15 @@ const statCards = computed(() => {
 })
 
 // ---------- Reporting a bug ----------
-const workableProjects = computed(() => workspace.projects.filter((item) => auth.canWorkIn(item)))
+const workableProjects = computed(() =>
+  workspace.projects.filter((item) => perms.canIn(PROJECT_PERMISSIONS.CREATE_BUGS, item)),
+)
 const canReport = computed(() => workableProjects.value.length > 0)
 const readOnlyReason = computed(() => {
   if (isWorkspaceLoading.value || canReport.value) return ''
+  if (workspace.projects.some((item) => perms.canWorkIn(item))) {
+    return 'Reporting bugs is turned off for you in your projects. Ask a Project Manager or Team Lead if you need it.'
+  }
   return auth.whyReadOnly()
 })
 const bugForm = reactive({ open: false })
@@ -310,7 +318,7 @@ async function submitBug({ projectId, values, files }) {
       <BugFormDialog
         :open="bugForm.open"
         :projects="workableProjects"
-        :default-project-id="project && auth.canWorkIn(project) ? project.id : null"
+        :default-project-id="project && perms.canIn(PROJECT_PERMISSIONS.CREATE_BUGS, project) ? project.id : null"
         :users-by-id="workspace.usersById"
         :submit="submitBug"
         @close="bugForm.open = false"

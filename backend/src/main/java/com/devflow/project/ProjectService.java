@@ -2,6 +2,7 @@ package com.devflow.project;
 
 import com.devflow.audit.AuditService;
 import com.devflow.auth.AccessPolicy;
+import com.devflow.auth.Permission;
 import com.devflow.auth.ProjectPermission;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.FieldErrors;
@@ -114,7 +115,11 @@ public class ProjectService {
     public List<UserResponse> members(String projectId) {
         List<String> memberIds = requireVisible(projectId).getMemberIds();
         Map<String, User> byId = users.findAllByIdAsMap(memberIds);
-        return memberIds.stream().map(byId::get).filter(Objects::nonNull).map(UserResponse::from).toList();
+        boolean seesEmails = access.can(Permission.VIEW_USERS);
+        String me = currentUser.id();
+        return memberIds.stream().map(byId::get).filter(Objects::nonNull)
+                .map(user -> UserResponse.of(user, seesEmails || user.getId().equals(me)))
+                .toList();
     }
 
     /** Task counts per project, in the same order as {@link #list()}. */
@@ -137,10 +142,14 @@ public class ProjectService {
 
     @Transactional
     public ProjectResponse create(ProjectRequest request) {
-        access.requireManageProjects();
+        access.requireCreateProjects();
+        List<String> memberIds = new ArrayList<>(distinct(request.memberIds()));
+        if (!access.seesEveryProject() && !memberIds.contains(currentUser.id())) {
+            memberIds.add(0, currentUser.id()); // a manager runs the projects they're on: they join what they create
+        }
         ProjectValidator.Values values = new ProjectValidator.Values(Text.trim(request.name()),
                 Objects.requireNonNullElse(request.key(), ""), Text.trim(request.description()), request.color(),
-                distinct(request.memberIds()));
+                memberIds);
         validate(values, true, List.of(), null);
 
         Project project = new Project("p-" + values.key().toLowerCase(Locale.ROOT), values.key());
@@ -154,8 +163,15 @@ public class ProjectService {
     /** Changes any of name, description, color, memberIds. The key can't change: every task key is built from it. */
     @Transactional
     public ProjectResponse update(String projectId, PatchBody changes) {
-        access.requireManageProjects();
         Project project = require(projectId);
+        if (!access.has(project, ProjectPermission.UPDATE_PROJECT)) {
+            // The project's own settings (Settings > Projects): its Project Manager may change them too.
+            access.require(project, ProjectPermission.MANAGE_PROJECT_SETTINGS,
+                    "Only managers, admins and the project’s Project Manager can change its settings.");
+        }
+        if (changes.has("memberIds")) {
+            access.requireManageMembers(project);
+        }
         String key = changes.string("key", project.getKey());
         if (!project.getKey().equals(key)) {
             throw ValidationException.of("key", "The key can’t change after the project is created.");
@@ -188,7 +204,7 @@ public class ProjectService {
         Project project = requireForUpdate(projectId);
         access.requireManageMembers(project);
         List<ProjectMember> before = project.getMembers();
-        List<ProjectMember> after = readMembers(request, project.getMemberIds());
+        List<ProjectMember> after = readMembers(request, before);
 
         Map<String, String> rolesBefore = rolesByUser(before);
         Map<String, String> rolesAfter = rolesByUser(after);
@@ -200,6 +216,7 @@ public class ProjectService {
         if (!access.canManageProjects() && touchesProjectManager(rolesBefore, rolesAfter)) {
             throw new ForbiddenException("Only managers and admins can add, change or remove a Project Manager.");
         }
+        checkRestrictionChanges(before, after, rolesBefore);
 
         project.setMembers(after);
         auditMembers(project, before);
@@ -207,6 +224,33 @@ public class ProjectService {
         ProjectResponse saved = ProjectResponse.from(project);
         live.projectSaved(saved);
         return saved;
+    }
+
+    /**
+     * Restrictions (see ProjectPermissions): nobody changes their own, and only managers and admins
+     * change those of a Project Manager or of a manager's or admin's membership.
+     */
+    private void checkRestrictionChanges(List<ProjectMember> before, List<ProjectMember> after,
+            Map<String, String> rolesBefore) {
+        Map<String, List<String>> restrictionsBefore = restrictionsByUser(before);
+        Map<String, User> accounts = users.findAllByIdAsMap(after.stream().map(ProjectMember::userId).toList());
+        String manager = ProjectRole.PROJECT_MANAGER.value();
+        for (ProjectMember member : after) {
+            if (member.restrictions().equals(restrictionsBefore.getOrDefault(member.userId(), List.of()))) {
+                continue;
+            }
+            if (member.userId().equals(currentUser.id())) {
+                throw new ForbiddenException(
+                        "You can’t change your own restrictions. Ask a manager, an admin or another lead.");
+            }
+            User account = accounts.get(member.userId());
+            boolean protectedMember = manager.equals(member.projectRole()) || manager.equals(rolesBefore.get(member.userId()))
+                    || (account != null && account.getRole().has(Permission.MANAGE_PROJECTS));
+            if (protectedMember && !access.canManageProjects()) {
+                throw new ForbiddenException(
+                        "Only managers and admins can restrict a Project Manager, a manager or an admin.");
+            }
+        }
     }
 
     /** True if someone becomes, stops being, or is removed as the Project Manager. */
@@ -222,7 +266,9 @@ public class ProjectService {
     }
 
     /** The members in the request, checked: people of this workspace, each once, with a known role. */
-    private List<ProjectMember> readMembers(ProjectMembersRequest request, List<String> currentMemberIds) {
+    private List<ProjectMember> readMembers(ProjectMembersRequest request, List<ProjectMember> current) {
+        List<String> currentMemberIds = current.stream().map(ProjectMember::userId).toList();
+        Map<String, List<String>> currentRestrictions = restrictionsByUser(current);
         List<ProjectMembersRequest.Member> items = request.members() == null ? List.of()
                 : request.members().stream().filter(Objects::nonNull).toList();
         FieldErrors errors = new FieldErrors();
@@ -236,25 +282,38 @@ public class ProjectService {
         for (int i = 0; i < items.size(); i++) {
             String userId = Text.trimToNull(items.get(i).userId());
             String role = Text.trimToNull(items.get(i).projectRole());
+            List<String> restrictions = items.get(i).restrictions();
             User user = userId == null ? null : known.get(userId);
             if (user == null || (user.isRemoved() && !currentMemberIds.contains(userId))) {
                 errors.add("members." + i + ".userId", "Choose people from this workspace.");
+            } else if (!user.isActive() && !currentMemberIds.contains(userId)) {
+                // Members who were deactivated stay (and keep their role) for when they come back.
+                errors.add("members." + i + ".userId", user.getName()
+                        + "’s account is deactivated. Reactivate it before adding them to a project.");
             } else if (!seen.add(userId)) {
                 errors.add("members." + i + ".userId", user.getName() + " is listed twice.");
             }
             if (role != null && ProjectRole.fromValue(role).isEmpty()) {
                 errors.add("members." + i + ".projectRole", "Choose a project role.");
             }
-            members.add(new ProjectMember(userId, role));
+            if (restrictions == null) {
+                restrictions = currentRestrictions.getOrDefault(userId, List.of()); // left out: unchanged
+            } else if (restrictions.stream().anyMatch(key -> ProjectPermission.fromValue(key)
+                    .filter(ProjectPermission::isRestrictable).isEmpty())) {
+                errors.add("members." + i + ".restrictions", "Choose permissions this project gives.");
+            }
+            members.add(new ProjectMember(userId, role, restrictions));
         }
         errors.throwIfAny();
         return members;
     }
 
-    /** Writes who joined, left or changed project role to the audit log. */
+    /** Writes who joined, left, changed project role or restrictions to the audit log. */
     private void auditMembers(Project project, List<ProjectMember> before) {
         Map<String, String> rolesBefore = rolesByUser(before);
         Map<String, String> rolesAfter = rolesByUser(project.getMembers());
+        Map<String, List<String>> restrictionsBefore = restrictionsByUser(before);
+        Map<String, List<String>> restrictionsAfter = restrictionsByUser(project.getMembers());
         Set<String> people = new LinkedHashSet<>(rolesBefore.keySet());
         people.addAll(rolesAfter.keySet());
         Map<String, User> byId = users.findAllByIdAsMap(List.copyOf(people));
@@ -271,7 +330,21 @@ public class ProjectService {
                         + project.getName() + " from " + roleLabel(rolesBefore.get(userId)) + " to "
                         + roleLabel(rolesAfter.get(userId)));
             }
+            List<String> restricted = restrictionsAfter.getOrDefault(userId, List.of());
+            if (rolesAfter.containsKey(userId)
+                    && !restricted.equals(restrictionsBefore.getOrDefault(userId, List.of()))) {
+                audit.projectEvent("project.restrictions_changed", project.getId(), restricted.isEmpty()
+                        ? "Lifted " + name + "’s restrictions in " + project.getName()
+                        : "Restricted " + name + " in " + project.getName() + ": " + restrictionLabels(restricted));
+            }
         }
+    }
+
+    /** "Assign tasks, Record deployments". */
+    private static String restrictionLabels(List<String> keys) {
+        return keys.stream()
+                .map(key -> ProjectPermission.fromValue(key).map(ProjectPermission::label).orElse(key))
+                .collect(Collectors.joining(", "));
     }
 
     /**
@@ -283,6 +356,13 @@ public class ProjectService {
                 .map(ProjectMember::userId)
                 .filter(userId -> !project.hasMember(userId))
                 .forEach(live::accessChanged);
+    }
+
+    /** userId -> restricted permission keys, in member order. */
+    private static Map<String, List<String>> restrictionsByUser(List<ProjectMember> members) {
+        Map<String, List<String>> restrictions = new LinkedHashMap<>();
+        members.forEach(member -> restrictions.put(member.userId(), member.restrictions()));
+        return restrictions;
     }
 
     /** userId -> project role (null for none), in member order. */

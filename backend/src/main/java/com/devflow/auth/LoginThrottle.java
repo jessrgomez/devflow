@@ -22,8 +22,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class LoginThrottle {
 
-    static final int MAX_FAILURES = 5;
-    static final Duration WINDOW = Duration.ofMinutes(15);
+    public static final int MAX_FAILURES = 5;
+    public static final Duration WINDOW = Duration.ofMinutes(15);
     private static final int CLEANUP_THRESHOLD = 10_000;
 
     private final Map<String, Deque<Instant>> failuresByEmail = new HashMap<>();
