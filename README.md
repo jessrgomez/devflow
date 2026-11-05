@@ -64,8 +64,11 @@ name ("Customer Portal"), for announcements and anything about the project.
   project: people added to the project see it (with its history) right away; people removed lose it, old
   messages included, also by a direct API request. Their messages stay for the others. Deactivated accounts
   can't sign in; reactivated ones get it back. Viewers read it but can't post (as in every channel).
+  The group's header shows how many members it has now, updated live as people are added or removed.
 - **DevFlow Bot** posts one "Project created" message: the project, who created it (and their workspace role),
-  how many members. It is a `system` message, shown as the bot in a card; nobody is notified.
+  how many members. It is a `system` message, shown as the bot in a card; nobody is notified. The saved
+  message keeps the count at creation (it is never edited); Team Chat shows the current number in its
+  "Members:" line, live, like the header.
 - **Existing projects:** their public `#general` is their group (demo data). For a real database, run
   `backend/scripts/backfill-project-groups.sql` by hand once (see that file); it is safe to run again.
 - Not in this phase: notifications about it, Lark or WhatsApp.

@@ -9,7 +9,7 @@
 import { computed, ref, watch } from 'vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import MessageBody from './MessageBody.vue'
-import { groupMessagesByDay } from '@/utils/chatMessages.js'
+import { groupMessagesByDay, liveSystemBody } from '@/utils/chatMessages.js'
 import { formatDateTime, formatDayLabel, formatTime } from '@/utils/dates.js'
 
 const props = defineProps({
@@ -26,6 +26,8 @@ const props = defineProps({
   unreadAfter: { type: String, default: null },
   highlightId: { type: String, default: null },
   loading: { type: Boolean, default: false },
+  /** The project's current number of members, shown in DevFlow Bot's "Members:" line (updated live). */
+  projectMemberCount: { type: Number, default: null },
 })
 
 const scrollRef = ref(null)
@@ -136,7 +138,7 @@ watch(
                 </p>
                 <MessageBody
                   :class="{ 'message__card': isSystem(item.message) }"
-                  :body="item.message.body"
+                  :body="isSystem(item.message) ? liveSystemBody(item.message.body, projectMemberCount) : item.message.body"
                   :mentioned-users="mentionedUsers(item.message)"
                   :tasks-by-key="tasksByKey"
                   :project-key="projectKey"

@@ -31,6 +31,16 @@ export function channelLabel(channel, projectName) {
   return channel.isProjectGroup && projectName ? projectName : `#${channel.name}`
 }
 
+/**
+ * A DevFlow Bot message as shown: its "Members: N" line (the count when the project was made) shows the
+ * project's current number instead, so it follows people being added and removed, live. Only the display:
+ * the saved message is never edited.
+ */
+export function liveSystemBody(body, memberCount) {
+  if (memberCount === null || memberCount === undefined) return body
+  return body.replace(/^Members(?: at creation)?: \d+$/m, `Members: ${memberCount}`)
+}
+
 /** The project group first, then the other channels by name. */
 export function sortChannels(channels) {
   return [...channels].sort(
