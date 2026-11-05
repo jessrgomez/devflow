@@ -1,7 +1,7 @@
 <script setup>
 /*
  * Title bar of the open conversation: a channel's name and purpose (the project
- * group goes by the project's name), or for a
+ * group goes by the project's name and shows its current number of members), or for a
  * ticket discussion the task's key, title, status and assignee with a link to it.
  */
 import AppIcon from '@/components/base/AppIcon.vue'
@@ -18,6 +18,8 @@ const props = defineProps({
   projectKey: { type: String, required: true },
   /** Shown as the name of the project group. */
   projectName: { type: String, default: '' },
+  /** The project's current number of members: the project group's members (updated live). */
+  projectMemberCount: { type: Number, default: null },
   /** Phones: a Back button to the conversation list. */
   showBack: { type: Boolean, default: false },
 })
@@ -28,7 +30,7 @@ const assignee = () => (props.task?.assigneeId ? props.usersById[props.task.assi
 </script>
 
 <template>
-  <header class="conversation-header">
+  <header class="conversation-header" :class="{ 'conversation-header--group': channel?.isProjectGroup }">
     <button
       v-if="showBack"
       type="button"
@@ -64,6 +66,11 @@ const assignee = () => (props.task?.assigneeId ? props.usersById[props.task.assi
       <AppIcon name="users" :size="16" />
       {{ channel.memberIds.length }} {{ channel.memberIds.length === 1 ? 'member' : 'members' }}
     </button>
+
+    <p v-else-if="channel?.isProjectGroup && projectMemberCount !== null" class="conversation-header__count">
+      <AppIcon name="users" :size="16" />
+      {{ projectMemberCount }} {{ projectMemberCount === 1 ? 'member' : 'members' }}
+    </p>
 
     <div v-else-if="task" class="conversation-header__text">
       <h2 class="conversation-header__title">
@@ -130,6 +137,19 @@ const assignee = () => (props.task?.assigneeId ? props.usersById[props.task.assi
   flex-shrink: 0;
 }
 
+.conversation-header__count {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
 .conversation-header__title {
   display: flex;
   align-items: center;
@@ -175,6 +195,17 @@ const assignee = () => (props.task?.assigneeId ? props.usersById[props.task.assi
 @media (max-width: 479px) {
   .conversation-header {
     padding: var(--space-3) var(--space-4);
+  }
+
+  .conversation-header--group {
+    flex-wrap: wrap;
+  }
+
+  /* Phones: the project group's count goes under its description (lined up with it, past the Back button),
+     so the project's name keeps the room. */
+  .conversation-header__count {
+    flex-basis: 100%;
+    padding: 0 0 0 calc(30px + var(--space-2));
   }
 }
 </style>

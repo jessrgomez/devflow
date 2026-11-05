@@ -286,6 +286,7 @@ public class ChatService {
         return "Project created\n"
                 + "Project: " + project.getName() + "\n"
                 + "Created by: " + createdBy + "\n"
+                // Saved as the count at creation; Team Chat shows the current number in its place, live.
                 + "Members: " + project.getMemberIds().size() + "\n\n"
                 + "Welcome to the " + project.getName() + " project group.\n"
                 + "Use this channel for project announcements, collaboration, and project-related discussions.";

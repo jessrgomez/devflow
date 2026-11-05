@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { channelLabel, groupMessagesByDay, sortChannels } from './chatMessages.js'
+import { channelLabel, groupMessagesByDay, liveSystemBody, sortChannels } from './chatMessages.js'
 
 const group = { id: 'c-1', name: 'general', isProjectGroup: true }
 const qa = { id: 'c-2', name: 'qa', isProjectGroup: false }
@@ -29,5 +29,13 @@ describe('DevFlow Bot messages', () => {
       message('m-3', 2),
     ])
     expect(day.items.map((item) => item.startsGroup)).toEqual([true, true, false])
+  })
+
+  it('show the project\'s current number of members, not the one saved at creation', () => {
+    const body = 'Project created\nProject: Billing\nCreated by: Sofia Alvarez (Manager)\nMembers: 1\n\nWelcome to the Billing project group.'
+    expect(liveSystemBody(body, 6)).toBe(body.replace('Members: 1', 'Members: 6'))
+    expect(liveSystemBody(body.replace('Members: 1', 'Members at creation: 1'), 2)).toContain('\nMembers: 2\n')
+    expect(liveSystemBody(body, null)).toBe(body) // the project isn't loaded yet
+    expect(liveSystemBody('Hello\nMembers: 1 of the team said hi', 5)).toBe('Hello\nMembers: 1 of the team said hi')
   })
 })
