@@ -4,11 +4,12 @@
  * the same person share a header; a "New messages" divider marks where your
  * unread messages start. On opening it scrolls to the linked message
  * (?message=, highlighted), else the first unread one, else the latest.
+ * DevFlow Bot messages (kind "system", e.g. "Project created") show as the bot, in a card.
  */
 import { computed, ref, watch } from 'vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import MessageBody from './MessageBody.vue'
-import { groupMessagesByDay } from '@/utils/chatMessages.js'
+import { groupMessagesByDay, liveSystemBody } from '@/utils/chatMessages.js'
 import { formatDateTime, formatDayLabel, formatTime } from '@/utils/dates.js'
 
 const props = defineProps({
@@ -25,6 +26,8 @@ const props = defineProps({
   unreadAfter: { type: String, default: null },
   highlightId: { type: String, default: null },
   loading: { type: Boolean, default: false },
+  /** The project's current number of members, shown in DevFlow Bot's "Members:" line (updated live). */
+  projectMemberCount: { type: Number, default: null },
 })
 
 const scrollRef = ref(null)
@@ -32,7 +35,10 @@ const days = computed(() =>
   groupMessagesByDay(props.messages, { unreadAfter: props.unreadAfter, currentUserId: props.currentUserId }),
 )
 
+const BOT_NAME = 'DevFlow Bot'
+const isSystem = (message) => message.kind === 'system'
 const authorOf = (message) => props.usersById[message.authorId] ?? null
+const authorName = (message) => (isSystem(message) ? BOT_NAME : (authorOf(message)?.name ?? 'Someone'))
 const mentionedUsers = (message) => message.mentionIds.map((id) => props.usersById[id]).filter(Boolean)
 const mentionsMe = (message) => Boolean(props.currentUserId) && message.mentionIds.includes(props.currentUserId)
 
@@ -104,27 +110,35 @@ watch(
               :class="{
                 'message--continued': !item.startsGroup,
                 'message--mentions-me': mentionsMe(item.message),
+                'message--system': isSystem(item.message),
                 'is-highlighted': item.message.id === highlightId,
               }"
             >
-              <BaseAvatar v-if="item.startsGroup" :user="authorOf(item.message)" :size="32" decorative />
+              <svg v-if="isSystem(item.message)" class="message__bot" viewBox="0 0 32 32" aria-hidden="true">
+                <rect width="32" height="32" rx="8" fill="#13243d" />
+                <path d="M9 10h6.5a6 6 0 0 1 0 12H9z" fill="none" stroke="#0080D3" stroke-width="3" stroke-linejoin="round" />
+                <circle cx="22.5" cy="10" r="2.5" fill="#00BCB3" />
+              </svg>
+              <BaseAvatar v-else-if="item.startsGroup" :user="authorOf(item.message)" :size="32" decorative />
               <time v-else class="message__gutter-time" :datetime="item.message.createdAt" aria-hidden="true">
                 {{ formatTime(item.message.createdAt) }}
               </time>
 
               <div class="message__content">
                 <p v-if="item.startsGroup" class="message__header">
-                  <strong>{{ authorOf(item.message)?.name ?? 'Someone' }}</strong>
+                  <strong>{{ authorName(item.message) }}</strong>
+                  <span v-if="isSystem(item.message)" class="message__bot-tag">Bot</span>
                   <time :datetime="item.message.createdAt" :title="formatDateTime(item.message.createdAt)">
                     {{ formatTime(item.message.createdAt) }}
                   </time>
                 </p>
                 <!-- Continued messages hide the header, but each message still reads on its own. -->
                 <p v-else class="visually-hidden">
-                  {{ authorOf(item.message)?.name ?? 'Someone' }}, {{ formatTime(item.message.createdAt) }}
+                  {{ authorName(item.message) }}, {{ formatTime(item.message.createdAt) }}
                 </p>
                 <MessageBody
-                  :body="item.message.body"
+                  :class="{ 'message__card': isSystem(item.message) }"
+                  :body="isSystem(item.message) ? liveSystemBody(item.message.body, projectMemberCount) : item.message.body"
                   :mentioned-users="mentionedUsers(item.message)"
                   :tasks-by-key="tasksByKey"
                   :project-key="projectKey"
@@ -227,6 +241,37 @@ watch(
   40% {
     background: var(--color-primary-100);
   }
+}
+
+/* DevFlow Bot: its own mark, and the message in a card with the first line as its title. */
+.message__bot {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+}
+
+.message__bot-tag {
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-50);
+  color: var(--color-primary-700);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.message__card {
+  max-width: 560px;
+  margin-top: 2px;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-primary-500);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+}
+
+.message__card::first-line {
+  color: var(--color-text);
+  font-weight: var(--weight-semibold);
 }
 
 .message__gutter-time {

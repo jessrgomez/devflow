@@ -201,9 +201,9 @@ class ChatIT extends ApiIntegrationTest {
         postJson("/api/projects", """
                 {"name": "Data Platform", "key": "DATA", "color": "#344054", "memberIds": ["u-3"]}""")
                 .andExpect(status().isCreated());
-        String channel = postJson("/api/projects/p-data/channels", "{\"name\": \"general\"}")
-                .andReturn().getResponse().getContentAsString();
-        String channelId = JsonPath.read(channel, "$.id");
+        // The project's group (#general) comes with the project.
+        String channel = getJson("/api/projects/p-data/channels").andReturn().getResponse().getContentAsString();
+        String channelId = JsonPath.read(channel, "$[0].id");
 
         actAs(MEMBER);
         postJson("/api/channels/" + channelId + "/messages", "{\"body\": \"hello\"}")

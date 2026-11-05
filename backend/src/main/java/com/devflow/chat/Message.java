@@ -12,10 +12,17 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
-/** A chat message. The body is plain text; "@Full Name" mentions are worked out by the server. */
+/**
+ * A chat message. The body is plain text; "@Full Name" mentions are worked out by the server.
+ * Its kind is "user" (written by its author) or "system" (posted by DevFlow on its author's
+ * behalf, e.g. "Project created"; shown as DevFlow Bot).
+ */
 @Entity
 @Table(name = "messages")
 public class Message {
+
+    static final String USER = "user";
+    static final String SYSTEM = "system";
 
     @Id
     private String id;
@@ -29,6 +36,8 @@ public class Message {
     /** A channel id, or the task id for a ticket discussion. */
     @Column(name = "conversation_id")
     private String conversationId;
+
+    private String kind = USER;
 
     @Column(name = "author_id")
     private String authorId;
@@ -59,6 +68,14 @@ public class Message {
         this.createdAt = createdAt;
     }
 
+    /** A DevFlow Bot message; authorId is who it is about (e.g. who created the project). */
+    static Message system(String id, String projectId, Conversation conversation, String authorId, String body,
+            Instant createdAt) {
+        Message message = new Message(id, projectId, conversation, authorId, body, List.of(), createdAt);
+        message.kind = SYSTEM;
+        return message;
+    }
+
     public String getId() {
         return id;
     }
@@ -73,6 +90,10 @@ public class Message {
 
     public String getConversationId() {
         return conversationId;
+    }
+
+    public String getKind() {
+        return kind;
     }
 
     public String getAuthorId() {
