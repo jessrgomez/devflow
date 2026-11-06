@@ -26,7 +26,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class AccessPolicy {
 
-    static final String VIEWER_MESSAGE = "Your role (viewer) can see your projects but not make changes.";
+    static final String VIEWER_MESSAGE = "Your workspace role can see your projects but not make changes.";
     static final String NOT_A_MEMBER_MESSAGE = "You’re not a member of this project.";
 
     private final CurrentUser currentUser;
@@ -198,11 +198,6 @@ public class AccessPolicy {
     /** True if someone with this workspace role can work in the projects they're a member of. */
     public boolean roleWorks(Role role) {
         return ProjectPermissions.works(grants.current(), role, true);
-    }
-
-    /** The effective permissions of someone else (by workspace role and membership) in this project. */
-    public Set<ProjectPermission> permissionsOf(Role role, String userId, Project project) {
-        return ProjectPermissions.calculate(grants.current(), role, project.membershipOf(userId)).effective();
     }
 
     // ---------- People ----------

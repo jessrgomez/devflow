@@ -5,6 +5,7 @@ import AppIcon from '@/components/base/AppIcon.vue'
 import { useDismissable } from '@/composables/useDismissable.js'
 import { getModule } from '@/constants/modules.js'
 import { useAuthStore } from '@/stores/authStore.js'
+import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 
 // Pages whose URL contains the project key (/projects/WEB, /qa/WEB, /chat/WEB/...),
@@ -13,6 +14,7 @@ const PROJECT_ROUTES = { 'project-board': 'project-board', qa: 'qa', chat: 'chat
 
 const workspace = useWorkspaceStore()
 const auth = useAuthStore()
+const toast = useToastStore()
 const route = useRoute()
 const router = useRouter()
 
@@ -35,6 +37,8 @@ function chooseProject(projectId) {
   const projectKey = workspace.projectsById[projectId]?.key
   const module = getModule(route.meta.module)
   if ((targetRoute || route.name === 'issues') && module?.view && !auth.canOpenModuleIn(module, projectId)) {
+    const name = workspace.projectsById[projectId]?.name ?? 'that project'
+    toast.info(`Your role can’t open ${route.meta.title ?? 'this page'} in ${name}, so here’s the dashboard.`)
     router.push({ name: 'dashboard' })
   } else if (targetRoute) {
     if (projectKey) router.push({ name: targetRoute, params: { projectKey } })

@@ -54,11 +54,15 @@ public class RoleGrantsStore {
 
     /** The matrix as stored. */
     public RoleGrants load() {
+        return read("select scope, role, permission from role_permissions");
+    }
+
+    private RoleGrants read(String sql) {
         Map<Role, Set<Permission>> workspace = new EnumMap<>(Role.class);
         Map<Role, Set<ProjectPermission>> inProjects = new EnumMap<>(Role.class);
         Map<ProjectRole, Set<ProjectPermission>> projectRoles = new EnumMap<>(ProjectRole.class);
         Set<ProjectPermission> noProjectRole = EnumSet.noneOf(ProjectPermission.class);
-        jdbc.query("select scope, role, permission from role_permissions", row -> {
+        jdbc.query(sql, row -> {
             String scope = row.getString("scope");
             String role = row.getString("role");
             String permission = row.getString("permission");
@@ -86,11 +90,13 @@ public class RoleGrantsStore {
 
     /**
      * Locks the matrix for a change, in the caller's transaction (the workspace settings row): two
-     * admins saving at once take turns, and each reads the matrix the other one saved.
+     * admins saving at once take turns. The matrix is then read with a locking read, which sees the
+     * latest committed rows (the other admin's save), not the transaction's earlier snapshot: under
+     * REPEATABLE READ a plain read would see the matrix as it was when this transaction first read it.
      */
     public RoleGrants lockAndLoad() {
         jdbc.queryForList("select id from workspace_settings where id = 1 for update");
-        return load();
+        return read("select scope, role, permission from role_permissions for share");
     }
 
     /** Replaces the stored matrix (in the caller's transaction); later reads in this request see it. */

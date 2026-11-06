@@ -17,9 +17,11 @@ public enum Permission {
     CREATE_PROJECTS("projects.create"),
 
     /**
-     * Run the projects you can see: projects.update, projects.manage_members and the leads'
-     * permissions there, including adding, changing or removing a Project Manager. Admins see every
-     * project; managers only those they're members of.
+     * Oversee project leadership: add, change or remove a project's Project Manager, and restrict a
+     * Project Manager, a manager or an admin on a project. (What a role may do inside the projects
+     * it sees, e.g. projects.update or projects.manage_members, is set in "In the projects they
+     * see" of the role permission matrix, not by this permission.) Its holders' memberships are
+     * also protected: only other holders restrict them.
      */
     MANAGE_PROJECTS("projects.manage"),
 

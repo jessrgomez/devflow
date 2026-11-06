@@ -1,16 +1,21 @@
 package com.devflow.auth;
 
 import com.devflow.audit.AuditService;
+import com.devflow.common.ConflictException;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.ForbiddenException;
 import com.devflow.common.ValidationException;
 import com.devflow.live.LiveUpdates;
 import com.devflow.project.ProjectRole;
 import com.devflow.project.ProjectService;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,16 +52,25 @@ public class PermissionMatrixService {
         this.live = live;
     }
 
-    /** The matrix as the API sends and receives it: permission values by role value. */
+    /**
+     * The matrix as the API sends and receives it: permission values by role value, every role in
+     * each part. version: the version the change was made from (from GET); when it's no longer the
+     * stored one, another admin saved meanwhile and the change is refused (409) rather than undoing
+     * theirs. Optional, for clients that don't send it.
+     */
     public record Matrix(Map<String, List<String>> workspace, Map<String, List<String>> inProjects,
-            Map<String, List<String>> projectRoles) {
+            Map<String, List<String>> projectRoles, String version) {
     }
 
-    /** The matrix, what can't change, and whether the signed-in user may change it. */
+    /** The matrix, its version, what can't change, and whether the signed-in user may change it. */
     public record MatrixResponse(Map<String, List<String>> workspace, Map<String, List<String>> inProjects,
             Map<String, List<String>> projectRoles, Map<String, List<String>> locked, List<String> adminOnly,
-            boolean canManage) {
+            boolean canManage, String version) {
     }
+
+    /** Longest audit summary (audit_log.summary); a longer change is recorded in several entries. */
+    static final int AUDIT_SUMMARY_MAX = 255;
+    private static final String AUDIT_PREFIX = "Changed role permissions: ";
 
     @Transactional(readOnly = true)
     public MatrixResponse get() {
@@ -79,6 +93,10 @@ public class PermissionMatrixService {
         }
         RoleGrants after = parse(body);
         RoleGrants before = store.lockAndLoad(); // after another admin's change that was saving meanwhile
+        if (body.version() != null && !body.version().equals(version(before))) {
+            throw new ConflictException("Another admin changed the role permissions while you were editing, so "
+                    + "your changes weren't saved. Reload to see theirs, then make yours again.");
+        }
         List<String> violations = after.lockedViolations();
         if (!violations.isEmpty()) {
             throw ValidationException.of("permissions", violations.getFirst());
@@ -88,7 +106,7 @@ public class PermissionMatrixService {
             return response(before);
         }
         store.save(after);
-        audit.workspaceEvent("permissions.changed", "Changed role permissions: " + String.join("; ", changes));
+        auditSummaries(changes).forEach(summary -> audit.workspaceEvent("permissions.changed", summary));
         live.permissionsChanged();
         return response(after);
     }
@@ -96,6 +114,15 @@ public class PermissionMatrixService {
     // ---------- Reading the request ----------
 
     private static RoleGrants parse(Matrix body) {
+        // Every role in every part: a role left out would otherwise lose everything it gives.
+        for (Role role : Role.values()) {
+            requirePresent(body.workspace(), role.value(), "workspace");
+            requirePresent(body.inProjects(), role.value(), "inProjects");
+        }
+        for (ProjectRole role : ProjectRole.values()) {
+            requirePresent(body.projectRoles(), role.value(), "projectRoles");
+        }
+        requirePresent(body.projectRoles(), RoleGrants.NO_PROJECT_ROLE, "projectRoles");
         Map<Role, Set<Permission>> workspace = new EnumMap<>(Role.class);
         body.workspace().forEach((role, values) -> workspace.put(role(role),
                 values(values, Permission.class, Permission::fromValue, "workspace permission")));
@@ -123,6 +150,13 @@ public class PermissionMatrixService {
             }
         });
         return new RoleGrants(workspace, inProjects, projectRoles, noProjectRole);
+    }
+
+    private static void requirePresent(Map<String, List<String>> part, String role, String name) {
+        if (!part.containsKey(role)) {
+            throw ValidationException.of("permissions",
+                    "Send the whole matrix: role “" + role + "” is missing from " + name + ".");
+        }
     }
 
     private static Role role(String value) {
@@ -156,7 +190,74 @@ public class PermissionMatrixService {
         projectRoles.put(RoleGrants.NO_PROJECT_ROLE, sorted(grants.noProjectRole(), ProjectPermission::value));
         return new MatrixResponse(workspace, inProjects, projectRoles,
                 Map.of(Role.ADMIN.value(), sorted(RoleGrants.ADMIN_ALWAYS, Permission::value)),
-                sorted(RoleGrants.ADMIN_ONLY, Permission::value), currentUser.can(Permission.MANAGE_PERMISSIONS));
+                sorted(RoleGrants.ADMIN_ONLY, Permission::value), currentUser.can(Permission.MANAGE_PERMISSIONS),
+                version(grants));
+    }
+
+    /** A fingerprint of the matrix's contents: changes whenever any role's permissions change. */
+    static String version(RoleGrants grants) {
+        List<String> rows = new ArrayList<>();
+        grants.workspace().forEach((role, values) -> values.forEach(p -> rows.add("w/" + role.value() + "/" + p.value())));
+        grants.inProjects().forEach((role, values) -> values.forEach(p -> rows.add("p/" + role.value() + "/" + p.value())));
+        grants.projectRoles().forEach((role, values) -> values.forEach(p -> rows.add("r/" + role.value() + "/" + p.value())));
+        grants.noProjectRole().forEach(p -> rows.add("r/" + RoleGrants.NO_PROJECT_ROLE + "/" + p.value()));
+        rows.sort(null);
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256")
+                    .digest(String.join("\n", rows).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash, 0, 12);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * The audit entries for a change: as few as fit the summary column, so nothing is cut off
+     * (a role whose change alone is too long is split over entries).
+     */
+    static List<String> auditSummaries(List<String> changes) {
+        int room = AUDIT_SUMMARY_MAX - AUDIT_PREFIX.length();
+        List<String> summaries = new ArrayList<>();
+        StringBuilder current = null;
+        for (String change : changes) {
+            for (String piece : fit(change, room)) {
+                if (current != null && current.length() + 2 + piece.length() <= AUDIT_SUMMARY_MAX) {
+                    current.append("; ").append(piece);
+                } else {
+                    if (current != null) {
+                        summaries.add(current.toString());
+                    }
+                    current = new StringBuilder(AUDIT_PREFIX).append(piece);
+                }
+            }
+        }
+        if (current != null) {
+            summaries.add(current.toString());
+        }
+        return summaries;
+    }
+
+    /** "Member: +a, +b, ..." in pieces of at most room characters, each naming the role. */
+    private static List<String> fit(String change, int room) {
+        if (change.length() <= room) {
+            return List.of(change);
+        }
+        int colon = change.indexOf(": ");
+        String who = change.substring(0, colon) + ": ";
+        List<String> pieces = new ArrayList<>();
+        StringBuilder piece = new StringBuilder(who);
+        for (String part : change.substring(colon + 2).split(", ")) {
+            if (piece.length() > who.length() && piece.length() + 2 + part.length() > room) {
+                pieces.add(piece.toString());
+                piece = new StringBuilder(who);
+            }
+            if (piece.length() > who.length()) {
+                piece.append(", ");
+            }
+            piece.append(part);
+        }
+        pieces.add(piece.toString());
+        return pieces;
     }
 
     private static <E> List<String> sorted(Collection<E> values, Function<E, String> value) {

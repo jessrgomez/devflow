@@ -37,6 +37,10 @@ const props = defineProps({
   members: { type: Array, default: () => [] },
   /** All tasks in the project; bugs can be linked. */
   tasks: { type: Array, default: () => [] },
+  /** bugs.create in this project: a failure can be handed off as a new bug. */
+  canReportBugs: { type: Boolean, default: true },
+  /** bugs.view in this project: a failure can be linked to an existing bug. */
+  seesBugs: { type: Boolean, default: true },
   submit: { type: Function, required: true },
 })
 
@@ -57,6 +61,13 @@ const HANDOFF_OPTIONS = [
   { key: 'link', label: 'Link an existing bug', hint: '' },
   { key: 'none', label: 'Don’t hand off now', hint: 'You can create the bug when you run this test again.' },
 ]
+// Only the hand-offs the role permissions allow here (the API refuses the others).
+const handoffOptions = computed(() =>
+  HANDOFF_OPTIONS.filter(
+    (option) => (option.key !== 'create' || props.canReportBugs) && (option.key !== 'link' || props.seesBugs),
+  ),
+)
+const defaultHandoff = () => (previousBug.value && props.seesBugs ? 'link' : props.canReportBugs ? 'create' : 'none')
 
 const form = reactive({
   status: '',
@@ -124,7 +135,7 @@ function resetForm() {
   Object.assign(form, {
     status: '',
     notes: '',
-    handoff: previousBug.value ? 'link' : 'create',
+    handoff: defaultHandoff(),
     bugTitle: `${row.key} fails: ${row.title}`.slice(0, TASK_TITLE_MAX),
     bugPriority: row.priority,
     bugAssigneeId: '',
@@ -420,7 +431,7 @@ async function cancel() {
         <fieldset v-if="form.status === 'failed'" class="form-fieldset section handoff-fieldset">
           <legend class="field-legend">Hand off to developers</legend>
           <div class="choice-list">
-            <label v-for="option in HANDOFF_OPTIONS" :key="option.key" class="choice">
+            <label v-for="option in handoffOptions" :key="option.key" class="choice">
               <input v-model="form.handoff" type="radio" name="result-handoff" :value="option.key" />
               <span>
                 {{ option.label }}

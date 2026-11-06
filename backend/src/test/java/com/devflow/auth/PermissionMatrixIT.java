@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -32,6 +33,9 @@ class PermissionMatrixIT extends ApiIntegrationTest {
 
     @Autowired
     private RoleGrantsStore store;
+
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactions;
 
     /** The matrix as GET returns it (workspace, inProjects, projectRoles), editable. */
     private record Matrix(Map<String, List<String>> workspace, Map<String, List<String>> inProjects,
@@ -151,6 +155,46 @@ class PermissionMatrixIT extends ApiIntegrationTest {
         getJson("/api/tasks?assigneeId=u-1").andExpect(jsonPath("$[*].type", everyItem(not("bug"))));
         getJson("/api/search?q=WEB-127").andExpect(jsonPath("$.results[*].type", everyItem(not("bug"))));
         postJson("/api/projects/p-web/bugs", "{\"title\": \"Hidden\"}").andExpect(status().isForbidden());
+        // Nor counted, nor seen through Releases' Git links or the QA Center's results.
+        getJson("/api/projects/stats").andExpect(jsonPath("$[?(@.projectId == 'p-web')].openBugCount", everyItem(org.hamcrest.Matchers.is(0))));
+        getJson("/api/projects/p-web/git-links").andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].taskId", not(hasItem("t-127"))))
+                .andExpect(jsonPath("$[*].taskId", not(hasItem("t-147"))));
+        getJson("/api/projects/p-web/test-results").andExpect(jsonPath("$[?(@.bugTaskId != null)]").isEmpty());
+        actAs(MANAGER); // who sees bugs still gets them all
+        getJson("/api/projects/p-web/git-links").andExpect(jsonPath("$[*].taskId", hasItem("t-127")));
+        getJson("/api/projects/p-web/test-results").andExpect(jsonPath("$[?(@.bugTaskId != null)]").isNotEmpty());
+        assertThat(count("select count(*) from tasks where project_id = 'p-web' and type = 'bug' and status <> 'done'"))
+                .isPositive();
+    }
+
+    @Test
+    void pickersLearnWhoseRoleCanBeGivenWork() throws Exception {
+        actAs(MEMBER);
+        getJson("/api/users").andExpect(jsonPath("$[?(@.id == 'u-1')].canWork", hasItem(true)))
+                .andExpect(jsonPath("$[?(@.id == 'u-6')].canWork", hasItem(false)));
+        change(m -> m.workspace().get("member").remove("projects.work_in_own")).andExpect(status().isOk());
+        actAs(MANAGER);
+        getJson("/api/users").andExpect(jsonPath("$[?(@.id == 'u-1')].canWork", hasItem(false)));
+        getJson("/api/projects/p-web/members").andExpect(jsonPath("$[?(@.id == 'u-1')].canWork", hasItem(false)));
+    }
+
+    @Test
+    void onlyManagersAndAdminsRemoveAProjectManagerThroughProjectSettingsToo() throws Exception {
+        // Frontend Developers given the project's settings and members (Alex, in WEB, whose PM is Sofia).
+        change(m -> m.projectRoles().get("frontend_developer").addAll(List.of("settings.manage_project",
+                "projects.manage_members"))).andExpect(status().isOk());
+        List<String> members = jdbc.queryForList(
+                "select user_id from project_members where project_id = 'p-web' order by position", String.class);
+        String withoutPm = JSON.writeValueAsString(Map.of("memberIds",
+                members.stream().filter(id -> !id.equals(MANAGER)).toList()));
+        actAs(MEMBER);
+        patchJson("/api/projects/p-web", withoutPm).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail", containsString("Project Manager")));
+        patchJson("/api/projects/p-web", JSON.writeValueAsString(Map.of("memberIds", members)))
+                .andExpect(status().isOk()); // the same members: fine
+        assertThat(count("select count(*) from project_members where project_id = 'p-web' and user_id = ?", MANAGER))
+                .isEqualTo(1);
     }
 
     @Test
@@ -253,6 +297,90 @@ class PermissionMatrixIT extends ApiIntegrationTest {
                 .andExpect(jsonPath("$.inProjects.viewer", hasItem("projects.view")));
         actAs(VIEWER);
         getJson("/api/projects").andExpect(jsonPath("$[*].id", hasItem("p-web")));
+    }
+
+    @Test
+    void aChangeMadeFromAnOutdatedMatrixIsRefusedNotMerged() throws Exception {
+        actAs(ADMIN);
+        String version = JSON.readTree(getJson("/api/admin/permissions").andReturn().getResponse().getContentAsString())
+                .get("version").asString();
+        // Admin A saves from that version...
+        Matrix first = matrix();
+        first.projectRoles().get("ui_ux_designer").add("qa.create");
+        actAs(ADMIN);
+        putJson("/api/admin/permissions", withVersion(first, version)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.version", not(version)));
+        // ...admin B, whose page still shows the old version, would undo it: refused.
+        Matrix second = matrix();
+        second.projectRoles().get("ui_ux_designer").remove("qa.create");
+        second.projectRoles().get("backend_developer").add("qa.create");
+        actAs(ADMIN);
+        putJson("/api/admin/permissions", withVersion(second, version)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail", containsString("Another admin changed")));
+        assertThat(store.load().projectRole(com.devflow.project.ProjectRole.UI_UX_DESIGNER))
+                .contains(ProjectPermission.CREATE_TESTS);
+        assertThat(store.load().projectRole(com.devflow.project.ProjectRole.BACKEND_DEVELOPER))
+                .doesNotContain(ProjectPermission.CREATE_TESTS);
+    }
+
+    @Test
+    void savingReadsTheLatestMatrixNotTheTransactionsSnapshot() {
+        RoleGrants changed = new RoleGrants(RoleGrants.defaults().workspace(), RoleGrants.defaults().inProjects(),
+                withQaCreateFor(com.devflow.project.ProjectRole.UI_UX_DESIGNER), RoleGrants.defaults().noProjectRole());
+        RoleGrants seen = new TransactionTemplate(transactions).execute(outer -> {
+            store.load(); // this transaction's snapshot: the defaults
+            new TransactionTemplate(transactions, requiresNew()).executeWithoutResult(inner -> store.save(changed));
+            RoleGrants latest = store.lockAndLoad();
+            outer.setRollbackOnly();
+            return latest;
+        });
+        assertThat(seen).isEqualTo(changed);
+    }
+
+    @Test
+    void aMatrixMissingARoleIsRefused() throws Exception {
+        change(m -> m.workspace().remove("manager")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.permissions", containsString("“manager” is missing from workspace")));
+        change(m -> m.projectRoles().remove("none")).andExpect(status().isBadRequest());
+        assertThat(store.load()).isEqualTo(RoleGrants.defaults());
+    }
+
+    @Test
+    void aLargeChangeIsAuditedInFullOverSeveralEntries() throws Exception {
+        change(m -> {
+            for (String role : List.of("admin", "manager", "member", "viewer")) {
+                m.inProjects().get(role).remove("qa.view");
+            }
+            m.projectRoles().forEach((role, values) -> values.removeIf(key -> key.startsWith("qa.")));
+        }).andExpect(status().isOk());
+        List<String> summaries = jdbc.queryForList(
+                "select summary from audit_log where action = 'permissions.changed' order by id", String.class);
+        assertThat(summaries).hasSizeGreaterThan(1).allSatisfy(summary -> assertThat(summary.length()).isLessThanOrEqualTo(255));
+        String all = String.join(" ", summaries);
+        assertThat(all).contains("Admin in projects: −qa.view", "Viewer in projects: −qa.view", "QA Engineer:",
+                "No project role:").doesNotContain("…");
+    }
+
+    private static String withVersion(Matrix matrix, String version) throws Exception {
+        tools.jackson.databind.node.ObjectNode node = JSON.valueToTree(matrix);
+        node.put("version", version);
+        return JSON.writeValueAsString(node);
+    }
+
+    private static Map<com.devflow.project.ProjectRole, java.util.Set<ProjectPermission>> withQaCreateFor(
+            com.devflow.project.ProjectRole role) {
+        Map<com.devflow.project.ProjectRole, java.util.Set<ProjectPermission>> roles =
+                new java.util.EnumMap<>(RoleGrants.defaults().projectRoles());
+        java.util.Set<ProjectPermission> permissions = java.util.EnumSet.noneOf(ProjectPermission.class);
+        permissions.addAll(roles.get(role));
+        permissions.add(ProjectPermission.CREATE_TESTS);
+        roles.put(role, permissions);
+        return roles;
+    }
+
+    private static org.springframework.transaction.support.DefaultTransactionDefinition requiresNew() {
+        return new org.springframework.transaction.support.DefaultTransactionDefinition(
+                org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     @Test

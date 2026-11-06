@@ -155,21 +155,29 @@ public class ProjectService {
         boolean seesEmails = access.can(Permission.VIEW_USERS);
         String me = currentUser.id();
         return memberIds.stream().map(byId::get).filter(Objects::nonNull)
-                .map(user -> UserResponse.of(user, seesEmails || user.getId().equals(me)))
+                .map(user -> UserResponse.of(user, seesEmails || user.getId().equals(me))
+                        .withCanWork(access.roleWorks(user.getRole())))
                 .toList();
     }
 
-    /** Task counts per project, in the same order as {@link #list()}. */
+    /**
+     * Task counts per project, in the same order as {@link #list()}. Where the signed-in user can't
+     * see Issues & Bugs, bugs aren't counted (as they aren't on that person's board either).
+     */
     @Transactional(readOnly = true)
     public List<ProjectStatsResponse> stats() {
         Map<String, TaskCounts> counts = tasks.countByProject().stream()
                 .collect(Collectors.toMap(TaskCounts::projectId, Function.identity()));
+        Map<String, Set<ProjectPermission>> mine = myPermissionSets();
         return projects.findAllByOrderByNameAsc().stream()
-                .filter(access::canView)
+                .filter(project -> mine.containsKey(project.getId()))
                 .map(project -> {
                     TaskCounts count = counts.get(project.getId());
                     if (count == null) {
                         return new ProjectStatsResponse(project.getId(), 0, 0, 0, 0);
+                    }
+                    if (!mine.get(project.getId()).contains(ProjectPermission.VIEW_BUGS)) {
+                        count = count.withoutBugs();
                     }
                     return new ProjectStatsResponse(project.getId(), count.total(), count.open(),
                             count.total() - count.open(), count.openBugs());
@@ -224,6 +232,15 @@ public class ProjectService {
         validate(values, false, project.getMemberIds(), project.getId());
 
         List<ProjectMember> before = project.getMembers();
+        if (changes.has("memberIds") && !access.canManageProjects()) {
+            // As in updateMembers: removing the Project Manager is the managers' and admins'.
+            Map<String, String> rolesBefore = rolesByUser(before);
+            Map<String, String> rolesAfter = new LinkedHashMap<>(rolesBefore);
+            rolesAfter.keySet().retainAll(values.memberIds());
+            if (touchesProjectManager(rolesBefore, rolesAfter)) {
+                throw new ForbiddenException("Only managers and admins can add, change or remove a Project Manager.");
+            }
+        }
         apply(project, values);
         auditMembers(project, before);
         announceRemovals(project, before);

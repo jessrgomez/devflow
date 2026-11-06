@@ -187,15 +187,21 @@ public class LiveConnections extends TextWebSocketHandler implements HttpSession
         return byUser;
     }
 
-    /** The view keys a project event needs: its module's (viewFor), and a bug's discussion also bugs.view. */
+    /**
+     * The view keys a project event needs: its module's (viewFor), and for a bug's discussion or a
+     * Git link on a bug also bugs.view.
+     */
     private List<ProjectPermission> viewsFor(LiveEvent event) {
         ProjectPermission view = viewFor(event);
+        String taskId = null;
         if (event.data() instanceof MessageResponse message && "ticket".equals(message.conversationType())) {
-            List<String> types = jdbc.queryForList("select type from tasks where id = ?", String.class,
-                    message.conversationId());
-            if (types.contains("bug")) {
-                return List.of(view, ProjectPermission.VIEW_BUGS);
-            }
+            taskId = message.conversationId();
+        } else if (event.data() instanceof com.devflow.integration.GitLinkResponse link) {
+            taskId = link.taskId();
+        }
+        if (taskId != null && jdbc.queryForList("select type from tasks where id = ?", String.class, taskId)
+                .contains("bug")) {
+            return List.of(view, ProjectPermission.VIEW_BUGS);
         }
         return List.of(view);
     }

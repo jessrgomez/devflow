@@ -16,9 +16,11 @@
  * permissions, and only it can have the permissions keys. Saving applies to everyone's next
  * request, is in the audit log, and reaches every open page live.
  *
- * Turning a module's view off also turns off that column's actions of the module (they'd have no
- * effect); turning an action on in "In the projects they see" turns its view on. Saving merges
- * your changes into the latest matrix, so another admin's changes made meanwhile are kept.
+ * In "In the projects they see", turning a module's view off also turns off that column's actions
+ * of the module (they'd have no effect), and turning an action on turns its view on. (A project
+ * role's actions use the view its holder's workspace role gives, so that tab doesn't cascade.)
+ * Saving merges your changes into the latest matrix, so another admin's changes made meanwhile are
+ * kept; the API refuses a save made from an outdated matrix (409), which is then merged again.
  */
 import { computed, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
@@ -51,11 +53,12 @@ const loadError = ref('')
 const saveError = ref('')
 const saving = ref(false)
 const tab = ref('workspace')
-/** What a toggle also changed, or that another admin saved meanwhile (shown above the table). */
+/** What a toggle also changed (shown above the table, until the next toggle). */
 const notice = ref('')
+/** That another admin saved while you had changes (stays until you save or discard). */
+const othersNotice = ref('')
 /** The matrix your draft started from: saving applies your changes since then to the latest one. */
 const base = ref(null)
-let ownSaves = 0
 
 const canManage = computed(() => Boolean(matrix.value?.canManage))
 const isDirty = computed(() => Boolean(draft.value) && JSON.stringify(pick(draft.value)) !== JSON.stringify(pick(matrix.value)))
@@ -85,21 +88,18 @@ function accept(data) {
   draft.value = structuredClone(pick(data))
   saveError.value = ''
   notice.value = ''
+  othersNotice.value = ''
 }
 
 onMounted(load)
 
-// The matrix changed (another admin, or the echo of your own save): show it, unless you're in the
-// middle of changes of your own, which keep theirs when saved.
+// The matrix changed (another admin, or the echo of your own save): show the latest, unless you're
+// in the middle of changes of your own, which keep theirs when saved. While saving, the save's
+// answer is the latest (a change saved meanwhile makes the API refuse it, and it's merged again).
 useLiveEvents((event) => {
-  if (event.type !== 'permissions.changed') return
-  if (ownSaves > 0) {
-    ownSaves--
-    return
-  }
-  if (saving.value) return
+  if (event.type !== 'permissions.changed' || saving.value) return
   if (isDirty.value) {
-    notice.value = 'Another admin changed the role permissions. Saving keeps their changes and adds yours.'
+    othersNotice.value = 'Another admin changed the role permissions. Saving keeps their changes and adds yours.'
     return
   }
   load({ quiet: true })
@@ -120,18 +120,19 @@ const workspaceColumns = computed(() =>
   })),
 )
 
-const projectColumns = computed(() =>
-  [...PROJECT_ROLES, NO_PROJECT_ROLE].map((role) => {
-    let count = 0
+// People (active accounts) holding the project role in at least one project, each counted once.
+const projectColumns = computed(() => {
+  const active = new Set(workspace.people.filter((person) => person.active !== false).map((person) => person.id))
+  return [...PROJECT_ROLES, NO_PROJECT_ROLE].map((role) => {
+    const holders = new Set()
     for (const project of workspace.projects) {
       for (const memberId of project.memberIds ?? []) {
-        const memberRole = project.memberRoles?.[memberId] ?? 'none'
-        if (memberRole === role.key) count++
+        if ((project.memberRoles?.[memberId] ?? 'none') === role.key && active.has(memberId)) holders.add(memberId)
       }
     }
-    return { ...role, count }
-  }),
-)
+    return { ...role, count: holders.size }
+  })
+})
 
 const peopleLabel = (count) => `${count} ${count === 1 ? 'person' : 'people'}`
 
@@ -166,9 +167,10 @@ function toggle(part, roleKey, key, checked) {
     }
   } else {
     keys = keys.filter((item) => item !== key)
-    // A module's view off: this column's actions of the module go too (they'd do nothing).
+    // In the projects they see, a module's view off takes this column's actions of the module too
+    // (they'd do nothing). Not for project roles: theirs use the view the workspace role gives.
     const dependents = keys.filter((item) => REQUIRED_VIEW[item] === key)
-    if (part !== 'workspace' && dependents.length) {
+    if (part === 'inProjects' && dependents.length) {
       keys = keys.filter((item) => !dependents.includes(item))
       notice.value = `Also turned off, as they need ${getPermissionLabel(key)}: ${dependents.map(getPermissionLabel).join(', ')}.`
     }
@@ -225,18 +227,26 @@ function merged(latest) {
   return result
 }
 
+/** Your changes applied to the latest matrix, sent with its version (refused if it's outdated by then). */
+async function saveOnLatest() {
+  const latest = await fetchPermissionMatrix()
+  return updatePermissionMatrix({ ...merged(pick(latest)), version: latest.version })
+}
+
 async function save() {
   saving.value = true
   saveError.value = ''
   try {
-    const latest = pick(await fetchPermissionMatrix())
-    ownSaves++ // the live echo of this save isn't another admin's change
-    const saved = await updatePermissionMatrix(merged(latest))
-    if (JSON.stringify(pick(saved)) === JSON.stringify(latest)) ownSaves = Math.max(0, ownSaves - 1) // nothing changed: no echo
+    let saved
+    try {
+      saved = await saveOnLatest()
+    } catch (err) {
+      if (err.status !== 409) throw err
+      saved = await saveOnLatest() // another admin saved in between: merge onto theirs once more
+    }
     accept(saved)
     toast.success('Role permissions saved. They apply to everyone from now on.')
   } catch (err) {
-    ownSaves = 0
     saveError.value = err.errors?.permissions ?? err.message
   } finally {
     saving.value = false
@@ -324,6 +334,7 @@ async function save() {
           </template>
         </p>
 
+        <p v-if="othersNotice" class="matrix__change-note" role="status">{{ othersNotice }}</p>
         <p v-if="notice" class="matrix__change-note" role="status">{{ notice }}</p>
 
         <div class="matrix__scroll">
@@ -388,6 +399,18 @@ async function save() {
             </tbody>
           </table>
         </div>
+
+        <!-- The lock reasons, visible (a hover title alone never shows on touch screens). -->
+        <p class="matrix__legend">
+          <AppIcon name="lock" :size="12" aria-hidden="true" />
+          <template v-if="tab === 'workspace'">
+            Locked: the admin role always keeps managing people and permissions, so nobody locks everyone out; only
+            the admin role can have the permissions keys; seeing a project comes with being on it.
+          </template>
+          <template v-else>
+            Seeing the project comes with being on it, so it isn’t a project role’s to give.
+          </template>
+        </p>
       </div>
 
       <footer v-if="canManage" class="matrix__footer">
@@ -468,6 +491,16 @@ async function save() {
 
 .matrix__hint {
   margin: 0 0 var(--space-3);
+}
+
+.matrix__legend {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  max-width: 72ch;
+  margin: var(--space-3) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
 }
 
 .matrix__change-note {

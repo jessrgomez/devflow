@@ -15,7 +15,7 @@ import {
 import { fetchProjectPermissions, fetchProjects, fetchUsers } from '@/services/workspaceService.js'
 import { fetchWorkspace } from '@/services/settingsService.js'
 import { fetchPermissionMatrix } from '@/services/permissionService.js'
-import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
+import { PERMISSIONS, PROJECT_PERMISSIONS, VIEW_KEYS } from '@/constants/roles.js'
 import { hasProjectPermission } from '@/utils/permissions.js'
 import { useAuthStore } from './authStore.js'
 import { useLiveStore } from './liveStore.js'
@@ -44,6 +44,14 @@ function saveProjectId(projectId) {
   } catch {
     // Not critical: the app just won't remember the choice.
   }
+}
+
+/** True when a project you could see, or a module's view in one, is gone from `after`. */
+export function lostAView(before, after) {
+  return Object.entries(before ?? {}).some(([projectId, keys]) => {
+    const now = after?.[projectId]
+    return !now || keys.some((key) => VIEW_KEYS.includes(key) && !now.includes(key))
+  })
 }
 
 export const useWorkspaceStore = defineStore('workspace', () => {
@@ -195,31 +203,68 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  /** Reloads your project permissions; true when you lost a module's view in some project. */
   async function refreshPermissions() {
+    const before = permissionsByProject.value
     try {
       permissionsByProject.value = await fetchProjectPermissions()
     } catch {
-      // Keep what we have; the API checks every action anyway.
+      return false // keep what we have; the API checks every action anyway
     }
+    return lostAView(before, permissionsByProject.value)
+  }
+
+  /**
+   * Every page reloads its data, without what's hidden now (bug cards on a board, results...).
+   * The workspace itself was just refreshed, so its own listener skips this resync.
+   */
+  let ownResync = false
+  function resyncPages() {
+    ownResync = true
+    try {
+      useLiveStore().resync()
+    } finally {
+      ownResync = false
+    }
+  }
+
+  /** Reloads the workspace once your session (workspace permissions) is current; then pages if you lost access. */
+  function refreshAfterAccessChange({ alwaysResync = false } = {}) {
+    const before = permissionsByProject.value
+    return useLiveStore()
+      .sessionRefreshed()
+      .then(() => refreshWorkspace())
+      .then(() => {
+        if (alwaysResync || lostAView(before, permissionsByProject.value)) resyncPages()
+      })
   }
 
   useLiveStore().subscribe((event) => {
     if (status.value !== 'ready') return
     if (event.type === 'project.saved') {
-      // Members and project roles may have changed, yours included.
+      // Members, project roles and restrictions may have changed, yours included: if you lost a
+      // module there, pages reload without its data.
       projects.value = upsertById(projects.value, event.data)
-      refreshPermissions()
+      refreshPermissions().then((lost) => lost && resyncPages())
     } else if (event.type === 'workspace.saved') {
       settings.value = event.data
     } else if (event.type === 'user.saved') {
-      // Live updates go to everyone, so they carry no email: keep the one we may already have.
+      // Live updates go to everyone, so they carry no email: keep the one we may already have; and
+      // whether their role can be given work, while the role is the same.
       const known = users.value.find((user) => user.id === event.data.id)
-      users.value = upsertById(users.value, { ...event.data, email: event.data.email ?? known?.email ?? null })
+      users.value = upsertById(users.value, {
+        ...event.data,
+        email: event.data.email ?? known?.email ?? null,
+        canWork: event.data.canWork ?? (known?.role === event.data.role ? known?.canWork : undefined),
+      })
     } else if (event.type === 'permissions.changed' || event.type === 'access.changed') {
       // What you may see changed (the role permissions, or a project you were taken off): the
       // sidebar, pages and buttons follow, then every page reloads its data without what's hidden now.
-      refreshWorkspace().then(() => useLiveStore().resync())
-    } else if (['resync', 'session.changed'].includes(event.type)) {
+      refreshAfterAccessChange({ alwaysResync: true })
+    } else if (event.type === 'session.changed') {
+      // Your workspace role changed: the same, when it took a module away somewhere.
+      refreshAfterAccessChange()
+    } else if (event.type === 'resync' && !ownResync) {
       refreshWorkspace()
     }
   })

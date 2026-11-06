@@ -3,6 +3,7 @@ import { MODULES, getModule } from '@/constants/modules.js'
 import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import {
   allowedAssignees,
+  canBeGivenWork,
   DEFAULT_GRANTS,
   canOpenModule,
   canOpenModuleIn,
@@ -177,8 +178,21 @@ describe('project permissions (from the API)', () => {
   })
 
   it('explains read-only access by workspace role', () => {
-    expect(readOnlyReason([])).toBe('Your role (viewer) can see your projects but not make changes.')
+    expect(readOnlyReason([])).toBe('Your workspace role can see your projects but not make changes.')
     expect(readOnlyReason([PERMISSIONS.WORK_IN_OWN_PROJECTS])).toBe('Only members of this project can make changes here.')
+  })
+})
+
+describe('who can be given work (pickers)', () => {
+  it('follows canWork from the API (the role permission matrix)', () => {
+    expect(canBeGivenWork({ role: 'member', canWork: true })).toBe(true)
+    expect(canBeGivenWork({ role: 'member', canWork: false })).toBe(false) // member role made read-only
+    expect(canBeGivenWork({ role: 'viewer', canWork: true })).toBe(true) // viewer role given work
+  })
+
+  it('falls back to the default rule without it: everyone but viewers', () => {
+    expect(canBeGivenWork({ role: 'member' })).toBe(true)
+    expect(canBeGivenWork({ role: 'viewer' })).toBe(false)
   })
 })
 

@@ -100,8 +100,16 @@ export function canWorkInProject(permissions, project, userId) {
   return hasPermission(permissions, PERMISSIONS.WORK_IN_OWN_PROJECTS) && (project.memberIds ?? []).includes(userId)
 }
 
-const VIEWS = VIEW_KEYS
-const WORK = ['tasks.create', 'tasks.update', 'bugs.create', 'bugs.update', 'bugs.reopen', 'chat.send', 'chat.manage_channels']
+/**
+ * May this person be given work (picked as an assignee)? Their workspace role must work in the
+ * projects they're on, per the role permission matrix: the API says so as `canWork` on each user;
+ * without it (e.g. an entry from before), viewers can't and everyone else can, as by default.
+ */
+export function canBeGivenWork(user) {
+  return user?.canWork ?? user?.role !== 'viewer'
+}
+
+const WORK =['tasks.create', 'tasks.update', 'bugs.create', 'bugs.update', 'bugs.reopen', 'chat.send', 'chat.manage_channels']
 const RUN_PROJECT = ['tasks.assign', 'bugs.assign', 'bugs.triage', 'bugs.close', 'qa.create', 'qa.execute', 'releases.manage',
   'releases.deploy', 'projects.update', 'settings.manage_project', 'projects.manage_members']
 const LEAD = ['tasks.assign', 'bugs.assign', 'bugs.triage', 'bugs.close']
@@ -121,10 +129,10 @@ export const DEFAULT_GRANTS = {
     viewer: [],
   },
   inProjects: {
-    admin: [...VIEWS, ...WORK, ...RUN_PROJECT],
-    manager: [...VIEWS, ...WORK, ...RUN_PROJECT],
-    member: [...VIEWS, ...WORK],
-    viewer: [...VIEWS],
+    admin: [...VIEW_KEYS, ...WORK, ...RUN_PROJECT],
+    manager: [...VIEW_KEYS, ...WORK, ...RUN_PROJECT],
+    member: [...VIEW_KEYS, ...WORK],
+    viewer: [...VIEW_KEYS],
   },
   projectRoles: {
     project_manager: [...LEAD, 'releases.manage', 'settings.manage_project', 'projects.manage_members'],
@@ -177,5 +185,5 @@ export function readOnlyReason(permissions) {
   if (hasPermission(permissions, PERMISSIONS.WORK_IN_OWN_PROJECTS)) {
     return 'Only members of this project can make changes here.'
   }
-  return 'Your role (viewer) can see your projects but not make changes.'
+  return 'Your workspace role can see your projects but not make changes.'
 }

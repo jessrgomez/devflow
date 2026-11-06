@@ -17,6 +17,7 @@ import { useAuthStore } from '@/stores/authStore.js'
 import { useLiveStore } from '@/stores/liveStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+import { projectKeyOf } from '@/utils/routeProject.js'
 
 const workspace = useWorkspaceStore()
 const auth = useAuthStore()
@@ -71,10 +72,7 @@ watch(isNavOpen, (open) => {
 const canStay = computed(() => {
   const module = getModule(route.meta.module)
   if (!auth.canOpenModule(module)) return false
-  // The project the page is about: /qa/WEB, /issues/WEB-147, /issues?project=WEB.
-  const key = String(
-    route.params.projectKey ?? (route.params.bugKey ? String(route.params.bugKey).split('-')[0] : route.query.project ?? ''),
-  ).toUpperCase()
+  const key = projectKeyOf(route) // the project the page is about: /qa/WEB, /issues/WEB-147, ?project=WEB
   const project = key && module?.view ? workspace.findProjectByKey(key) : null
   return !project || auth.canOpenModuleIn(module, project)
 })

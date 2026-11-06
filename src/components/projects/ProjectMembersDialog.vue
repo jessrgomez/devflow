@@ -107,11 +107,10 @@ function activeRestrictions(row) {
 function restrictionLock(row) {
   if (row.userId === props.currentUserId) return 'You can’t change your own restrictions.'
   const workspaceRole = props.usersById[row.userId]?.role
+  // As the API decides: a role with "Oversee Project Managers" (projects.manage) in the matrix.
+  const oversees = (workspace.roleGrants ?? DEFAULT_GRANTS).workspace?.[workspaceRole]?.includes('projects.manage')
   const isProtected =
-    original.value[row.userId] === PROJECT_MANAGER ||
-    row.projectRole === PROJECT_MANAGER ||
-    workspaceRole === 'admin' ||
-    workspaceRole === 'manager'
+    original.value[row.userId] === PROJECT_MANAGER || row.projectRole === PROJECT_MANAGER || Boolean(oversees)
   if (!props.canManageProjectManager && isProtected) {
     return 'Only managers and admins can restrict a Project Manager, a manager or an admin.'
   }

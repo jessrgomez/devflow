@@ -151,7 +151,7 @@ export const WORKSPACE_PERMISSION_GROUPS = [
       { key: 'projects.work_in_own', label: 'Work in their projects', hint: 'Off: read-only, like a viewer' },
       { key: 'projects.work_in_any', label: 'See and work in every project', hint: 'Not only the ones they’re on' },
       { key: 'projects.create', label: 'Create projects' },
-      { key: 'projects.manage', label: 'Run their projects', hint: 'Add, change or restrict a Project Manager' },
+      { key: 'projects.manage', label: 'Oversee Project Managers', hint: 'Add, change or remove a Project Manager; restrict a Project Manager, manager or admin' },
     ],
   },
   {

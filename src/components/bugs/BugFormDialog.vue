@@ -16,7 +16,7 @@ import FormField from '@/components/base/FormField.vue'
 import { BUG_ENVIRONMENTS, BUG_SEVERITIES } from '@/constants/bugMeta.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { useAuthStore } from '@/stores/authStore.js'
-import { allowedAssignees, isAssigneeLocked } from '@/utils/permissions.js'
+import { allowedAssignees, canBeGivenWork, isAssigneeLocked } from '@/utils/permissions.js'
 import { TASK_PRIORITIES } from '@/constants/taskMeta.js'
 import { fetchProjectTasks } from '@/services/taskService.js'
 import {
@@ -91,7 +91,7 @@ const memberAssigneeOptions = computed(() => {
   if (currentAssigneeId && !ids.includes(currentAssigneeId)) ids.push(currentAssigneeId)
   return ids
     .map((id) => props.usersById[id])
-    .filter((user) => user && ((!user.removed && user.active !== false && user.role !== 'viewer') || user.id === currentAssigneeId))
+    .filter((user) => user && ((!user.removed && user.active !== false && canBeGivenWork(user)) || user.id === currentAssigneeId))
     .map((user) => ({
       value: user.id,
       label: user.removed ? `${user.name} (removed)` : user.active === false ? `${user.name} (deactivated)` : user.name,

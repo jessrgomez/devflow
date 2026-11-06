@@ -81,12 +81,15 @@ public class NotificationService {
 
     /**
      * The module a notification of this type is about, as its view key: mentions and discussion
-     * replies belong to Team Chat, bug updates to Issues & Bugs, the rest to the project itself.
+     * replies belong to Team Chat, bug updates to Issues & Bugs, failed tests to the QA Center,
+     * deployments to Releases, the rest to the project itself.
      */
     static ProjectPermission viewFor(String type) {
         return switch (type) {
             case "mention", "discussion" -> ProjectPermission.VIEW_CHAT;
             case "bug_status" -> ProjectPermission.VIEW_BUGS;
+            case "test_failed" -> ProjectPermission.VIEW_QA;
+            case "deploy" -> ProjectPermission.VIEW_RELEASES;
             default -> ProjectPermission.VIEW;
         };
     }

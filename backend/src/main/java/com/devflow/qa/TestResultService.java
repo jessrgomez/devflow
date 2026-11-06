@@ -96,16 +96,21 @@ public class TestResultService {
         this.bugs = bugs;
     }
 
-    /** The project's results, oldest first, with their evidence. */
+    /**
+     * The project's results, oldest first, with their evidence; which bug a failure was handed to
+     * only for those who can see the project's Issues & Bugs.
+     */
     @Transactional(readOnly = true)
     public List<TestResultResponse> listForProject(String projectId) {
-        projects.requireVisible(projectId, ProjectPermission.VIEW_QA);
+        Project project = projects.requireVisible(projectId, ProjectPermission.VIEW_QA);
+        boolean seesBugs = access.canViewModule(project, ProjectPermission.VIEW_BUGS);
         List<TestResult> projectResults = results.findByProjectIdOrderByExecutedAtAsc(projectId);
         Map<String, List<EvidenceResponse>> evidenceByResult = evidenceFor(
                 projectResults.stream().map(TestResult::getId).toList());
         return projectResults.stream()
                 .map(result -> TestResultResponse.from(result,
                         evidenceByResult.getOrDefault(result.getId(), List.of())))
+                .map(response -> seesBugs ? response : response.withoutBug())
                 .toList();
     }
 

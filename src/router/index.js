@@ -3,6 +3,7 @@ import { MODULES, getModule } from '@/constants/modules.js'
 import AppLayout from '@/layouts/AppLayout.vue'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+import { projectKeyOf } from '@/utils/routeProject.js'
 import DashboardView from '@/views/DashboardView.vue'
 
 // Modules that aren't built yet get an honest "planned" page instead of a dead link.
@@ -182,14 +183,6 @@ router.beforeEach(async (to, from) => {
   }
   return true
 })
-
-/** The project a module page is about: /qa/WEB, /issues/WEB-147, /issues?project=WEB. */
-function projectKeyOf(to) {
-  if (to.params.projectKey) return String(to.params.projectKey).toUpperCase()
-  if (to.params.bugKey) return String(to.params.bugKey).split('-')[0].toUpperCase()
-  if (typeof to.query.project === 'string' && to.query.project !== 'all') return to.query.project.toUpperCase()
-  return ''
-}
 
 router.afterEach((to) => {
   if (to.meta.title) document.title = `${to.meta.title} · DevFlow`
