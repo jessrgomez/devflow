@@ -16,7 +16,8 @@ import BaseDialog from '@/components/base/BaseDialog.vue'
 import { useDiscardConfirm } from '@/composables/useDiscardConfirm.js'
 import MemberPermissions from '@/components/projects/MemberPermissions.vue'
 import { PROJECT_ROLES, getProjectRoleMeta, getRoleMeta } from '@/constants/roles.js'
-import { projectPermissionsFor } from '@/utils/permissions.js'
+import { DEFAULT_GRANTS, projectPermissionsFor } from '@/utils/permissions.js'
+import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -33,6 +34,8 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close'])
+
+const workspace = useWorkspaceStore()
 
 const PROJECT_MANAGER = 'project_manager'
 
@@ -79,13 +82,19 @@ function roleLock(row) {
   return ''
 }
 
-/** What this row's roles give in the project, before restrictions (a preview; the API decides). */
+/**
+ * What this row's roles give in the project with the configured role permissions, before
+ * restrictions (a preview; the API decides).
+ */
 function grantedFor(row) {
-  return projectPermissionsFor({
-    workspaceRole: props.usersById[row.userId]?.role ?? 'member',
-    isMember: true,
-    projectRole: row.projectRole || null,
-  }).filter((key) => key !== 'projects.view')
+  return projectPermissionsFor(
+    {
+      workspaceRole: props.usersById[row.userId]?.role ?? 'member',
+      isMember: true,
+      projectRole: row.projectRole || null,
+    },
+    workspace.roleGrants ?? DEFAULT_GRANTS,
+  ).filter((key) => key !== 'projects.view')
 }
 
 /** The restrictions that take something away now (ones the roles don't give change nothing). */

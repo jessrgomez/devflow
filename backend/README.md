@@ -123,6 +123,14 @@ How the API protects itself, whatever the client sends:
 - **Membership and permissions:** every service checks the signed-in user's effective permissions in the
   record's project (`AccessPolicy`, `ProjectPermissions`) before reading or changing it. Records of another
   project answer 403, or 404 for a private channel you're not in. Lists and search leave them out.
+- **The role permission matrix:**
+  - What each role gives is configurable by admins. It is stored in `role_permissions` (`RoleGrants`,
+    `RoleGrantsStore`) and read once per request, so a change applies to everyone's next request.
+  - A module's data also needs its view key in the record's project: `bugs.view`, `qa.view`, `chat.view`
+    or `releases.view` (`AccessPolicy.requireModule`, `ProjectService.requireVisible(projectId, view)`). Each
+    module action needs it too (`ProjectPermission.requiredView`).
+  - Without the key the API answers 403, and lists, search, notifications, activity and live updates leave
+    the module's records out.
 - **Nothing is trusted from the client.**
   - The acting user, their role and permissions always come from the session and the database.
   - Ids in bodies are checked against the record's project: assignees, related tasks, releases, linked
@@ -225,6 +233,8 @@ endpoints it maps to.
 | PATCH  | `/admin/settings` | Admins: `{ workspaceName?, sessionTimeoutMinutes? }` (60, 240, 480, 720 or 1440); audited, `workspace.saved` live | `settingsService.updateSystemSettings` |
 | GET    | `/users` | Everyone in the workspace, by name, with `role`, `active` and `removed` (removed people stay, for history) | `workspaceService.fetchUsers` |
 | GET    | `/projects` | The projects you can see, by name, each with `memberIds` and `memberRoles` (`{ userId: projectRole }`) | `workspaceService.fetchProjects` |
+| GET    | `/admin/permissions` | The role permission matrix: `{ workspace: { admin: [keys]... }, inProjects: { admin: [keys]... }, projectRoles: { project_manager: [keys]..., none: [keys] }, locked, adminOnly, canManage }`. For `permissions.view`, or whoever manages some project's members (the members dialog previews what roles give); 403 for others | `permissionService.fetchPermissionMatrix` |
+| PUT    | `/admin/permissions` | `permissions.manage` (only the admin role): `{ workspace, inProjects, projectRoles }`, the whole matrix. 400 `{ errors: { permissions } }` for an unknown role or key, `projects.view` in a project role, or a broken guardrail (the admin role keeps `users.view`, `users.manage`, `permissions.*`; only it can have `permissions.*`). Audited as `permissions.changed`; `permissions.changed` live | `permissionService.updatePermissionMatrix` |
 | GET    | `/projects/permissions` | Your permissions in each project you can see: `{ projectId: ["projects.view", "tasks.update", ...] }` | `workspaceService.fetchProjectPermissions` |
 | POST   | `/projects` | Creates a project (`{ name, key, description, color, memberIds }`), id `p-<key>` | `projectService.createProject` |
 | PATCH  | `/projects/{projectId}` | Changes name, description, color or memberIds (the key can't change). Members who stay keep their project role; new ones have none | `projectService.updateProject` |
@@ -327,6 +337,8 @@ shape the REST API returns for that record. A change is sent **after its transac
 reloads on an event reads the saved data, and a change that fails is never announced. Events about one
 connection arrive in the order they happened.
 
+Project events go to whoever can see the project and the event's module (`chat.view` for channels and messages, `qa.view` for test cases and results, `releases.view` for releases, deployments and Git links, `bugs.view` for bugs, including a bug saved as a task).
+
 | Type | Sent to | `data` |
 | ---- | ------- | ------ |
 | `task.saved` | everyone | the task (created or changed, including QA bug handoffs) |
@@ -343,6 +355,7 @@ connection arrive in the order they happened.
 | `notifications.read` | that user | `{ ids }` |
 | `conversation.read` | that user | `{ type, id, lastReadAt }` (for their other tabs) |
 | `session.changed` | that user | none: their role changed, read `GET /api/auth/session` again |
+| `permissions.changed` | everyone | none: an admin changed the role permission matrix; read the session and `GET /api/projects/permissions` again |
 | `ping` | everyone | none: every 25 seconds, so proxies keep the connection and clients can tell it's alive |
 
 The connection closes with code **4401** when its session ends: sign-out, timeout, deactivation, or a password
@@ -390,6 +403,7 @@ src/main/resources/
   db/migration/V8__member_restrictions.sql project_members.restrictions (permission keys turned off; NULL: none)
   db/migration/V9__settings.sql         notification_preferences, workspace_settings (one row: name, session timeout)
   db/migration/V10__project_groups.sql  channels.is_project_group (one per project), messages.kind ('user' | 'system')
+  db/migration/V11__role_permissions.sql  role_permissions: the role permission matrix (scope, role, permission), the defaults
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links

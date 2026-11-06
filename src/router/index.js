@@ -163,11 +163,33 @@ router.beforeEach(async (to, from) => {
   const module = getModule(to.meta.module)
   if (module && (module.access ?? 'everyone') !== 'everyone') {
     // Project permissions come with the workspace, which may still be loading on a direct visit.
-    await useWorkspaceStore().ensureLoaded()
+    const workspace = useWorkspaceStore()
+    await workspace.ensureLoaded()
     if (!auth.canOpenModule(module)) return { name: 'forbidden', query: { from: to.fullPath } }
+    if (module.view) {
+      // A module with a view key (QA Center, Team Chat...): only the projects where you have it.
+      const key = projectKeyOf(to)
+      const project = key ? workspace.findProjectByKey(key) : null
+      if (project && !auth.canOpenModuleIn(module, project)) {
+        return { name: 'forbidden', query: { from: to.fullPath } }
+      }
+      if (!key && ['qa', 'releases', 'chat'].includes(String(to.name)) && !auth.canOpenModuleIn(module, workspace.currentProject)) {
+        // "/qa" opens the selected project: pick one where the module is yours instead.
+        const allowed = workspace.projects.find((candidate) => auth.canOpenModuleIn(module, candidate))
+        if (allowed) return { name: to.name, params: { ...to.params, projectKey: allowed.key }, query: to.query }
+      }
+    }
   }
   return true
 })
+
+/** The project a module page is about: /qa/WEB, /issues/WEB-147, /issues?project=WEB. */
+function projectKeyOf(to) {
+  if (to.params.projectKey) return String(to.params.projectKey).toUpperCase()
+  if (to.params.bugKey) return String(to.params.bugKey).split('-')[0].toUpperCase()
+  if (typeof to.query.project === 'string' && to.query.project !== 'all') return to.query.project.toUpperCase()
+  return ''
+}
 
 router.afterEach((to) => {
   if (to.meta.title) document.title = `${to.meta.title} · DevFlow`

@@ -1,5 +1,5 @@
 {
-  "about": "Expected project permissions per workspace role, membership and project role (no restrictions). Checked by ProjectPermissionsTest (backend) and permissions.test.js (frontend mirror).",
+  "about": "Expected project permissions per workspace role, membership and project role (no restrictions), with the default role permission matrix (RoleGrants.defaults()). Checked by ProjectPermissionsTest (backend) and permissions.test.js (frontend mirror).",
   "cases": [
     {
       "note": "members outside the project get nothing",
@@ -21,7 +21,11 @@
       "member": true,
       "projectRole": null,
       "permissions": [
-        "projects.view"
+        "projects.view",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     },
     {
@@ -30,7 +34,11 @@
       "member": true,
       "projectRole": "project_manager",
       "permissions": [
-        "projects.view"
+        "projects.view",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     },
     {
@@ -48,7 +56,11 @@
         "qa.create",
         "qa.execute",
         "tasks.create",
-        "tasks.update"
+        "tasks.update",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     },
     {
@@ -64,7 +76,11 @@
         "chat.send",
         "projects.view",
         "tasks.create",
-        "tasks.update"
+        "tasks.update",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     },
     {
@@ -80,7 +96,11 @@
         "chat.send",
         "projects.view",
         "tasks.create",
-        "tasks.update"
+        "tasks.update",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     },
     {
@@ -96,7 +116,11 @@
         "chat.send",
         "projects.view",
         "tasks.create",
-        "tasks.update"
+        "tasks.update",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     },
     {
@@ -116,7 +140,11 @@
         "qa.execute",
         "qa.verify",
         "tasks.create",
-        "tasks.update"
+        "tasks.update",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     },
     {
@@ -139,7 +167,11 @@
         "settings.manage_project",
         "tasks.assign",
         "tasks.create",
-        "tasks.update"
+        "tasks.update",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     },
     {
@@ -165,7 +197,11 @@
         "tasks.assign",
         "tasks.create",
         "tasks.review",
-        "tasks.update"
+        "tasks.update",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     },
     {
@@ -192,7 +228,11 @@
         "tasks.assign",
         "tasks.create",
         "tasks.review",
-        "tasks.update"
+        "tasks.update",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     },
     {
@@ -226,7 +266,11 @@
         "settings.manage_project",
         "tasks.assign",
         "tasks.create",
-        "tasks.update"
+        "tasks.update",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     },
     {
@@ -253,7 +297,11 @@
         "settings.manage_project",
         "tasks.assign",
         "tasks.create",
-        "tasks.update"
+        "tasks.update",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     },
     {
@@ -280,7 +328,11 @@
         "settings.manage_project",
         "tasks.assign",
         "tasks.create",
-        "tasks.update"
+        "tasks.update",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     },
     {
@@ -310,7 +362,11 @@
         "tasks.assign",
         "tasks.create",
         "tasks.review",
-        "tasks.update"
+        "tasks.update",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     },
     {
@@ -337,7 +393,11 @@
         "settings.manage_project",
         "tasks.assign",
         "tasks.create",
-        "tasks.update"
+        "tasks.update",
+        "bugs.view",
+        "qa.view",
+        "chat.view",
+        "releases.view"
       ]
     }
   ]

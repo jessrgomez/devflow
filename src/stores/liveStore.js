@@ -24,8 +24,8 @@ export const useLiveStore = defineStore('live', () => {
   }
 
   function dispatch(event) {
-    // An admin changed this person's role: read the new permissions.
-    if (event.type === 'session.changed') auth.refreshSession().catch(() => {})
+    // An admin changed this person's role, or what roles give: read the new permissions.
+    if (event.type === 'session.changed' || event.type === 'permissions.changed') auth.refreshSession().catch(() => {})
     for (const listener of [...listeners]) {
       try {
         listener(event)
@@ -66,5 +66,13 @@ export const useLiveStore = defineStore('live', () => {
     sessionEndedHandler = handler
   }
 
-  return { status, subscribe, start, stop, onSessionEnded }
+  /**
+   * Every page reloads what it shows, as after a reconnect (e.g. once access changed, so data the
+   * person may no longer see doesn't stay on screen).
+   */
+  function resync() {
+    dispatch({ type: 'resync' })
+  }
+
+  return { status, subscribe, start, stop, onSessionEnded, resync }
 })

@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 class TaskWorkflowTest {
 
     private static Actor as(String userId, Role role, ProjectRole projectRole, ProjectPermission... restricted) {
-        return new Actor(userId, ProjectPermissions.calculate(role, Membership.of(projectRole, Set.of(restricted))));
+        return new Actor(userId, ProjectPermissions.calculate(com.devflow.auth.RoleGrants.defaults(), role, Membership.of(projectRole, Set.of(restricted))));
     }
 
     private static final Actor DEVELOPER = as("u-1", Role.MEMBER, ProjectRole.FRONTEND_DEVELOPER);
@@ -25,7 +25,7 @@ class TaskWorkflowTest {
     private static final Actor QA = as("u-2", Role.MEMBER, ProjectRole.QA_ENGINEER);
     private static final Actor PM = as("u-4", Role.MEMBER, ProjectRole.PROJECT_MANAGER);
     /** An admin with no project role in this project: assigns, but approves nothing. */
-    private static final Actor ADMIN = new Actor("u-9", ProjectPermissions.calculate(Role.ADMIN, Membership.none()));
+    private static final Actor ADMIN = new Actor("u-9", ProjectPermissions.calculate(com.devflow.auth.RoleGrants.defaults(), Role.ADMIN, Membership.none()));
 
     private static TaskState task(String status, String assigneeId, String... workedOn) {
         return new TaskState(status, assigneeId, Set.of(workedOn));

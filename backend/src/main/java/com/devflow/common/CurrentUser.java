@@ -2,6 +2,7 @@ package com.devflow.common;
 
 import com.devflow.auth.Permission;
 import com.devflow.auth.Role;
+import com.devflow.auth.RoleGrantsStore;
 import com.devflow.user.User;
 import com.devflow.user.UserRepository;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -23,9 +24,11 @@ public class CurrentUser {
     public static final String REQUEST_ATTRIBUTE = CurrentUser.class.getName() + ".account";
 
     private final UserRepository users;
+    private final RoleGrantsStore grants;
 
-    public CurrentUser(UserRepository users) {
+    public CurrentUser(UserRepository users, RoleGrantsStore grants) {
         this.users = users;
+        this.grants = grants;
     }
 
     public boolean isSignedIn() {
@@ -66,7 +69,8 @@ public class CurrentUser {
         return user().getRole();
     }
 
+    /** A workspace permission of the user's role, as the role permission matrix gives it. */
     public boolean can(Permission permission) {
-        return role().has(permission);
+        return grants.current().has(role(), permission);
     }
 }

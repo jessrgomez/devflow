@@ -40,9 +40,16 @@ import { projectRoleOf } from '@/utils/permissions.js'
 const workspace = useWorkspaceStore()
 const auth = useAuthStore()
 
+// The QA summary only for those who can see the QA Center in the project (once permissions loaded).
 const { data, status, error, reload, refresh, refreshSoon } = useAsyncData(
-  () => workspace.currentProjectId,
-  (projectId) => fetchProjectDashboard(projectId),
+  () =>
+    workspace.currentProjectId && workspace.status === 'ready'
+      ? `${workspace.currentProjectId}|${auth.canIn(workspace.currentProjectId, 'qa.view') ? 'qa' : ''}`
+      : null,
+  (source) => {
+    const [projectId, qa] = source.split('|')
+    return fetchProjectDashboard(projectId, { qa: qa === 'qa' })
+  },
 )
 
 // Everything that changes the stats, sprint, QA summary, activity feed or member list.
@@ -129,8 +136,9 @@ const CARDS = {
     icon: 'qa',
     tone: 'teal',
     value: s.awaitingQaCount,
-    meta: qa?.passRate != null ? `Last run: ${qa.passRate}% passed · ${qa.failed} failed` : 'No test runs yet',
-    metaTone: qa?.failed ? 'warning' : 'neutral',
+    meta: qa === HIDDEN ? 'Tasks waiting for QA'
+      : qa?.passRate != null ? `Last run: ${qa.passRate}% passed · ${qa.failed} failed` : 'No test runs yet',
+    metaTone: qa !== HIDDEN && qa?.failed ? 'warning' : 'neutral',
   }),
   openWork: (s) => ({
     id: 'open-work',
@@ -206,6 +214,9 @@ const CARDS = {
   }),
 }
 
+/** Passed as the QA summary when the QA Center isn't yours here. */
+const HIDDEN = Symbol('hidden')
+
 const CARDS_BY_FOCUS = {
   [DASHBOARD_FOCUS.ADMIN]: ['openWork', 'unassigned', 'bugs', 'awaitingQa'],
   [DASHBOARD_FOCUS.LEAD]: ['openWork', 'unassigned', 'bugs', 'awaitingQa'],
@@ -215,8 +226,14 @@ const CARDS_BY_FOCUS = {
   [DASHBOARD_FOCUS.VIEWER]: ['openWork', 'inProgress', 'bugs', 'awaitingQa'],
 }
 
+// Cards of modules the role permissions don't give you in this project are left out.
+const seesQa = computed(() => auth.canIn(workspace.currentProjectId, 'qa.view'))
+const seesBugs = computed(() => auth.canIn(workspace.currentProjectId, 'bugs.view'))
+const MODULE_CARDS = { lastRun: 'qa', bugs: 'bugs', myBugs: 'bugs' }
 const statCards = computed(() =>
-  CARDS_BY_FOCUS[focus.value].map((name) => CARDS[name](taskSummary.value, qaSummary.value)),
+  CARDS_BY_FOCUS[focus.value]
+    .filter((name) => (MODULE_CARDS[name] === 'qa' ? seesQa.value : MODULE_CARDS[name] === 'bugs' ? seesBugs.value : true))
+    .map((name) => CARDS[name](taskSummary.value, seesQa.value ? qaSummary.value : HIDDEN)),
 )
 
 // ---------- Workspace overview (admins) ----------

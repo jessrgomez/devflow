@@ -14,6 +14,8 @@ import {
 } from '@/services/projectService.js'
 import { fetchProjectPermissions, fetchProjects, fetchUsers } from '@/services/workspaceService.js'
 import { fetchWorkspace } from '@/services/settingsService.js'
+import { fetchPermissionMatrix } from '@/services/permissionService.js'
+import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { hasProjectPermission } from '@/utils/permissions.js'
 import { useAuthStore } from './authStore.js'
 import { useLiveStore } from './liveStore.js'
@@ -53,6 +55,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const projects = ref([])
   /** Your permissions per project, from the API: { projectId: [keys] }. */
   const permissionsByProject = ref({})
+  /**
+   * The role permission matrix (what each role gives), for previews such as the Members & roles
+   * dialog: loaded for those who may read it (permissions.view, or managing some project's
+   * members); null for everyone else, who use the defaults.
+   */
+  const roleGrants = ref(null)
   /** { name, sessionTimeoutMinutes } of the workspace (Settings > Workspace), or null until loaded. */
   const settings = ref(null)
   const currentProjectId = ref(null)
@@ -110,6 +118,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       users.value = userList
       projects.value = projectList
       permissionsByProject.value = permissions
+      loadRoleGrants()
 
       // Restore the last selection if that project still exists, else use the first one.
       const savedId = readSavedProjectId()
@@ -137,6 +146,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       users.value = userList
       projects.value = projectList
       permissionsByProject.value = permissions
+      loadRoleGrants()
       if (!projectList.some((project) => project.id === currentProjectId.value)) {
         currentProjectId.value = projectList[0]?.id ?? null
       }
@@ -167,6 +177,24 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  let roleGrantsRequest = 0
+  async function loadRoleGrants() {
+    const request = ++roleGrantsRequest // a newer load wins over an older answer arriving last
+    const mayRead =
+      auth.can(PERMISSIONS.VIEW_PERMISSIONS) ||
+      Object.values(permissionsByProject.value).some((keys) => keys.includes(PROJECT_PERMISSIONS.MANAGE_MEMBERS))
+    if (!mayRead) {
+      roleGrants.value = null
+      return
+    }
+    try {
+      const grants = await fetchPermissionMatrix()
+      if (request === roleGrantsRequest) roleGrants.value = grants
+    } catch {
+      // Previews fall back to the defaults; the API decides anyway.
+    }
+  }
+
   async function refreshPermissions() {
     try {
       permissionsByProject.value = await fetchProjectPermissions()
@@ -187,7 +215,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       // Live updates go to everyone, so they carry no email: keep the one we may already have.
       const known = users.value.find((user) => user.id === event.data.id)
       users.value = upsertById(users.value, { ...event.data, email: event.data.email ?? known?.email ?? null })
-    } else if (['resync', 'access.changed', 'session.changed'].includes(event.type)) {
+    } else if (event.type === 'permissions.changed' || event.type === 'access.changed') {
+      // What you may see changed (the role permissions, or a project you were taken off): the
+      // sidebar, pages and buttons follow, then every page reloads its data without what's hidden now.
+      refreshWorkspace().then(() => useLiveStore().resync())
+    } else if (['resync', 'session.changed'].includes(event.type)) {
       refreshWorkspace()
     }
   })
@@ -245,6 +277,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     projects,
     projectsById,
     permissionsByProject,
+    roleGrants,
+    loadRoleGrants,
     settings,
     loadSettings,
     can,

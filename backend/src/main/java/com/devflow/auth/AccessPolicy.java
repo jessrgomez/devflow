@@ -30,14 +30,16 @@ public class AccessPolicy {
     static final String NOT_A_MEMBER_MESSAGE = "You’re not a member of this project.";
 
     private final CurrentUser currentUser;
+    private final RoleGrantsStore grants;
 
-    public AccessPolicy(CurrentUser currentUser) {
+    public AccessPolicy(CurrentUser currentUser, RoleGrantsStore grants) {
         this.currentUser = currentUser;
+        this.grants = grants;
     }
 
     /** The signed-in user's permissions in this project, before and after restrictions. */
     public ProjectPermissions.Result accessIn(Project project) {
-        return ProjectPermissions.calculate(currentUser.role(), project.membershipOf(currentUser.id()));
+        return ProjectPermissions.calculate(grants.current(), currentUser.role(), project.membershipOf(currentUser.id()));
     }
 
     /** The signed-in user's effective permissions in this project (empty when they can't see it). */
@@ -77,7 +79,7 @@ public class AccessPolicy {
         if (!access.granted().contains(ProjectPermission.VIEW)) {
             return NOT_A_MEMBER_MESSAGE;
         }
-        if (!ProjectPermissions.works(currentUser.role(), project.hasMember(currentUser.id()))) {
+        if (!canWorkIn(project)) {
             return currentUser.can(Permission.WORK_IN_OWN_PROJECTS) ? NOT_A_MEMBER_MESSAGE : VIEWER_MESSAGE;
         }
         if (access.granted().contains(permission) && access.isRestricted(permission)) {
@@ -110,6 +112,26 @@ public class AccessPolicy {
         }
     }
 
+    /** Seeing a module of the project (bugs.view, qa.view, chat.view, releases.view), after requireView. */
+    public boolean canViewModule(Project project, ProjectPermission view) {
+        return has(project, view);
+    }
+
+    /** 403 unless the user sees the project and this module of it. */
+    public void requireModule(Project project, ProjectPermission view) {
+        requireView(project);
+        if (!has(project, view)) {
+            ProjectPermissions.Result access = accessIn(project);
+            throw new ForbiddenException(access.isRestricted(view) ? restrictedMessage(project, view)
+                    : "Your role can’t see " + MODULE_NAMES.getOrDefault(view, "this") + " in " + project.getName()
+                            + ". Ask an admin if you need it.");
+        }
+    }
+
+    private static final java.util.Map<ProjectPermission, String> MODULE_NAMES = java.util.Map.of(
+            ProjectPermission.VIEW_BUGS, "Issues & Bugs", ProjectPermission.VIEW_QA, "the QA Center",
+            ProjectPermission.VIEW_CHAT, "Team Chat", ProjectPermission.VIEW_RELEASES, "Releases");
+
     // ---------- Working in a project ----------
 
     /**
@@ -117,7 +139,7 @@ public class AccessPolicy {
      * an outsider). Restrictions don't change this; each action then checks its own permission.
      */
     public boolean canWorkIn(Project project) {
-        return ProjectPermissions.works(currentUser.role(), project.hasMember(currentUser.id()));
+        return ProjectPermissions.works(grants.current(), currentUser.role(), project.hasMember(currentUser.id()));
     }
 
     public void requireWorkIn(Project project) {
@@ -166,6 +188,21 @@ public class AccessPolicy {
 
     public boolean canManageMembers(Project project) {
         return has(project, ProjectPermission.MANAGE_MEMBERS);
+    }
+
+    /** A workspace permission of a role (someone else's), as the role permission matrix gives it. */
+    public boolean roleCan(Role role, Permission permission) {
+        return grants.current().has(role, permission);
+    }
+
+    /** True if someone with this workspace role can work in the projects they're a member of. */
+    public boolean roleWorks(Role role) {
+        return ProjectPermissions.works(grants.current(), role, true);
+    }
+
+    /** The effective permissions of someone else (by workspace role and membership) in this project. */
+    public Set<ProjectPermission> permissionsOf(Role role, String userId, Project project) {
+        return ProjectPermissions.calculate(grants.current(), role, project.membershipOf(userId)).effective();
     }
 
     // ---------- People ----------

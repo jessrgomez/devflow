@@ -10,6 +10,7 @@ import * as authService from '@/services/authService.js'
 import { getModule } from '@/constants/modules.js'
 import {
   canOpenModule as canOpenModuleFor,
+  canOpenModuleIn as canOpenModuleInFor,
   canOpenTeamPage,
   canWorkInProject,
   hasPermission,
@@ -162,6 +163,12 @@ export const useAuthStore = defineStore('auth', () => {
     })
   }
 
+  /** May the person open this module for this project (its view key there, if it has one)? */
+  function canOpenModuleIn(module, project) {
+    const entry = typeof module === 'string' ? getModule(module) : module
+    return canOpenModuleInFor(entry, useWorkspaceStore().permissionsByProject, project)
+  }
+
   /** Team & roles: admins, and anyone who may change some project's members (once the workspace loaded). */
   function canOpenTeam() {
     return canOpenTeamPage(permissions.value, useWorkspaceStore().permissionsByProject)
@@ -190,6 +197,7 @@ export const useAuthStore = defineStore('auth', () => {
     canIn,
     whyNotIn,
     canOpenModule,
+    canOpenModuleIn,
     canOpenTeam,
     whyReadOnly,
   }

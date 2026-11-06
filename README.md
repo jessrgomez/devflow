@@ -53,6 +53,53 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
+## Role permissions (RBAC with module-level permissions)
+
+Admins configure what each role can see and do in **Team & roles → Permissions** (`/team?section=permissions`).
+The matrix DevFlow ships with is the set of rules from before, so nothing changes until an admin edits it.
+
+- **Two views of one matrix.**
+  - **Workspace roles** (Admin, Manager, Member, Viewer):
+    - their workspace permissions: projects, Team & roles, settings and permissions
+    - what they give in the projects they see
+  - **Project roles** (Project Manager … QA Engineer, and "No project role"): what each adds in the projects
+    where its holder works.
+  - The matrix is grouped by module, and each column shows how many people hold the role.
+- **Module visibility = the module's view permission.**
+  - The modules with one: Issues & Bugs (`bugs.view`), QA Center (`qa.view`), Team Chat (`chat.view`) and
+    Releases (`releases.view`).
+  - Without it, the module leaves the desktop and mobile sidebar. Its pages answer with the **Access denied**
+    page, even from a direct URL.
+  - The API refuses its data: lists, pages, attachments and evidence, chat history, search results,
+    notifications, activity entries and live updates.
+  - Its actions don't apply either: no `qa.execute` without `qa.view`.
+  - Bugs also leave the board, My Tasks and search.
+  - The project itself, its board and tasks, the dashboard and your own settings stay with everyone on the
+    project.
+- **Workspace and project permissions stay separate.**
+  - Seeing every project is itself a permission (`projects.work_in_any`), on for admins by default. Without it,
+    an admin sees only the projects they are on.
+  - A role without "Work in their projects" (`projects.work_in_own`; viewers by default) is read-only whatever
+    its project role.
+- **Guardrails** (enforced by the API, shown locked in the matrix):
+  - The admin role always keeps `users.view`, `users.manage`, `permissions.view` and `permissions.manage`, and
+    there is always at least one active admin.
+  - Only the admin role can have `permissions.*`.
+  - Approvals keep their separation of duties: nobody approves their own work, whatever the matrix says.
+- **Changes apply at once.**
+  - The next request of everyone uses the new matrix.
+  - Every open page reloads its permissions live (`permissions.changed`), updates the sidebar and buttons, and
+    leaves a page it may no longer show, without a full reload.
+  - The change is in the audit log (`permissions.changed`, with what was added and removed per role).
+- **Per-person restrictions** in Project members still turn permissions off for one member of one project.
+  The module view keys can be restricted there too.
+- **Database:** `V11__role_permissions.sql` adds one table, `role_permissions`, and stores the default
+  matrix. It only adds.
+- **Not included:**
+  - Delete permissions: DevFlow has no delete features yet.
+  - A separate "tasks.view": the board is the project itself.
+  - Per-project matrices: the matrix is global, and restrictions handle single people.
+
 ## Project groups (collaboration, Phase 2)
 
 Every project has a **project group** in Team Chat: one channel, listed first and shown under the project's

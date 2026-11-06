@@ -32,9 +32,10 @@ public class AuthService {
     private final String timingDummyHash;
     private final LiveUpdates live;
     private final AuditService audit;
+    private final RoleGrantsStore grants;
 
     public AuthService(UserRepository users, PasswordEncoder passwordEncoder, LoginThrottle throttle,
-            CurrentUser currentUser, TimeSource time, LiveUpdates live, AuditService audit) {
+            CurrentUser currentUser, TimeSource time, LiveUpdates live, AuditService audit, RoleGrantsStore grants) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.throttle = throttle;
@@ -42,18 +43,19 @@ public class AuthService {
         this.time = time;
         this.live = live;
         this.audit = audit;
+        this.grants = grants;
         this.timingDummyHash = passwordEncoder.encode("devflow-timing-dummy");
     }
 
     /** The current session: signed in (with the account) or not. */
     @Transactional(readOnly = true)
     public SessionResponse currentSession() {
-        return currentUser.isSignedIn() ? SessionResponse.signedIn(currentUser.user()) : SessionResponse.signedOut();
+        return currentUser.isSignedIn() ? SessionResponse.signedIn(currentUser.user(), grants.current()) : SessionResponse.signedOut();
     }
 
     @Transactional(readOnly = true)
     public SessionResponse sessionFor(String userId) {
-        return users.findById(userId).map(SessionResponse::signedIn).orElseGet(SessionResponse::signedOut);
+        return users.findById(userId).map(user -> SessionResponse.signedIn(user, grants.current())).orElseGet(SessionResponse::signedOut);
     }
 
     /** Checks an email and password and returns the user's ID; 400, 401 or 429 otherwise. */

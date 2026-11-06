@@ -2,6 +2,16 @@ package com.devflow.live;
 
 import com.devflow.auth.ProjectPermission;
 import com.devflow.auth.ProjectPermissions;
+import com.devflow.auth.RoleGrants;
+import com.devflow.auth.RoleGrantsStore;
+import com.devflow.project.Project;
+import com.devflow.task.TaskResponse;
+import java.util.HashMap;
+import com.devflow.chat.ChatResponses.MessageResponse;
+import com.devflow.project.ProjectRole;
+import java.util.Arrays;
+import java.util.List;
+import org.springframework.jdbc.core.JdbcTemplate;
 import com.devflow.auth.SessionCheck;
 import com.devflow.project.ProjectRepository;
 import com.devflow.user.User;
@@ -82,10 +92,16 @@ public class LiveConnections extends TextWebSocketHandler implements HttpSession
     private final ProjectRepository projects;
     private final JsonMapper json;
 
-    public LiveConnections(UserRepository users, ProjectRepository projects, JsonMapper json) {
+    private final RoleGrantsStore grants;
+    private final JdbcTemplate jdbc;
+
+    public LiveConnections(UserRepository users, ProjectRepository projects, JsonMapper json, RoleGrantsStore grants,
+            JdbcTemplate jdbc) {
         this.users = users;
         this.projects = projects;
         this.json = json;
+        this.grants = grants;
+        this.jdbc = jdbc;
     }
 
     /** How many browsers are connected (for tests and diagnostics). */
@@ -130,21 +146,80 @@ public class LiveConnections extends TextWebSocketHandler implements HttpSession
 
     /**
      * Who may receive a project's change: the people who can see the project (its members, and
-     * admins and managers, who see every project; see AccessPolicy). Workspace-wide changes and
-     * changes addressed to one person go to them as before.
+     * admins, who see every project; see AccessPolicy) and the module it belongs to (see
+     * {@link #viewFor}). Workspace-wide changes and changes addressed to one person go to them as
+     * before.
      */
     private Predicate<String> audience(LiveEvent event) {
         if (event.projectId() == null || event.recipientId() != null) {
             return userId -> true;
         }
-        Set<String> members = Set.copyOf(projects.findMemberIds(event.projectId()));
+        // Plain queries (this runs after the change's transaction has committed, on its connection).
+        Map<String, ProjectPermissions.Membership> memberships = membershipsOf(event.projectId());
+        List<ProjectPermission> views = viewsFor(event);
+        RoleGrants matrix = grants.load();
         Map<String, User> accounts = users.findAllByIdAsMap(connections.values().stream()
                 .map(connection -> connection.userId).distinct().toList());
-        Predicate<String> seesProject = userId -> accounts.containsKey(userId) && ProjectPermissions.of(
-                accounts.get(userId).getRole(), members.contains(userId), null).contains(ProjectPermission.VIEW);
+        Predicate<String> seesProject = userId -> {
+            if (!accounts.containsKey(userId)) {
+                return false;
+            }
+            ProjectPermissions.Result access = ProjectPermissions.calculate(matrix, accounts.get(userId).getRole(),
+                    memberships.getOrDefault(userId, ProjectPermissions.Membership.none()));
+            return views.stream().allMatch(access::has);
+        };
         // A private channel's messages: its members only, and only while they can see the project.
         return event.audienceIds() == null ? seesProject
                 : userId -> event.audienceIds().contains(userId) && seesProject.test(userId);
+    }
+
+    /** The project's members, their project role and restrictions, by user id. */
+    private Map<String, ProjectPermissions.Membership> membershipsOf(String projectId) {
+        Map<String, ProjectPermissions.Membership> byUser = new HashMap<>();
+        jdbc.query("select user_id, project_role, restrictions from project_members where project_id = ?", row -> {
+            String restrictions = row.getString("restrictions");
+            byUser.put(row.getString("user_id"), ProjectPermissions.Membership.of(
+                    ProjectRole.fromValue(row.getString("project_role")).orElse(null),
+                    restrictions == null ? java.util.Set.of() : Arrays.stream(restrictions.split(","))
+                            .map(ProjectPermission::fromValue).flatMap(java.util.Optional::stream)
+                            .collect(java.util.stream.Collectors.toSet())));
+        }, projectId);
+        return byUser;
+    }
+
+    /** The view keys a project event needs: its module's (viewFor), and a bug's discussion also bugs.view. */
+    private List<ProjectPermission> viewsFor(LiveEvent event) {
+        ProjectPermission view = viewFor(event);
+        if (event.data() instanceof MessageResponse message && "ticket".equals(message.conversationType())) {
+            List<String> types = jdbc.queryForList("select type from tasks where id = ?", String.class,
+                    message.conversationId());
+            if (types.contains("bug")) {
+                return List.of(view, ProjectPermission.VIEW_BUGS);
+            }
+        }
+        return List.of(view);
+    }
+
+    /**
+     * The view key a project event needs: chat events Team Chat's, QA events the QA Center's,
+     * releases, deployments and Git links Releases', bugs (also a bug saved as a task) Issues &
+     * Bugs'; the rest (tasks, the project itself) projects.view.
+     */
+    static ProjectPermission viewFor(LiveEvent event) {
+        String type = event.type();
+        if (type.startsWith("channel.") || type.startsWith("message.")) {
+            return ProjectPermission.VIEW_CHAT;
+        }
+        if (type.startsWith("testCase.") || type.startsWith("testResult.")) {
+            return ProjectPermission.VIEW_QA;
+        }
+        if (type.startsWith("release.") || type.startsWith("deployment.") || type.startsWith("git.")) {
+            return ProjectPermission.VIEW_RELEASES;
+        }
+        if (type.startsWith("bug.") || (event.data() instanceof TaskResponse task && "bug".equals(task.type()))) {
+            return ProjectPermission.VIEW_BUGS;
+        }
+        return ProjectPermission.VIEW;
     }
 
     @TransactionalEventListener(fallbackExecution = true)

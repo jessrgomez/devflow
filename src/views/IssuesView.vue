@@ -60,12 +60,17 @@ function clearFilters() {
   setState({ q: '', status: '', severity: '', priority: '', assignee: '' })
 }
 
-// No project in the URL: open the project selected in the top bar.
+// The projects whose bugs you can see (the role permission matrix may hide Issues & Bugs in some).
+const bugProjects = computed(() => workspace.projects.filter((item) => auth.canOpenModuleIn('issues', item)))
+
+// No project in the URL: open the project selected in the top bar, or else one whose bugs you see.
 watch(
   () => [workspace.status, state.value.project],
   () => {
-    if (workspace.status !== 'ready' || state.value.project || !workspace.currentProject) return
-    router.replace({ query: toBugQuery({ ...state.value, project: workspace.currentProject.key }) })
+    if (workspace.status !== 'ready' || state.value.project) return
+    const target = bugProjects.value.find((item) => item.id === workspace.currentProjectId) ?? bugProjects.value[0]
+    if (!target) return
+    router.replace({ query: toBugQuery({ ...state.value, project: target.key }) })
   },
   { immediate: true },
 )
@@ -205,7 +210,7 @@ async function submitBug({ projectId, values, files }) {
           <label class="issues-page__scope">
             <span class="visually-hidden">Show bugs from</span>
             <select class="form-control" :value="state.project" @change="changeScope">
-              <option v-for="item in workspace.projects" :key="item.id" :value="item.key">
+              <option v-for="item in bugProjects" :key="item.id" :value="item.key">
                 {{ item.name }} ({{ item.key }})
               </option>
               <option :value="ALL_PROJECTS">All projects</option>

@@ -31,7 +31,7 @@ class BugWorkflowTest {
     private static final Instant NOW = Instant.parse("2026-10-30T12:00:00Z");
     /** A developer: views, creates and edits tasks and bugs, reopens bugs and chats. */
     private static final Set<ProjectPermission> WORKER =
-            ProjectPermissions.of(Role.MEMBER, true, ProjectRole.FRONTEND_DEVELOPER);
+            ProjectPermissions.of(com.devflow.auth.RoleGrants.defaults(), Role.MEMBER, true, ProjectRole.FRONTEND_DEVELOPER);
     private static final Actor LEAD = new Actor("u-4", EnumSet.allOf(ProjectPermission.class));
     private static final Actor DEVELOPER = new Actor("u-3", WORKER);
     private static final Actor TESTER = new Actor("u-2", with(VERIFY_BUGS, RUN_QA));

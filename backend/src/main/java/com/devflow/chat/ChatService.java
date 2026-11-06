@@ -1,5 +1,6 @@
 package com.devflow.chat;
 
+import com.devflow.task.TaskMeta;
 import com.devflow.activity.ActivityService;
 import com.devflow.audit.AuditService;
 import com.devflow.auth.AccessPolicy;
@@ -108,7 +109,7 @@ public class ChatService {
     /** The project's channels you can see (public ones, and private ones you're in), oldest first, with your unread counts. */
     @Transactional(readOnly = true)
     public List<ChannelSummaryResponse> channels(String projectId) {
-        projects.requireVisible(projectId);
+        projects.requireVisible(projectId, ProjectPermission.VIEW_CHAT);
         Map<String, MessageRepository.ConversationStats> stats = statsByConversation(projectId);
         Map<String, Long> mentions = unreadMentionsByConversation(projectId);
         return channels.findByProjectIdOrderByCreatedAtAsc(projectId).stream()
@@ -129,10 +130,14 @@ public class ChatService {
     /** Tasks in the project that have messages, most recently active first. */
     @Transactional(readOnly = true)
     public List<DiscussionResponse> discussions(String projectId) {
-        projects.requireVisible(projectId);
+        Project project = projects.requireVisible(projectId, ProjectPermission.VIEW_CHAT);
+        boolean seesBugs = access.has(project, ProjectPermission.VIEW_BUGS);
         Map<String, Long> mentions = unreadMentionsByConversation(projectId);
         return messages.findStats(projectId, currentUser.id()).stream()
                 .filter(stat -> Conversation.TICKET.equals(stat.conversationType()))
+                // A bug's discussion is the bug's: only with Issues & Bugs.
+                .filter(stat -> seesBugs || tasks.find(stat.conversationId())
+                        .map(task -> !TaskMeta.BUG.equals(task.getType())).orElse(true))
                 .sorted(Comparator.comparing(MessageRepository.ConversationStats::lastMessageAt).reversed())
                 .map(stat -> new DiscussionResponse(stat.conversationId(), stat.messageCount(), stat.lastMessageAt(),
                         stat.unreadCount(),
@@ -382,13 +387,17 @@ public class ChatService {
         if (Conversation.CHANNEL.equals(conversation.type())) {
             Channel channel = channels.findById(conversation.id())
                     .orElseThrow(() -> new NotFoundException("This channel no longer exists."));
-            projects.requireVisible(channel.getProjectId());
+            projects.requireVisible(channel.getProjectId(), ProjectPermission.VIEW_CHAT);
             if (!channel.isOpenTo(currentUser.id())) {
                 throw new NotFoundException("This channel no longer exists.");
             }
             return new ConversationInfo(conversation, channel.getProjectId(), "#" + channel.getName(), null, channel);
         }
         Task task = tasks.requireVisible(conversation.id());
+        projects.requireVisible(task.getProjectId(), ProjectPermission.VIEW_CHAT);
+        if (TaskMeta.BUG.equals(task.getType())) {
+            projects.requireVisible(task.getProjectId(), ProjectPermission.VIEW_BUGS); // a bug's discussion is the bug's
+        }
         return new ConversationInfo(conversation, task.getProjectId(), task.getKey(), task, null);
     }
 

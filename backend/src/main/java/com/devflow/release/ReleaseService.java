@@ -55,14 +55,14 @@ public class ReleaseService {
     /** The project's releases, newest first. */
     @Transactional(readOnly = true)
     public List<ReleaseResponse> listForProject(String projectId) {
-        projects.requireVisible(projectId);
+        projects.requireVisible(projectId, ProjectPermission.VIEW_RELEASES);
         return releases.findByProjectIdOrderByCreatedAtDesc(projectId).stream().map(ReleaseResponse::from).toList();
     }
 
     /** The project's deployments, newest first. */
     @Transactional(readOnly = true)
     public List<DeploymentResponse> deploymentsForProject(String projectId) {
-        projects.requireVisible(projectId);
+        projects.requireVisible(projectId, ProjectPermission.VIEW_RELEASES);
         return deployments.findByProjectIdOrderByDeployedAtDesc(projectId).stream()
                 .map(DeploymentResponse::from)
                 .toList();

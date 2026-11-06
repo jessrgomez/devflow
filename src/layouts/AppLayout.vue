@@ -68,11 +68,22 @@ watch(isNavOpen, (open) => {
 // Access can change while a page is open: an admin changes your role, a lead takes you off a
 // project or restricts you. When the page's module is no longer open to you, leave it (the same
 // rule as the sidebar and the router guard). The API refuses the data either way.
-const canStay = computed(() => auth.canOpenModule(getModule(route.meta.module)))
+const canStay = computed(() => {
+  const module = getModule(route.meta.module)
+  if (!auth.canOpenModule(module)) return false
+  // The project the page is about: /qa/WEB, /issues/WEB-147, /issues?project=WEB.
+  const key = String(
+    route.params.projectKey ?? (route.params.bugKey ? String(route.params.bugKey).split('-')[0] : route.query.project ?? ''),
+  ).toUpperCase()
+  const project = key && module?.view ? workspace.findProjectByKey(key) : null
+  return !project || auth.canOpenModuleIn(module, project)
+})
 watch(canStay, (allowed) => {
   if (allowed || workspace.status !== 'ready') return
   toast.info(`Your access changed, so ${route.meta.title ?? 'this page'} is no longer available to you.`)
-  router.replace('/')
+  // Still yours in another project: its own page opens one of those; else the dashboard.
+  const module = getModule(route.meta.module)
+  router.replace(auth.canOpenModule(module) && module?.path ? module.path : '/')
 })
 
 // Taken off the project this page shows: go to the module's own page (it opens a project you

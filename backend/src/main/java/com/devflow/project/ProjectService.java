@@ -109,13 +109,42 @@ public class ProjectService {
     @Transactional(readOnly = true)
     public Map<String, List<String>> myPermissions() {
         Map<String, List<String>> result = new LinkedHashMap<>();
+        myPermissionSets().forEach((projectId, permissions) -> result.put(projectId,
+                permissions.stream().map(ProjectPermission::value).toList()));
+        return result;
+    }
+
+    /** The signed-in user's effective permissions in each project they can see, by project id. */
+    @Transactional(readOnly = true)
+    public Map<String, Set<ProjectPermission>> myPermissionSets() {
+        Map<String, Set<ProjectPermission>> result = new LinkedHashMap<>();
         for (Project project : projects.findAllByOrderByNameAsc()) {
             Set<ProjectPermission> permissions = access.permissionsIn(project);
             if (!permissions.isEmpty()) {
-                result.put(project.getId(), permissions.stream().map(ProjectPermission::value).toList());
+                result.put(project.getId(), permissions);
             }
         }
         return result;
+    }
+
+    /** The projects whose module (bugs.view, qa.view...) the signed-in user can see. */
+    @Transactional(readOnly = true)
+    public List<String> visibleProjectIds(ProjectPermission view) {
+        List<String> ids = new ArrayList<>();
+        myPermissionSets().forEach((projectId, permissions) -> {
+            if (permissions.contains(view)) {
+                ids.add(projectId);
+            }
+        });
+        return ids;
+    }
+
+    /** The project, if the signed-in user may see it and this module of it (404 / 403 otherwise). */
+    @Transactional(readOnly = true)
+    public Project requireVisible(String projectId, ProjectPermission view) {
+        Project project = require(projectId);
+        access.requireModule(project, view);
+        return project;
     }
 
     /** The project's members, in the project's order. */
@@ -255,7 +284,7 @@ public class ProjectService {
             }
             User account = accounts.get(member.userId());
             boolean protectedMember = manager.equals(member.projectRole()) || manager.equals(rolesBefore.get(member.userId()))
-                    || (account != null && account.getRole().has(Permission.MANAGE_PROJECTS));
+                    || (account != null && access.roleCan(account.getRole(), Permission.MANAGE_PROJECTS));
             if (protectedMember && !access.canManageProjects()) {
                 throw new ForbiddenException(
                         "Only managers and admins can restrict a Project Manager, a manager or an admin.");

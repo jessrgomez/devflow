@@ -1,7 +1,9 @@
 package com.devflow.activity;
 
+import com.devflow.auth.ProjectPermission;
 import com.devflow.project.ProjectService;
 import java.util.List;
+import java.util.Set;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -24,6 +26,7 @@ public class ActivityController {
     public List<ActivityResponse> latest(@PathVariable String projectId,
             @RequestParam(defaultValue = "" + ActivityService.DEFAULT_LIMIT) int limit) {
         projects.requireVisible(projectId);
-        return activity.latest(projectId, limit);
+        Set<ProjectPermission> permissions = projects.myPermissionSets().getOrDefault(projectId, Set.of());
+        return activity.latest(projectId, limit, permissions);
     }
 }

@@ -146,6 +146,14 @@ public class LiveUpdates {
     }
 
     /**
+     * The role permission matrix changed: every open page reloads its session and project
+     * permissions (and leaves a page it can no longer show).
+     */
+    public void permissionsChanged() {
+        toEveryone("permissions.changed", null, null);
+    }
+
+    /**
      * The account was deactivated, its password changed or reset, or its role changed:
      * its open connections are closed if their session is no longer valid, or told to
      * re-read the session (new permissions) if it is.

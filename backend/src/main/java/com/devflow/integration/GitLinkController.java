@@ -1,5 +1,6 @@
 package com.devflow.integration;
 
+import com.devflow.auth.ProjectPermission;
 import com.devflow.project.ProjectService;
 import com.devflow.task.TaskService;
 import java.util.List;
@@ -27,14 +28,18 @@ public class GitLinkController {
     @GetMapping("/projects/{projectId}/git-links")
     @Transactional(readOnly = true)
     public List<GitLinkResponse> forProject(@PathVariable String projectId) {
-        projects.requireVisible(projectId);
+        projects.requireVisible(projectId, ProjectPermission.VIEW_RELEASES);
         return links.findByProjectIdOrderByUpdatedAtDesc(projectId).stream().map(GitLinkResponse::from).toList();
     }
 
     @GetMapping("/tasks/{taskId}/git-links")
     @Transactional(readOnly = true)
     public List<GitLinkResponse> forTask(@PathVariable String taskId) {
-        tasks.requireVisible(taskId);
+        com.devflow.task.Task task = tasks.requireVisible(taskId);
+        projects.requireVisible(task.getProjectId(), ProjectPermission.VIEW_RELEASES);
+        if (com.devflow.task.TaskMeta.BUG.equals(task.getType())) {
+            projects.requireVisible(task.getProjectId(), ProjectPermission.VIEW_BUGS);
+        }
         return links.findByTaskIdOrderByUpdatedAtDesc(taskId).stream().map(GitLinkResponse::from).toList();
     }
 }

@@ -5,6 +5,7 @@ import com.devflow.common.Text;
 import com.devflow.common.ValidationException;
 import com.devflow.project.Project;
 import com.devflow.auth.AccessPolicy;
+import com.devflow.auth.ProjectPermission;
 import com.devflow.project.ProjectRepository;
 import com.devflow.project.ProjectService;
 import com.devflow.qa.TestCase;
@@ -111,8 +112,13 @@ public class SearchService {
         List<String> priorities = matchingWords(exact,
                 TaskMeta.PRIORITIES.stream().collect(Collectors.toMap(Function.identity(), Function.identity())));
 
+        // Bugs, test cases and releases: only in the projects whose module the user can see.
+        List<String> bugProjectIds = orNone(projectService.visibleProjectIds(ProjectPermission.VIEW_BUGS));
+        List<String> qaProjectIds = orNone(projectService.visibleProjectIds(ProjectPermission.VIEW_QA));
+        List<String> releaseProjectIds = orNone(projectService.visibleProjectIds(ProjectPermission.VIEW_RELEASES));
+
         List<Task> taskHits = tasks.search(false, pattern, prefix, exact, statuses, NONE, projectIds, fetch);
-        List<Task> bugHits = tasks.search(true, pattern, prefix, exact, statuses, priorities, projectIds, fetch);
+        List<Task> bugHits = tasks.search(true, pattern, prefix, exact, statuses, priorities, bugProjectIds, fetch);
         Map<String, User> assignees = users.findAllByIdAsMap(Stream.concat(taskHits.stream(), bugHits.stream())
                 .map(Task::getAssigneeId).filter(Objects::nonNull).toList());
 
@@ -125,11 +131,15 @@ public class SearchService {
         results.add("person", users.searchPeople(pattern, prefix, exact, access.seesEveryProject(), projectIds, fetch), user -> new SearchResult(
                 "person", user.getId(), null, user.getName(), joined(user.getTitle(), user.getEmail()),
                 user.getRole().value(), null));
-        results.add("testCase", testCases.search(pattern, prefix, exact, projectIds, fetch),
+        results.add("testCase", testCases.search(pattern, prefix, exact, qaProjectIds, fetch),
                 testCase -> testCaseResult(testCase, projectsById));
-        results.add("release", releases.search(pattern, prefix, exact, projectIds, fetch),
+        results.add("release", releases.search(pattern, prefix, exact, releaseProjectIds, fetch),
                 release -> releaseResult(release, projectsById));
         return new SearchResponse(query, results.items, results.items.size(), results.truncated);
+    }
+
+    private static List<String> orNone(List<String> projectIds) {
+        return projectIds.isEmpty() ? NO_PROJECT : projectIds;
     }
 
     /** Status or priority keys whose label starts with the text (from 4 letters), or equals it. */

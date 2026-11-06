@@ -15,6 +15,10 @@ import TaskPriority from './TaskPriority.vue'
 import TaskTypeIcon from './TaskTypeIcon.vue'
 import { TASK_STATUSES, getTypeMeta } from '@/constants/taskMeta.js'
 import { formatRelativeTime } from '@/utils/dates.js'
+import { useAuthStore } from '@/stores/authStore.js'
+
+// Release & development and the discussion link: only with Releases and Team Chat in this project.
+const auth = useAuthStore()
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -171,9 +175,18 @@ const projectBoardLink = computed(() =>
         <p v-else class="details__muted">No description yet.</p>
       </section>
 
-      <TaskDevelopment v-if="project" :task="task" :project-key="project.key" class="details__section" />
+      <TaskDevelopment
+        v-if="project && auth.canIn(task.projectId, 'releases.view')"
+        :task="task"
+        :project-key="project.key"
+        class="details__section"
+      />
 
-      <section class="details__section" aria-labelledby="task-details-discussion">
+      <section
+        v-if="auth.canIn(task.projectId, 'chat.view')"
+        class="details__section"
+        aria-labelledby="task-details-discussion"
+      >
         <h3 id="task-details-discussion" class="details__section-title">Discussion</h3>
         <p class="details__muted">
           Talk this task through in Team Chat. The assignee and anyone you @mention are notified.

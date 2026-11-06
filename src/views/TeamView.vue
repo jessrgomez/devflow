@@ -1,11 +1,14 @@
 <script setup>
 /*
- * Team & roles, two sections that stay separate:
+ * Team & roles, three sections that stay separate:
  *   People (?section omitted)  admins only (the API checks too): add people, change workspace
  *                              roles, deactivate, reset passwords, and the removal policy.
  *   Project members            (?section=projects) the projects whose members and project roles
  *                              this person may change: managers, admins and each project's
  *                              Project Manager or Team Lead. The only section they see.
+ *   Permissions                (?section=permissions) the role permission matrix: what each
+ *                              workspace and project role gives (permissions.view to see it,
+ *                              permissions.manage to change it; admins by default).
  *
  *   Tabs        Active | Deactivated | Removed (?status=), with counts
  *   Filters     search by name or email (?q=), role (?role=), eligible only (?eligible=1)
@@ -24,6 +27,7 @@ import PageHeader from '@/components/base/PageHeader.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import AccountFormDialog from '@/components/team/AccountFormDialog.vue'
 import AccountHistoryDialog from '@/components/team/AccountHistoryDialog.vue'
+import PermissionMatrix from '@/components/team/PermissionMatrix.vue'
 import ProjectMemberships from '@/components/team/ProjectMemberships.vue'
 import ResetPasswordDialog from '@/components/team/ResetPasswordDialog.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
@@ -60,7 +64,11 @@ const canEditAccounts = computed(() => perms.can(PERMISSIONS.MANAGE_USERS))
 const canDeactivate = computed(() => perms.can(PERMISSIONS.DEACTIVATE_USERS))
 const canRemove = computed(() => perms.can(PERMISSIONS.REMOVE_USERS))
 const canRestore = computed(() => perms.can(PERMISSIONS.RESTORE_USERS))
-const section = computed(() => (!canManageUsers.value || route.query.section === 'projects' ? 'projects' : 'people'))
+const canSeePermissions = computed(() => perms.can(PERMISSIONS.VIEW_PERMISSIONS))
+const section = computed(() => {
+  if (route.query.section === 'permissions' && canSeePermissions.value) return 'permissions'
+  return !canManageUsers.value || route.query.section === 'projects' ? 'projects' : 'people'
+})
 
 // ---------- Tab, filters and page (from the URL) ----------
 const text = (value) => (typeof value === 'string' ? value : '')
@@ -292,6 +300,7 @@ const emptyState = computed(() => {
     <PageHeader title="Team & roles">
       <template #subtitle>
         <template v-if="section === 'projects'">The members of your projects and their project roles.</template>
+        <template v-else-if="section === 'permissions'">What each role can see and do.</template>
         <template v-else-if="counts">{{ counts.active }} people can sign in.</template>
         <template v-else>Who can sign in to this workspace, and what they can do.</template>
       </template>
@@ -303,8 +312,9 @@ const emptyState = computed(() => {
       </template>
     </PageHeader>
 
-    <nav v-if="canManageUsers" class="team-page__sections" aria-label="Team & roles sections">
+    <nav v-if="canManageUsers || canSeePermissions" class="team-page__sections" aria-label="Team & roles sections">
       <RouterLink
+        v-if="canManageUsers"
         :to="{ query: {} }"
         class="team-page__section"
         :aria-current="section === 'people' ? 'page' : undefined"
@@ -318,9 +328,19 @@ const emptyState = computed(() => {
       >
         Project members
       </RouterLink>
+      <RouterLink
+        v-if="canSeePermissions"
+        :to="{ query: { section: 'permissions' } }"
+        class="team-page__section"
+        :aria-current="section === 'permissions' ? 'page' : undefined"
+      >
+        Permissions
+      </RouterLink>
     </nav>
 
     <ProjectMemberships v-if="section === 'projects'" />
+
+    <PermissionMatrix v-else-if="section === 'permissions'" />
 
     <div v-else class="team-page__layout">
       <section class="people" aria-labelledby="people-title">

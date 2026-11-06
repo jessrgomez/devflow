@@ -99,7 +99,7 @@ public class TestResultService {
     /** The project's results, oldest first, with their evidence. */
     @Transactional(readOnly = true)
     public List<TestResultResponse> listForProject(String projectId) {
-        projects.requireVisible(projectId);
+        projects.requireVisible(projectId, ProjectPermission.VIEW_QA);
         List<TestResult> projectResults = results.findByProjectIdOrderByExecutedAtAsc(projectId);
         Map<String, List<EvidenceResponse>> evidenceByResult = evidenceFor(
                 projectResults.stream().map(TestResult::getId).toList());
@@ -113,6 +113,10 @@ public class TestResultService {
     @Transactional(readOnly = true)
     public List<BugTestResult> listForBug(String taskId) {
         Task bug = tasks.requireVisible(taskId);
+        projects.requireVisible(bug.getProjectId(), ProjectPermission.VIEW_QA);
+        if (TaskMeta.BUG.equals(bug.getType())) {
+            projects.requireVisible(bug.getProjectId(), ProjectPermission.VIEW_BUGS);
+        }
         List<TestResult> bugResults = results.findByBugTaskIdOrderByExecutedAtAsc(bug.getId());
         Map<String, List<EvidenceResponse>> evidenceByResult = evidenceFor(
                 bugResults.stream().map(TestResult::getId).toList());
@@ -133,7 +137,7 @@ public class TestResultService {
     /** Null when nothing has been run yet. */
     @Transactional(readOnly = true)
     public QaSummary summarize(String projectId) {
-        projects.requireVisible(projectId);
+        projects.requireVisible(projectId, ProjectPermission.VIEW_QA);
         List<TestResultRepository.ResultState> states = results.findStatesByProjectId(projectId);
         if (states.isEmpty()) {
             return null;
@@ -215,8 +219,9 @@ public class TestResultService {
 
         TestResultResponse saved = TestResultResponse.from(result, savedEvidence);
         live.testResultSaved(saved);
+        // The bug handed over (or verified by a retest): only for those who can see Issues & Bugs.
         return new RecordedResult(saved,
-                bugTask == null ? null : TaskResponse.from(bugTask));
+                bugTask == null || !access.has(project, ProjectPermission.VIEW_BUGS) ? null : TaskResponse.from(bugTask));
     }
 
     @Transactional(readOnly = true)
@@ -226,7 +231,7 @@ public class TestResultService {
                 .orElseThrow(() -> new NotFoundException("This file no longer exists."));
         TestResult result = results.findById(item.getResultId())
                 .orElseThrow(() -> new NotFoundException("This file no longer exists."));
-        projects.requireVisible(result.getProjectId());
+        projects.requireVisible(result.getProjectId(), ProjectPermission.VIEW_QA);
         EvidenceFile file = evidenceFiles.findById(evidenceId)
                 .orElseThrow(() -> new NotFoundException("This file no longer exists."));
         return new EvidenceDownload(item.getName(), item.getContentType(), file.getContent());
@@ -306,6 +311,8 @@ public class TestResultService {
                     .orElse(null);
             if (bug == null) {
                 errors.add("handoff.taskId", "Choose a bug in this project.");
+            } else {
+                access.requireModule(project, ProjectPermission.VIEW_BUGS); // linking reads the bug back
             }
             return bug;
         }

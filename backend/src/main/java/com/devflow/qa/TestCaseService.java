@@ -49,7 +49,7 @@ public class TestCaseService {
 
     @Transactional(readOnly = true)
     public List<TestCaseResponse> listForProject(String projectId) {
-        projects.requireVisible(projectId);
+        projects.requireVisible(projectId, ProjectPermission.VIEW_QA);
         return testCases.findByProjectIdOrderByNumberAsc(projectId).stream().map(TestCaseResponse::from).toList();
     }
 
