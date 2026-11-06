@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import AvatarStack from '@/components/base/AvatarStack.vue'
 import ProgressBar from '@/components/base/ProgressBar.vue'
+import { useAuthStore } from '@/stores/authStore.js'
 
 const props = defineProps({
   project: { type: Object, required: true },
@@ -16,6 +17,11 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['edit', 'members'])
+
+// Open bugs only where the role permissions give you this project's Issues & Bugs (the API then
+// leaves bugs out of the counts too).
+const auth = useAuthStore()
+const seesBugs = computed(() => auth.canOpenModuleIn('issues', props.project))
 
 const boardLink = computed(() => ({
   name: 'project-board',
@@ -59,7 +65,7 @@ const percentDone = computed(() => {
         <dt>Open tasks</dt>
         <dd>{{ stats?.openCount ?? '—' }}</dd>
       </div>
-      <div>
+      <div v-if="seesBugs">
         <dt>Open bugs</dt>
         <dd>{{ stats?.openBugCount ?? '—' }}</dd>
       </div>

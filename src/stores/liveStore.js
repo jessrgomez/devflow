@@ -16,6 +16,8 @@ export const useLiveStore = defineStore('live', () => {
   const listeners = new Set()
   let connection = null
   let sessionEndedHandler = null
+  /** The session re-read after the last session.changed / permissions.changed (see sessionRefreshed). */
+  let sessionRefresh = Promise.resolve()
 
   /** Calls `listener(event)` for every update; returns the function that stops it. */
   function subscribe(listener) {
@@ -24,8 +26,10 @@ export const useLiveStore = defineStore('live', () => {
   }
 
   function dispatch(event) {
-    // An admin changed this person's role: read the new permissions.
-    if (event.type === 'session.changed') auth.refreshSession().catch(() => {})
+    // An admin changed this person's role, or what roles give: read the new permissions.
+    if (event.type === 'session.changed' || event.type === 'permissions.changed') {
+      sessionRefresh = auth.refreshSession().catch(() => {})
+    }
     for (const listener of [...listeners]) {
       try {
         listener(event)
@@ -66,5 +70,18 @@ export const useLiveStore = defineStore('live', () => {
     sessionEndedHandler = handler
   }
 
-  return { status, subscribe, start, stop, onSessionEnded }
+  /**
+   * Every page reloads what it shows, as after a reconnect (e.g. once access changed, so data the
+   * person may no longer see doesn't stay on screen).
+   */
+  function resync() {
+    dispatch({ type: 'resync' })
+  }
+
+  /** Resolves once the session (your workspace permissions) re-read for the latest change has arrived. */
+  function sessionRefreshed() {
+    return sessionRefresh
+  }
+
+  return { status, subscribe, start, stop, onSessionEnded, resync, sessionRefreshed }
 })

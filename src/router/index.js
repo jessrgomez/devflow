@@ -3,6 +3,7 @@ import { MODULES, getModule } from '@/constants/modules.js'
 import AppLayout from '@/layouts/AppLayout.vue'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+import { projectKeyOf } from '@/utils/routeProject.js'
 import DashboardView from '@/views/DashboardView.vue'
 
 // Modules that aren't built yet get an honest "planned" page instead of a dead link.
@@ -163,8 +164,22 @@ router.beforeEach(async (to, from) => {
   const module = getModule(to.meta.module)
   if (module && (module.access ?? 'everyone') !== 'everyone') {
     // Project permissions come with the workspace, which may still be loading on a direct visit.
-    await useWorkspaceStore().ensureLoaded()
+    const workspace = useWorkspaceStore()
+    await workspace.ensureLoaded()
     if (!auth.canOpenModule(module)) return { name: 'forbidden', query: { from: to.fullPath } }
+    if (module.view) {
+      // A module with a view key (QA Center, Team Chat...): only the projects where you have it.
+      const key = projectKeyOf(to)
+      const project = key ? workspace.findProjectByKey(key) : null
+      if (project && !auth.canOpenModuleIn(module, project)) {
+        return { name: 'forbidden', query: { from: to.fullPath } }
+      }
+      if (!key && ['qa', 'releases', 'chat'].includes(String(to.name)) && !auth.canOpenModuleIn(module, workspace.currentProject)) {
+        // "/qa" opens the selected project: pick one where the module is yours instead.
+        const allowed = workspace.projects.find((candidate) => auth.canOpenModuleIn(module, candidate))
+        if (allowed) return { name: to.name, params: { ...to.params, projectKey: allowed.key }, query: to.query }
+      }
+    }
   }
   return true
 })

@@ -18,16 +18,18 @@ import org.junit.jupiter.api.Test;
 class AuthRulesTest {
 
     @Test
-    void rolesGrantOnlyTheirPermissions() {
-        assertThat(Role.ADMIN.permissionValues())
-                .containsExactly("projects.create", "projects.manage", "projects.work_in_any", "projects.work_in_own",
-                        "settings.manage_system", "users.deactivate", "users.manage", "users.remove", "users.restore",
-                        "users.view");
-        assertThat(Role.MANAGER.has(Permission.MANAGE_USERS)).isFalse();
-        assertThat(Role.MANAGER.permissionValues())
+    void rolesGrantOnlyTheirPermissionsByDefault() {
+        RoleGrants grants = RoleGrants.defaults();
+        assertThat(grants.workspaceValues(Role.ADMIN))
+                .containsExactly("permissions.manage", "permissions.view", "projects.create", "projects.manage",
+                        "projects.work_in_any", "projects.work_in_own", "settings.manage_system", "users.deactivate",
+                        "users.manage", "users.remove", "users.restore", "users.view");
+        assertThat(grants.has(Role.MANAGER, Permission.MANAGE_USERS)).isFalse();
+        assertThat(grants.workspaceValues(Role.MANAGER))
                 .containsExactly("projects.create", "projects.manage", "projects.work_in_own"); // not every project
-        assertThat(Role.MEMBER.permissionValues()).containsExactly("projects.work_in_own");
-        assertThat(Role.VIEWER.permissionValues()).isEmpty();
+        assertThat(grants.workspaceValues(Role.MEMBER)).containsExactly("projects.work_in_own");
+        assertThat(grants.workspaceValues(Role.VIEWER)).isEmpty();
+        assertThat(grants.lockedViolations()).isEmpty();
         assertThat(Role.fromValue("owner")).isEmpty();
         assertThat(Role.fromValue("viewer")).contains(Role.VIEWER);
     }

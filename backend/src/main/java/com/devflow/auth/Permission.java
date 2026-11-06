@@ -1,9 +1,13 @@
 package com.devflow.auth;
 
+import java.util.Arrays;
+import java.util.Optional;
+
 /**
- * What someone may do in the workspace as a whole, from their workspace role (see {@link Role}).
- * What they may do inside one project is a {@link ProjectPermission}. The frontend receives the
- * same strings (GET /api/auth/session) to decide which buttons and pages to offer.
+ * What someone may do in the workspace as a whole, from their workspace role and the role
+ * permissions admins configure (see {@link RoleGrants}). What they may do inside one project is a
+ * {@link ProjectPermission}. The frontend receives the same strings (GET /api/auth/session) to
+ * decide which buttons and pages to offer.
  *
  * Only features that exist have a key.
  */
@@ -13,9 +17,11 @@ public enum Permission {
     CREATE_PROJECTS("projects.create"),
 
     /**
-     * Run the projects you can see: projects.update, projects.manage_members and the leads'
-     * permissions there, including adding, changing or removing a Project Manager. Admins see every
-     * project; managers only those they're members of.
+     * Oversee project leadership: add, change or remove a project's Project Manager, and restrict a
+     * Project Manager, a manager or an admin on a project. (What a role may do inside the projects
+     * it sees, e.g. projects.update or projects.manage_members, is set in "In the projects they
+     * see" of the role permission matrix, not by this permission.) Its holders' memberships are
+     * also protected: only other holders restrict them.
      */
     MANAGE_PROJECTS("projects.manage"),
 
@@ -41,7 +47,13 @@ public enum Permission {
     RESTORE_USERS("users.restore"),
 
     /** Change the workspace settings (name, session timeout) and see its security overview. */
-    MANAGE_SYSTEM_SETTINGS("settings.manage_system");
+    MANAGE_SYSTEM_SETTINGS("settings.manage_system"),
+
+    /** See the role permission matrix (Team & roles, Permissions). */
+    VIEW_PERMISSIONS("permissions.view"),
+
+    /** Change the role permission matrix. Only the admin role can have it (see RoleGrants). */
+    MANAGE_PERMISSIONS("permissions.manage");
 
     private final String value;
 
@@ -51,5 +63,9 @@ public enum Permission {
 
     public String value() {
         return value;
+    }
+
+    public static Optional<Permission> fromValue(String value) {
+        return Arrays.stream(values()).filter(permission -> permission.value.equals(value)).findFirst();
     }
 }

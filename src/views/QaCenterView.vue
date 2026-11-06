@@ -24,6 +24,7 @@ import { RESULT_FILTERS, getResultMeta } from '@/constants/qaMeta.js'
 import { getStatusMeta } from '@/constants/taskMeta.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { usePermissions } from '@/composables/usePermissions.js'
+import { canBeGivenWork } from '@/utils/permissions.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { computeQaSummary } from '@/utils/dashboardMetrics.js'
@@ -100,7 +101,7 @@ const suites = computed(() => listSuites(qa.testCases.value))
 const members = computed(() =>
   workspace
     .activeMembersOf(project.value)
-    .filter((user) => user.role !== 'viewer')
+    .filter(canBeGivenWork)
     .filter((user) => canAssignOthers.value || user.id === workspace.currentUser?.id),
 )
 
@@ -408,6 +409,8 @@ async function submitResult(payload) {
         :row="resultFormRow"
         :members="members"
         :tasks="qa.tasks.value"
+        :can-report-bugs="perms.canIn(PROJECT_PERMISSIONS.CREATE_BUGS)"
+        :sees-bugs="perms.canIn(PROJECT_PERMISSIONS.VIEW_BUGS)"
         :submit="submitResult"
         @close="resultForm.open = false"
       />

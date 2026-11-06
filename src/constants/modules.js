@@ -10,6 +10,9 @@
  *   'everyone'  every signed-in person
  *   'projects'  people who can see at least one project (admins and managers always)
  *   'team'      admins, and whoever may change some project's members
+ * `view` (Issues & Bugs, QA Center, Team Chat, Releases): the module's view key in the role
+ * permission matrix; the module shows for whoever has it in at least one project, and its pages
+ * only for those projects (canOpenModuleIn).
  * The API checks every action again: hiding a link is not a security control.
  */
 export const MODULES = [
@@ -54,6 +57,7 @@ export const MODULES = [
   },
   {
     name: 'issues',
+    view: 'bugs.view',
     access: 'projects',
     path: '/issues',
     label: 'Issues & Bugs',
@@ -70,6 +74,7 @@ export const MODULES = [
   },
   {
     name: 'qa',
+    view: 'qa.view',
     access: 'projects',
     path: '/qa',
     label: 'QA Center',
@@ -82,6 +87,7 @@ export const MODULES = [
   },
   {
     name: 'chat',
+    view: 'chat.view',
     access: 'projects',
     path: '/chat',
     label: 'Team Chat',
@@ -98,6 +104,7 @@ export const MODULES = [
   },
   {
     name: 'releases',
+    view: 'releases.view',
     access: 'projects',
     path: '/releases',
     label: 'Releases',

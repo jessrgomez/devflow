@@ -10,13 +10,14 @@ import { api } from './http.js'
 
 const ACTIVITY_LIMIT = 20
 
-export async function fetchProjectDashboard(projectId) {
+/** @param {{ qa?: boolean }} sees  qa false: the QA Center isn't yours here, so no QA summary (null). */
+export async function fetchProjectDashboard(projectId, { qa = true } = {}) {
   const base = `/projects/${encodeURIComponent(projectId)}`
   const options = { simulatable: true }
   const [tasks, sprint, qaSummary, activity, members] = await Promise.all([
     api.get(`${base}/tasks`, options),
     api.get(`${base}/sprints/current`, options),
-    api.get(`${base}/qa/summary`, options),
+    qa ? api.get(`${base}/qa/summary`, options) : Promise.resolve(null),
     api.get(`${base}/activity?limit=${ACTIVITY_LIMIT}`, options),
     api.get(`${base}/members`, options),
   ])

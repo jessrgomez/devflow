@@ -3,7 +3,10 @@ import { MODULES, getModule } from '@/constants/modules.js'
 import { PERMISSIONS, PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import {
   allowedAssignees,
+  canBeGivenWork,
+  DEFAULT_GRANTS,
   canOpenModule,
+  canOpenModuleIn,
   canOpenTeamPage,
   canWorkInProject,
   hasProjectPermission,
@@ -23,7 +26,10 @@ const web = {
 }
 
 /** As GET /api/projects/permissions sends them, for a QA Engineer on Customer Portal only. */
-const QA_IN_WEB = { 'p-web': ['projects.view', 'tasks.update', 'chat.send', 'qa.execute', 'bugs.verify'] }
+const QA_IN_WEB = {
+  'p-web': ['projects.view', 'bugs.view', 'qa.view', 'chat.view', 'releases.view', 'tasks.update', 'chat.send',
+    'qa.execute', 'bugs.verify'],
+}
 
 describe('project roles', () => {
   it('reads a member’s role in a project', () => {
@@ -63,6 +69,9 @@ describe('which modules a person can open (sidebar, router guard, layout)', () =
     expect(open([], {})).toEqual(['dashboard', 'settings'])
     // Managers and admins see every project, even before there is one.
     expect(open([PERMISSIONS.WORK_IN_ANY_PROJECT], {})).toContain('projects')
+    // ...and the modules with a view key, for their "no projects yet" pages.
+    expect(open([PERMISSIONS.WORK_IN_ANY_PROJECT], {})).toContain('qa')
+    expect(open(MEMBER, {})).not.toContain('qa')
   })
 
   it('keeps project modules while the workspace is still loading (the router waits for it)', () => {
@@ -72,6 +81,60 @@ describe('which modules a person can open (sidebar, router guard, layout)', () =
 
   it('lets anyone open a page that belongs to no module', () => {
     expect(canOpenModule(undefined, { permissions: [], permissionsByProject: {} })).toBe(true)
+  })
+
+  it('shows a module with a view key only where the person has it (role permission matrix)', () => {
+    const noQaInWeb = { 'p-web': QA_IN_WEB['p-web'].filter((key) => key !== 'qa.view') }
+    expect(open(MEMBER, noQaInWeb)).not.toContain('qa')
+    expect(open(MEMBER, noQaInWeb)).toContain('issues')
+    // QA in another project: the module shows, but only that project's pages open.
+    const qaInPay = { ...noQaInWeb, 'p-pay': ['projects.view', 'qa.view'] }
+    expect(open(MEMBER, qaInPay)).toContain('qa')
+    expect(canOpenModuleIn(getModule('qa'), qaInPay, { id: 'p-pay' })).toBe(true)
+    expect(canOpenModuleIn(getModule('qa'), qaInPay, { id: 'p-web' })).toBe(false)
+    expect(canOpenModuleIn(getModule('qa'), qaInPay, { id: 'p-fld' })).toBe(false) // not on it
+    expect(canOpenModuleIn(getModule('projects'), qaInPay, { id: 'p-web' })).toBe(true) // no view key
+  })
+
+  it('opens Team & roles for whoever may see the role permissions', () => {
+    expect(canOpenTeamPage([PERMISSIONS.VIEW_PERMISSIONS], {})).toBe(true)
+    expect(canOpenTeamPage(MEMBER, {})).toBe(false)
+  })
+})
+
+describe('previews with a configured role permission matrix', () => {
+  const edited = (change) => {
+    const grants = structuredClone(DEFAULT_GRANTS)
+    change(grants)
+    return grants
+  }
+
+  it('a module turned off takes its actions with it', () => {
+    const grants = edited((g) => {
+      g.inProjects.member = g.inProjects.member.filter((key) => key !== 'qa.view')
+    })
+    const tester = projectPermissionsFor({ workspaceRole: 'member', isMember: true, projectRole: 'qa_engineer' }, grants)
+    expect(tester).not.toContain('qa.view')
+    expect(tester).not.toContain('qa.execute')
+    expect(tester).toContain('bugs.verify')
+  })
+
+  it('an admin without every project sees only their own', () => {
+    const grants = edited((g) => {
+      g.workspace.admin = g.workspace.admin.filter((key) => key !== 'projects.work_in_any')
+    })
+    expect(projectPermissionsFor({ workspaceRole: 'admin', isMember: false }, grants)).toEqual([])
+    expect(projectPermissionsFor({ workspaceRole: 'admin', isMember: true }, grants)).toContain('releases.deploy')
+  })
+
+  it('a viewer stays read-only until their role may work in their projects', () => {
+    const writes = edited((g) => g.inProjects.viewer.push('bugs.create'))
+    expect(projectPermissionsFor({ workspaceRole: 'viewer', isMember: true }, writes)).not.toContain('bugs.create')
+    const works = edited((g) => {
+      g.inProjects.viewer.push('bugs.create')
+      g.workspace.viewer.push('projects.work_in_own')
+    })
+    expect(projectPermissionsFor({ workspaceRole: 'viewer', isMember: true }, works)).toContain('bugs.create')
   })
 })
 
@@ -115,8 +178,21 @@ describe('project permissions (from the API)', () => {
   })
 
   it('explains read-only access by workspace role', () => {
-    expect(readOnlyReason([])).toBe('Your role (viewer) can see your projects but not make changes.')
+    expect(readOnlyReason([])).toBe('Your workspace role can see your projects but not make changes.')
     expect(readOnlyReason([PERMISSIONS.WORK_IN_OWN_PROJECTS])).toBe('Only members of this project can make changes here.')
+  })
+})
+
+describe('who can be given work (pickers)', () => {
+  it('follows canWork from the API (the role permission matrix)', () => {
+    expect(canBeGivenWork({ role: 'member', canWork: true })).toBe(true)
+    expect(canBeGivenWork({ role: 'member', canWork: false })).toBe(false) // member role made read-only
+    expect(canBeGivenWork({ role: 'viewer', canWork: true })).toBe(true) // viewer role given work
+  })
+
+  it('falls back to the default rule without it: everyone but viewers', () => {
+    expect(canBeGivenWork({ role: 'member' })).toBe(true)
+    expect(canBeGivenWork({ role: 'viewer' })).toBe(false)
   })
 })
 

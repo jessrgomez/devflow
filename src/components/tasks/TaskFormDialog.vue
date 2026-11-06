@@ -14,7 +14,7 @@ import { TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '@/constants/taskMeta
 import { useAuthStore } from '@/stores/authStore.js'
 import { usePermissions } from '@/composables/usePermissions.js'
 import { NEW_TASK_STATUSES } from '@/utils/taskWorkflow.js'
-import { allowedAssignees, isAssigneeLocked } from '@/utils/permissions.js'
+import { allowedAssignees, canBeGivenWork, isAssigneeLocked } from '@/utils/permissions.js'
 import {
   STORY_POINT_OPTIONS,
   TASK_DESCRIPTION_MAX,
@@ -108,7 +108,7 @@ const memberAssigneeOptions = computed(() => {
   if (currentAssigneeId && !ids.includes(currentAssigneeId)) ids.push(currentAssigneeId)
   return ids
     .map((id) => props.usersById[id])
-    .filter((user) => user && ((!user.removed && user.active !== false && user.role !== 'viewer') || user.id === currentAssigneeId))
+    .filter((user) => user && ((!user.removed && user.active !== false && canBeGivenWork(user)) || user.id === currentAssigneeId))
     .map((user) => {
       let label = user.name
       if (user.removed) label = `${user.name} (removed)`
@@ -177,6 +177,12 @@ watch(
     if (!memberIds.value.includes(form.assigneeId)) form.assigneeId = ''
   },
 )
+
+// A new bug needs bugs.create in the chosen project (the role permissions may not give it there).
+const canReportBugs = computed(() => perms.canIn(PROJECT_PERMISSIONS.CREATE_BUGS))
+watch(canReportBugs, (allowed) => {
+  if (!allowed && !isEdit.value && form.type === 'bug') form.type = 'task'
+})
 
 // Choosing Bug for a new task puts it in To do (Open).
 watch(
@@ -326,7 +332,7 @@ async function cancel() {
                   v-for="type in TASK_TYPES"
                   :key="type.key"
                   :value="type.key"
-                  :disabled="isEdit && !isSavedBug && type.key === 'bug'"
+                  :disabled="type.key === 'bug' && (isEdit ? !isSavedBug : !canReportBugs)"
                 >
                   {{ type.label }}
                 </option>

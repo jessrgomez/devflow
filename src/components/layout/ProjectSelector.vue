@@ -3,6 +3,9 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import { useDismissable } from '@/composables/useDismissable.js'
+import { getModule } from '@/constants/modules.js'
+import { useAuthStore } from '@/stores/authStore.js'
+import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 
 // Pages whose URL contains the project key (/projects/WEB, /qa/WEB, /chat/WEB/...),
@@ -10,6 +13,8 @@ import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 const PROJECT_ROUTES = { 'project-board': 'project-board', qa: 'qa', chat: 'chat', 'chat-ticket': 'chat' }
 
 const workspace = useWorkspaceStore()
+const auth = useAuthStore()
+const toast = useToastStore()
 const route = useRoute()
 const router = useRouter()
 
@@ -26,10 +31,16 @@ function chooseProject(projectId) {
   isOpen.value = false
   triggerRef.value?.focus()
 
-  // On a project's board, QA Center or chat, switching project shows that project's page.
+  // On a project's board, QA Center or chat, switching project shows that project's page; where
+  // the role permissions don't give you that module, the dashboard instead of an Access denied page.
   const targetRoute = PROJECT_ROUTES[route.name]
   const projectKey = workspace.projectsById[projectId]?.key
-  if (targetRoute) {
+  const module = getModule(route.meta.module)
+  if ((targetRoute || route.name === 'issues') && module?.view && !auth.canOpenModuleIn(module, projectId)) {
+    const name = workspace.projectsById[projectId]?.name ?? 'that project'
+    toast.info(`Your role can’t open ${route.meta.title ?? 'this page'} in ${name}, so here’s the dashboard.`)
+    router.push({ name: 'dashboard' })
+  } else if (targetRoute) {
     if (projectKey) router.push({ name: targetRoute, params: { projectKey } })
   } else if (route.name === 'issues' && projectKey) {
     // Issues & Bugs keeps the project in the query (it can also show all projects).

@@ -6,13 +6,16 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * What someone may do inside one project. Calculated by {@link ProjectPermissions}; checked by
- * {@link AccessPolicy}. The values are sent to the frontend (GET /api/projects/permissions) so it
- * can offer the same.
+ * What someone may do inside one project. Calculated by {@link ProjectPermissions} from the
+ * role permissions admins configure (RoleGrants); checked by {@link AccessPolicy}. The values are
+ * sent to the frontend (GET /api/projects/permissions) so it can offer the same.
  *
- * Only features that exist have a key. Seeing a project means seeing every module of it (its
- * board, bugs, tests, chat and releases), so there is one view key, projects.view, rather than
- * tasks.view, bugs.view, qa.view, chat.view and releases.view.
+ * Only features that exist have a key (there is no delete key: nothing can be deleted yet).
+ *
+ * Seeing the project (projects.view) means seeing its board and tasks, the core every module
+ * builds on. The other modules have a view key of their own (bugs.view, qa.view, chat.view,
+ * releases.view): without it the module is hidden and its data refused, and the module's actions
+ * don't apply either (see {@link #requiredView()}).
  *
  * Documented for later, not implemented:
  *   releases.approve_technical, releases.approve_qa, releases.approve_business (release approvals)
@@ -20,7 +23,7 @@ import java.util.Set;
 public enum ProjectPermission {
 
     // ---------- Projects ----------
-    /** See the project and everything in it (boards, bugs, tests, chat, releases, search results). */
+    /** See the project, its board and tasks (and be told about it in search and live updates). */
     VIEW("projects.view", "See the project"),
     /** Change the project's name, description and color. */
     UPDATE_PROJECT("projects.update", "Edit the project"),
@@ -40,6 +43,8 @@ public enum ProjectPermission {
     REVIEW_TASKS("tasks.review", "Review tasks"),
 
     // ---------- Bugs ----------
+    /** See Issues & Bugs: the bug list and pages, attachments, and bugs on the board and in search. */
+    VIEW_BUGS("bugs.view", "See Issues & Bugs"),
     /** Report bugs. */
     CREATE_BUGS("bugs.create", "Report bugs"),
     /** Edit bugs, add attachments and send failed fixes back. */
@@ -56,6 +61,8 @@ public enum ProjectPermission {
     REOPEN_BUGS("bugs.reopen", "Reopen bugs"),
 
     // ---------- QA ----------
+    /** See the QA Center: test cases, results and their evidence. */
+    VIEW_QA("qa.view", "See the QA Center"),
     /** Write and edit test cases. */
     CREATE_TESTS("qa.create", "Write test cases"),
     /** Record test results (and hand failures over as bugs). */
@@ -64,12 +71,16 @@ public enum ProjectPermission {
     VERIFY_TASKS("qa.verify", "Pass QA on tasks"),
 
     // ---------- Chat ----------
+    /** See Team Chat: the project's channels, ticket discussions and their history. */
+    VIEW_CHAT("chat.view", "See Team Chat"),
     /** Post in the project's channels and ticket discussions. */
     CHAT("chat.send", "Post messages"),
     /** Add channels and change who is in a private channel (anyone can leave one). */
     MANAGE_CHANNELS("chat.manage_channels", "Manage channels"),
 
     // ---------- Releases ----------
+    /** See Releases: releases, deployments and the Git links of tasks. */
+    VIEW_RELEASES("releases.view", "See Releases"),
     /** Plan releases: create them and change their version, name, notes and date. */
     MANAGE_RELEASES("releases.manage", "Plan releases"),
     /** Record deployments of a release. */
@@ -90,6 +101,31 @@ public enum ProjectPermission {
     /** For messages: "Assign tasks". */
     public String label() {
         return label;
+    }
+
+    /**
+     * The module view key this action needs as well: no reporting a bug without seeing Issues &
+     * Bugs, no posting without seeing Team Chat. Null for the project's own and the tasks' keys
+     * (projects.view covers them) and for passing QA on a task, a step on the board.
+     */
+    public ProjectPermission requiredView() {
+        return switch (this) {
+            case CREATE_BUGS, UPDATE_BUGS, ASSIGN_BUGS, TRIAGE_BUGS, VERIFY_BUGS, CLOSE_BUGS, REOPEN_BUGS -> VIEW_BUGS;
+            case CREATE_TESTS, RUN_QA -> VIEW_QA;
+            case CHAT, MANAGE_CHANNELS -> VIEW_CHAT;
+            case MANAGE_RELEASES, DEPLOY -> VIEW_RELEASES;
+            default -> null;
+        };
+    }
+
+    /** A module's view key (bugs.view...), not projects.view. */
+    public boolean isModuleView() {
+        return this == VIEW_BUGS || this == VIEW_QA || this == VIEW_CHAT || this == VIEW_RELEASES;
+    }
+
+    /** Seeing something: projects.view or a module's view key. */
+    public boolean isView() {
+        return this == VIEW || isModuleView();
     }
 
     /**

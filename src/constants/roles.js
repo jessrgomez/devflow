@@ -1,7 +1,8 @@
 /*
- * Workspace roles and permissions. The API decides who may do what
- * (backend: auth/Role.java, auth/AccessPolicy.java); these mirror it so the UI
- * can show the right buttons and explain why something isn't available.
+ * Workspace roles and permissions. The API decides who may do what (backend: auth/Role.java,
+ * auth/RoleGrants.java, auth/AccessPolicy.java); admins configure what each role gives (Team &
+ * roles, Permissions). These mirror the keys so the UI can show the right buttons and explain why
+ * something isn't available.
  */
 
 /** Workspace permission strings sent by GET /api/auth/session (backend: auth/Permission.java). */
@@ -16,6 +17,8 @@ export const PERMISSIONS = {
   REMOVE_USERS: 'users.remove',
   RESTORE_USERS: 'users.restore',
   MANAGE_SYSTEM_SETTINGS: 'settings.manage_system',
+  VIEW_PERMISSIONS: 'permissions.view',
+  MANAGE_PERMISSIONS: 'permissions.manage',
 }
 
 /**
@@ -39,6 +42,10 @@ export const PROJECT_PERMISSIONS = {
   VERIFY_BUGS: 'bugs.verify',
   CLOSE_BUGS: 'bugs.close',
   REOPEN_BUGS: 'bugs.reopen',
+  VIEW_BUGS: 'bugs.view',
+  VIEW_QA: 'qa.view',
+  VIEW_CHAT: 'chat.view',
+  VIEW_RELEASES: 'releases.view',
   CREATE_TESTS: 'qa.create',
   RUN_QA: 'qa.execute',
   VERIFY_TASKS: 'qa.verify',
@@ -47,6 +54,29 @@ export const PROJECT_PERMISSIONS = {
   MANAGE_RELEASES: 'releases.manage',
   DEPLOY: 'releases.deploy',
 }
+
+/**
+ * The view key each module's actions need as well (backend: ProjectPermission#requiredView):
+ * without seeing Issues & Bugs nobody reports a bug, without seeing Team Chat nobody posts.
+ */
+export const REQUIRED_VIEW = {
+  'bugs.create': 'bugs.view',
+  'bugs.update': 'bugs.view',
+  'bugs.assign': 'bugs.view',
+  'bugs.triage': 'bugs.view',
+  'bugs.verify': 'bugs.view',
+  'bugs.close': 'bugs.view',
+  'bugs.reopen': 'bugs.view',
+  'qa.create': 'qa.view',
+  'qa.execute': 'qa.view',
+  'chat.send': 'chat.view',
+  'chat.manage_channels': 'chat.view',
+  'releases.manage': 'releases.view',
+  'releases.deploy': 'releases.view',
+}
+
+/** Seeing something: the project, or one of its modules. */
+export const VIEW_KEYS = ['projects.view', 'bugs.view', 'qa.view', 'chat.view', 'releases.view']
 
 /**
  * The project permissions a restriction can take away (all but seeing the project), grouped as
@@ -73,6 +103,7 @@ export const RESTRICTABLE_PERMISSIONS = [
   {
     group: 'Bugs',
     items: [
+      { key: 'bugs.view', label: 'See Issues & Bugs' },
       { key: 'bugs.create', label: 'Report bugs' },
       { key: 'bugs.update', label: 'Edit bugs' },
       { key: 'bugs.assign', label: 'Assign bugs' },
@@ -85,6 +116,7 @@ export const RESTRICTABLE_PERMISSIONS = [
   {
     group: 'QA',
     items: [
+      { key: 'qa.view', label: 'See the QA Center' },
       { key: 'qa.create', label: 'Write test cases' },
       { key: 'qa.execute', label: 'Run tests' },
       { key: 'qa.verify', label: 'Pass QA on tasks' },
@@ -93,6 +125,7 @@ export const RESTRICTABLE_PERMISSIONS = [
   {
     group: 'Chat',
     items: [
+      { key: 'chat.view', label: 'See Team Chat' },
       { key: 'chat.send', label: 'Post messages' },
       { key: 'chat.manage_channels', label: 'Manage channels' },
     ],
@@ -100,14 +133,69 @@ export const RESTRICTABLE_PERMISSIONS = [
   {
     group: 'Releases',
     items: [
+      { key: 'releases.view', label: 'See Releases' },
       { key: 'releases.manage', label: 'Plan releases' },
       { key: 'releases.deploy', label: 'Record deployments' },
     ],
   },
 ]
 
+/**
+ * The workspace permissions, grouped as the permission matrix shows them (Team & roles,
+ * Permissions). Labels say what each lets the role do.
+ */
+export const WORKSPACE_PERMISSION_GROUPS = [
+  {
+    group: 'Projects',
+    items: [
+      { key: 'projects.work_in_own', label: 'Work in their projects', hint: 'Off: read-only, like a viewer' },
+      { key: 'projects.work_in_any', label: 'See and work in every project', hint: 'Not only the ones they’re on' },
+      { key: 'projects.create', label: 'Create projects' },
+      { key: 'projects.manage', label: 'Oversee Project Managers', hint: 'Add, change or remove a Project Manager; restrict a Project Manager, manager or admin' },
+    ],
+  },
+  {
+    group: 'Team & roles',
+    items: [
+      { key: 'users.view', label: 'See every account' },
+      { key: 'users.manage', label: 'Add people, change roles, reset passwords' },
+      { key: 'users.deactivate', label: 'Deactivate and reactivate accounts' },
+      { key: 'users.remove', label: 'Remove accounts' },
+      { key: 'users.restore', label: 'Restore removed accounts' },
+    ],
+  },
+  {
+    group: 'Settings',
+    items: [{ key: 'settings.manage_system', label: 'Change the workspace settings' }],
+  },
+  {
+    group: 'Permissions',
+    items: [
+      { key: 'permissions.view', label: 'See the role permissions' },
+      { key: 'permissions.manage', label: 'Change the role permissions' },
+    ],
+  },
+]
+
+/**
+ * The project permissions, grouped by module as the permission matrix shows them: seeing the
+ * project (its board and tasks) comes with being on it; the rest is configurable.
+ */
+export const PROJECT_PERMISSION_GROUPS = [
+  {
+    group: 'Project',
+    items: [
+      { key: 'projects.view', label: 'See the project, its board and tasks' },
+      { key: 'projects.update', label: 'Edit the project' },
+      { key: 'settings.manage_project', label: 'Edit project settings' },
+      { key: 'projects.manage_members', label: 'Manage members' },
+    ],
+  },
+  ...RESTRICTABLE_PERMISSIONS.filter((group) => group.group !== 'Project'),
+]
+
 export function getPermissionLabel(key) {
-  for (const group of RESTRICTABLE_PERMISSIONS) {
+  for (const group of [...PROJECT_PERMISSION_GROUPS, ...WORKSPACE_PERMISSION_GROUPS]) {
     const item = group.items.find((entry) => entry.key === key)
     if (item) return item.label
   }
@@ -144,7 +232,7 @@ export const ROLES = [
 
 /**
  * What someone does in one project (backend: project/ProjectRole.java). A person can have a
- * different one in each project. It sits beside the workspace role above and never lifts it:
+ * different one in each project. It adds to the workspace role above where they work: by default
  * a viewer stays read-only whatever their project role.
  */
 export const PROJECT_ROLES = [

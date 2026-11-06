@@ -180,7 +180,11 @@ class EndpointSecurityIT extends ApiIntegrationTest {
             e("GET", "/api/admin/settings", "/api/admin/settings", null, Scope.ADMIN),
             e("PATCH", "/api/admin/settings", "/api/admin/settings", "{\"workspaceName\": \"Taken over\"}",
                     Scope.ADMIN),
-            e("GET", "/api/users", "/api/users", null, Scope.PERSONAL));
+            e("GET", "/api/users", "/api/users", null, Scope.PERSONAL),
+            // Read by admins and by whoever manages some project's members (PermissionMatrixIT checks who).
+            e("GET", "/api/admin/permissions", "/api/admin/permissions", null, Scope.PERSONAL),
+            e("PUT", "/api/admin/permissions", "/api/admin/permissions",
+                    "{\"workspace\": {}, \"inProjects\": {}, \"projectRoles\": {}}", Scope.ADMIN));
 
     @Autowired
     @Qualifier("requestMappingHandlerMapping")

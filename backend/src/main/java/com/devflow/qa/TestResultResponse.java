@@ -13,6 +13,12 @@ public record TestResultResponse(String id, String testCaseId, String projectId,
     public record EvidenceResponse(String id, String type, String name, String url, String contentType, Long size) {
     }
 
+    /** The result without which bug it was handed to (for someone who can't see Issues & Bugs). */
+    TestResultResponse withoutBug() {
+        return bugTaskId == null ? this : new TestResultResponse(id, testCaseId, projectId, status, notes, evidence,
+                null, retestOfResultId, executedById, executedAt);
+    }
+
     static TestResultResponse from(TestResult result, List<EvidenceResponse> evidence) {
         return new TestResultResponse(result.getId(), result.getTestCaseId(), result.getProjectId(),
                 result.getStatus(), result.getNotes(), evidence, result.getBugTaskId(), result.getRetestOfResultId(),

@@ -8,6 +8,7 @@ import com.devflow.auth.Role;
 import com.devflow.common.ConflictException;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.FieldErrors;
+import com.devflow.common.ForbiddenException;
 import com.devflow.common.Ids;
 import com.devflow.common.Like;
 import com.devflow.common.NotFoundException;
@@ -104,9 +105,23 @@ public class AccountService {
                 users.countByStatus(pattern, roleFilter));
     }
 
+    /**
+     * Admin accounts are the admins' own: making someone an admin, or changing, deactivating,
+     * resetting, removing or restoring an admin, takes permissions.manage (only the admin role can
+     * have it, see RoleGrants). Otherwise a role given users.manage in the permission matrix could
+     * make itself an admin, or take over an admin's account, and so the permissions.
+     */
+    private void requireMayHandleAdmins(User target, Role newRole) {
+        boolean touchesAdmin = newRole == Role.ADMIN || (target != null && target.getRole() == Role.ADMIN);
+        if (touchesAdmin && !access.can(Permission.MANAGE_PERMISSIONS)) {
+            throw new ForbiddenException("Only admins can add, change or reset an admin account.");
+        }
+    }
+
     @Transactional
     public AccountResponse create(AccountRequests.Create request) {
         access.requireManageUsers();
+        requireMayHandleAdmins(null, Role.fromValue(request.role()).orElse(null));
         String name = Text.trim(request.name());
         String email = Text.trim(request.email()).toLowerCase(Locale.ROOT);
         String title = Text.trim(request.title());
@@ -156,6 +171,7 @@ public class AccountService {
         requireNotRemoved(user);
         Role role = Role.fromValue(changes.string("role", user.getRole().value())).orElse(null);
         boolean active = changes.bool("active", user.isActive());
+        requireMayHandleAdmins(user, role);
 
         FieldErrors errors = new FieldErrors();
         if (role == null) {
@@ -220,6 +236,7 @@ public class AccountService {
         access.requireManageUsers();
         User user = require(userId);
         requireNotRemoved(user);
+        requireMayHandleAdmins(user, null);
         String password = Objects.requireNonNullElse(request.password(), "");
         FieldErrors errors = new FieldErrors();
         PasswordRules.check(errors, "password", password, user.getEmail());
@@ -237,6 +254,7 @@ public class AccountService {
     public AccountResponse remove(String userId) {
         access.requireWorkspace(Permission.REMOVE_USERS, "Only admins can remove accounts.");
         User user = require(userId);
+        requireMayHandleAdmins(user, null);
         Instant now = time.now();
         if (user.getId().equals(currentUser.id())) {
             throw new ConflictException("You can't remove your own account.");
@@ -268,6 +286,7 @@ public class AccountService {
     public AccountResponse restore(String userId) {
         access.requireWorkspace(Permission.RESTORE_USERS, "Only admins can restore accounts.");
         User user = require(userId);
+        requireMayHandleAdmins(user, null);
         if (!user.isRemoved()) {
             throw new ConflictException(user.getName() + " isn't removed.");
         }

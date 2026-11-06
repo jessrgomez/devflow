@@ -103,7 +103,9 @@ class ProjectAccessIT extends ApiIntegrationTest {
     void theApiTellsEachPersonTheirPermissionsPerProject() throws Exception {
         actAs(VIEWER);
         getJson("/api/projects/permissions")
-                .andExpect(jsonPath("$.p-web", contains("projects.view")))
+                // Seeing the project and, by default, each of its modules: nothing else.
+                .andExpect(jsonPath("$.p-web", containsInAnyOrder("projects.view", "bugs.view",
+                        "qa.view", "chat.view", "releases.view")))
                 .andExpect(jsonPath("$.p-pay").doesNotExist());
         actAs(ADMIN); // Tech Lead of Customer Portal; on no project role in Field Service
         getJson("/api/projects/permissions")

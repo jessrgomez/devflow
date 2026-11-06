@@ -99,16 +99,22 @@ public class TaskService {
 
     @Transactional(readOnly = true)
     public List<TaskResponse> listForProject(String projectId) {
-        projects.requireVisible(projectId);
-        return tasks.findByProjectIdOrderByNumberAsc(projectId).stream().map(TaskResponse::from).toList();
+        Project project = projects.requireVisible(projectId);
+        boolean seesBugs = access.has(project, ProjectPermission.VIEW_BUGS);
+        return tasks.findByProjectIdOrderByNumberAsc(projectId).stream()
+                .filter(task -> seesBugs || !TaskMeta.BUG.equals(task.getType())) // bugs: Issues & Bugs' to show
+                .map(TaskResponse::from)
+                .toList();
     }
 
     /** Tasks assigned to this user in the projects the signed-in user can see, most recently updated first. */
     @Transactional(readOnly = true)
     public List<TaskResponse> listAssignedTo(String userId) {
         Set<String> visible = Set.copyOf(projects.visibleProjectIds());
+        Set<String> bugsVisible = Set.copyOf(projects.visibleProjectIds(ProjectPermission.VIEW_BUGS));
         return tasks.findByAssigneeIdOrderByUpdatedAtDesc(userId).stream()
                 .filter(task -> visible.contains(task.getProjectId()))
+                .filter(task -> !TaskMeta.BUG.equals(task.getType()) || bugsVisible.contains(task.getProjectId()))
                 .map(TaskResponse::from)
                 .toList();
     }
@@ -334,7 +340,7 @@ public class TaskService {
             throw ValidationException.of("assigneeId", assignee.getName()
                     + "’s account is deactivated, so they can’t take new work. Choose someone else.");
         }
-        if (!com.devflow.auth.ProjectPermissions.works(assignee.getRole(), true)) {
+        if (!access.roleWorks(assignee.getRole())) {
             throw ValidationException.of("assigneeId", assignee.getName() + "’s workspace role (" + assignee.getRole().value()
                     + ") is read-only, so they can’t take work. Choose someone else.");
         }

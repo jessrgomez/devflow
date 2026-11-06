@@ -56,7 +56,9 @@ const bugKey = computed(() => String(route.params.bugKey ?? '').toUpperCase())
 // ---------- Data ----------
 const { data: bug, status, error, reload, refresh, refreshSoon } = useAsyncData(bugKey, fetchBug)
 const history = useAsyncData(bugKey, fetchBugHistory)
-const qaRuns = useAsyncData(() => bug.value?.id ?? null, fetchBugTestResults)
+// The QA Center's runs of this fix: only for those who can see the QA Center in this project.
+const seesQa = computed(() => Boolean(bug.value) && auth.canIn(bug.value.projectId, 'qa.view'))
+const qaRuns = useAsyncData(() => (seesQa.value ? bug.value.id : null), fetchBugTestResults)
 
 const isLoading = computed(() => status.value === 'idle' || status.value === 'loading')
 // A bug in a project you're not on reads as not found, like every other page of such a project.
@@ -322,7 +324,7 @@ const qaEvidence = computed(() =>
             </p>
           </BasePanel>
 
-          <BasePanel title="Comments">
+          <BasePanel v-if="auth.canIn(bug.projectId, 'chat.view')" title="Comments">
             <BugComments
               :bug="bug"
               :project-key="project?.key ?? ''"
@@ -420,7 +422,7 @@ const qaEvidence = computed(() =>
             </dl>
           </BasePanel>
 
-          <BasePanel title="QA verification">
+          <BasePanel v-if="seesQa" title="QA verification">
             <BugQaResults
               :runs="qaRuns.data.value ?? []"
               :users-by-id="workspace.usersById"

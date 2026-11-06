@@ -143,9 +143,9 @@ public class BugService {
         if (scope == null) {
             errors.add("projectId", "Choose a project, or all projects.");
         } else if (ALL_PROJECTS.equals(scope)) {
-            projectIds = projects.visibleProjectIds(); // "all" means every project you can see
+            projectIds = projects.visibleProjectIds(ProjectPermission.VIEW_BUGS); // every project whose bugs you can see
         } else {
-            projectIds = List.of(projects.requireVisible(scope).getId());
+            projectIds = List.of(projects.requireVisible(scope, ProjectPermission.VIEW_BUGS).getId());
         }
         String search = Text.trimToNull(text);
         if (search != null && search.length() > SEARCH_TEXT_MAX) {
@@ -188,7 +188,7 @@ public class BugService {
     public AttachmentDownload download(String attachmentId) {
         BugAttachment attachment = attachments.findById(attachmentId)
                 .orElseThrow(() -> new NotFoundException("This file no longer exists."));
-        tasks.requireVisible(attachment.getTaskId());
+        projects.requireVisible(tasks.requireVisible(attachment.getTaskId()).getProjectId(), ProjectPermission.VIEW_BUGS);
         BugAttachmentFile file = attachmentFiles.findById(attachmentId)
                 .orElseThrow(() -> new NotFoundException("This file no longer exists."));
         return new AttachmentDownload(attachment.getName(), attachment.getContentType(), file.getContent());
@@ -200,6 +200,7 @@ public class BugService {
     public BugResponse create(String projectId, BugRequest request) {
         Project project = projects.require(projectId);
         access.requireWorkIn(project);
+        access.require(project, ProjectPermission.CREATE_BUGS, "Your roles in this project can’t report bugs.");
         BugValidator.Values values = BugValidator.Values.of(request);
         FieldErrors errors = BugValidator.validate(values, null, project.getMemberIds(), null);
         checkRelatedTask(errors, values.relatedTaskId(), project.getId(), null, null);
@@ -448,7 +449,7 @@ public class BugService {
         String normalized = Text.trim(key).toUpperCase(Locale.ROOT);
         Task task = details.findBugTask(normalized)
                 .orElseThrow(() -> new NotFoundException("Bug " + normalized + " was not found."));
-        projects.requireVisible(task.getProjectId());
+        projects.requireVisible(task.getProjectId(), ProjectPermission.VIEW_BUGS);
         return task;
     }
 

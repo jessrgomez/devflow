@@ -19,10 +19,11 @@ public interface TaskRepository extends JpaRepository<Task, String> {
     @Query("select coalesce(max(t.number), 0) from Task t where t.projectId = :projectId")
     int findMaxNumber(String projectId);
 
-    /** Per project: all tasks, open tasks, open bugs. Projects without tasks have no row. */
+    /** Per project: all tasks, open tasks, all bugs, open bugs. Projects without tasks have no row. */
     @Query("""
             select new com.devflow.task.TaskCounts(t.projectId, count(t),
                 sum(case when t.status <> 'done' then 1 else 0 end),
+                sum(case when t.type = 'bug' then 1 else 0 end),
                 sum(case when t.status <> 'done' and t.type = 'bug' then 1 else 0 end))
             from Task t group by t.projectId""")
     List<TaskCounts> countByProject();

@@ -2,10 +2,15 @@ package com.devflow.notification;
 
 import com.devflow.auth.ProjectPermission;
 import com.devflow.auth.ProjectPermissions;
+import com.devflow.auth.RoleGrantsStore;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.Ids;
 import com.devflow.common.TimeSource;
 import com.devflow.live.LiveUpdates;
+import com.devflow.project.Project;
+import com.devflow.task.Task;
+import com.devflow.task.TaskMeta;
+import com.devflow.task.TaskRepository;
 import com.devflow.project.ProjectRepository;
 import com.devflow.project.ProjectService;
 import com.devflow.user.User;
@@ -34,11 +39,16 @@ public class NotificationService {
     private final ProjectRepository projects;
     private final ProjectService projectService;
     private final com.devflow.settings.NotificationPreferencesRepository preferences;
+    private final RoleGrantsStore grants;
+    private final TaskRepository tasks;
 
     public NotificationService(NotificationRepository notifications, UserRepository users, CurrentUser currentUser,
             TimeSource time, LiveUpdates live, ProjectRepository projects, ProjectService projectService,
-            com.devflow.settings.NotificationPreferencesRepository preferences) {
+            com.devflow.settings.NotificationPreferencesRepository preferences, RoleGrantsStore grants,
+            TaskRepository tasks) {
         this.preferences = preferences;
+        this.grants = grants;
+        this.tasks = tasks;
         this.notifications = notifications;
         this.users = users;
         this.currentUser = currentUser;
@@ -55,7 +65,7 @@ public class NotificationService {
      */
     public boolean notify(String recipientId, String type, String projectId, String message, String target,
             String excerpt, NotificationSubject subject) {
-        if (recipientId == null || recipientId.equals(currentUser.id()) || !canSee(recipientId, projectId)) {
+        if (recipientId == null || recipientId.equals(currentUser.id()) || !canSee(recipientId, projectId, type, target)) {
             return false;
         }
         // Settings > Notifications: they turned this kind off.
@@ -69,11 +79,40 @@ public class NotificationService {
         return true;
     }
 
-    /** Someone off the project (and not an admin or manager) isn't told about it: see ProjectPermissions. */
-    private boolean canSee(String userId, String projectId) {
+    /**
+     * The module a notification of this type is about, as its view key: mentions and discussion
+     * replies belong to Team Chat, bug updates to Issues & Bugs, failed tests to the QA Center,
+     * deployments to Releases, the rest to the project itself.
+     */
+    static ProjectPermission viewFor(String type) {
+        return switch (type) {
+            case "mention", "discussion" -> ProjectPermission.VIEW_CHAT;
+            case "bug_status" -> ProjectPermission.VIEW_BUGS;
+            case "test_failed" -> ProjectPermission.VIEW_QA;
+            case "deploy" -> ProjectPermission.VIEW_RELEASES;
+            default -> ProjectPermission.VIEW;
+        };
+    }
+
+    /**
+     * Someone who can't see the project (off it, not an admin), or the module it is about, isn't
+     * told about it: see ProjectPermissions.
+     */
+    private boolean canSee(String userId, String projectId, String type, String target) {
         User recipient = users.findById(userId).orElse(null);
-        return recipient != null && ProjectPermissions.of(recipient.getRole(),
-                projects.findMemberIds(projectId).contains(userId), null).contains(ProjectPermission.VIEW);
+        Project project = projects.findById(projectId).orElse(null);
+        if (recipient == null || project == null) {
+            return false;
+        }
+        ProjectPermissions.Result access = ProjectPermissions.calculate(grants.current(), recipient.getRole(),
+                project.membershipOf(userId));
+        return access.has(viewFor(type)) && (!isAboutABug(target) || access.has(ProjectPermission.VIEW_BUGS));
+    }
+
+    /** The target is a bug's key (a bug's discussion, a mention there, a bug assigned). */
+    private boolean isAboutABug(String target) {
+        return target != null && !target.isEmpty() && tasks.findByKeyIn(List.of(target)).stream()
+                .anyMatch(task -> TaskMeta.BUG.equals(task.getType()));
     }
 
     /** Reading a conversation also reads your notifications about its messages. */
@@ -82,14 +121,26 @@ public class NotificationService {
     }
 
     /**
-     * The signed-in user's notifications, newest first, for the projects they can still see (after
-     * someone is taken off a project, its notifications stay stored but aren't shown).
+     * The signed-in user's notifications, newest first, for the projects and modules they can still
+     * see (after someone is taken off a project, or loses a module, its notifications stay stored
+     * but aren't shown).
      */
     @Transactional(readOnly = true)
     public List<NotificationResponse> listMine() {
-        Set<String> visible = Set.copyOf(projectService.visibleProjectIds());
-        List<Notification> mine = notifications.findByUserIdOrderByCreatedAtDesc(currentUser.id()).stream()
-                .filter(notification -> visible.contains(notification.getProjectId()))
+        Map<String, Set<ProjectPermission>> permissions = projectService.myPermissionSets();
+        List<Notification> visible = notifications.findByUserIdOrderByCreatedAtDesc(currentUser.id()).stream()
+                .filter(notification -> permissions.getOrDefault(notification.getProjectId(), Set.of())
+                        .contains(viewFor(notification.getType())))
+                .toList();
+        // About a bug: only with Issues & Bugs in its project.
+        Set<String> bugKeys = tasks.findByKeyIn(visible.stream().map(Notification::getTarget)
+                        .filter(Objects::nonNull).distinct().toList()).stream()
+                .filter(task -> TaskMeta.BUG.equals(task.getType()))
+                .map(Task::getKey)
+                .collect(java.util.stream.Collectors.toSet());
+        List<Notification> mine = visible.stream()
+                .filter(notification -> !bugKeys.contains(notification.getTarget()) || permissions
+                        .getOrDefault(notification.getProjectId(), Set.of()).contains(ProjectPermission.VIEW_BUGS))
                 .toList();
         Map<String, User> actors = users.findAllByIdAsMap(mine.stream().map(Notification::getActorId).toList());
         return mine.stream()
