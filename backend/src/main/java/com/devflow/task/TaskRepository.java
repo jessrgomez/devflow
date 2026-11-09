@@ -1,14 +1,26 @@
 package com.devflow.task;
 
 import java.util.Collection;
+import jakarta.persistence.LockModeType;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 
 public interface TaskRepository extends JpaRepository<Task, String> {
 
     List<Task> findByProjectIdOrderByNumberAsc(String projectId);
+
+    /**
+     * The task, locked until the transaction ends (SELECT ... FOR UPDATE), read as last saved rather than
+     * as the transaction's snapshot: two edits of the same task run one after the other, and the second
+     * one changes its fields on top of the first one's instead of writing back an outdated copy.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from Task t where t.id = :id")
+    Optional<Task> findByIdForUpdate(String id);
 
     List<Task> findByAssigneeIdOrderByUpdatedAtDesc(String assigneeId);
 

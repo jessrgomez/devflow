@@ -1,6 +1,7 @@
 package com.devflow.auth;
 
 import com.devflow.common.CurrentUser;
+import com.devflow.common.ErrorCodes;
 import com.devflow.common.ForbiddenException;
 import com.devflow.project.Project;
 import java.util.Set;
@@ -60,7 +61,7 @@ public class AccessPolicy {
         if (access.has(permission)) {
             return;
         }
-        throw new ForbiddenException(whyNot(project, access, permission, message));
+        throw whyNot(project, access, permission, message);
     }
 
     /** Ownership: has the permission, or owns the record and has {@code base} (see Result#hasOrOwns). */
@@ -70,22 +71,31 @@ public class AccessPolicy {
         if (access.hasOrOwns(permission, isOwner, base)) {
             return;
         }
-        throw new ForbiddenException(whyNot(project, access, isOwner && !access.has(base) ? base : permission,
-                message));
+        throw whyNot(project, access, isOwner && !access.has(base) ? base : permission, message);
     }
 
-    private String whyNot(Project project, ProjectPermissions.Result access, ProjectPermission permission,
-            String message) {
+    private ForbiddenException whyNot(Project project, ProjectPermissions.Result access,
+            ProjectPermission permission, String message) {
         if (!access.granted().contains(ProjectPermission.VIEW)) {
-            return NOT_A_MEMBER_MESSAGE;
+            return notAMember(NOT_A_MEMBER_MESSAGE);
         }
         if (!canWorkIn(project)) {
-            return currentUser.can(Permission.WORK_IN_OWN_PROJECTS) ? NOT_A_MEMBER_MESSAGE : VIEWER_MESSAGE;
+            return cantWork(NOT_A_MEMBER_MESSAGE);
         }
         if (access.granted().contains(permission) && access.isRestricted(permission)) {
-            return restrictedMessage(project, permission);
+            return new ForbiddenException(restrictedMessage(project, permission), ErrorCodes.RESTRICTED);
         }
-        return message;
+        return new ForbiddenException(message);
+    }
+
+    private static ForbiddenException notAMember(String message) {
+        return new ForbiddenException(message, ErrorCodes.NOT_MEMBER);
+    }
+
+    /** Can't change things in the project: not a member, or a read-only workspace role. */
+    private ForbiddenException cantWork(String notAMemberMessage) {
+        return currentUser.can(Permission.WORK_IN_OWN_PROJECTS) ? notAMember(notAMemberMessage)
+                : new ForbiddenException(VIEWER_MESSAGE, ErrorCodes.READ_ONLY);
     }
 
     /** "“Assign tasks” is turned off for you in Customer Portal. ..." */
@@ -108,7 +118,7 @@ public class AccessPolicy {
     /** Reading a project's data (tasks, bugs, tests, chat, releases...). */
     public void requireView(Project project) {
         if (!canView(project)) {
-            throw new ForbiddenException(NOT_A_MEMBER_MESSAGE);
+            throw notAMember(NOT_A_MEMBER_MESSAGE);
         }
     }
 
@@ -122,9 +132,10 @@ public class AccessPolicy {
         requireView(project);
         if (!has(project, view)) {
             ProjectPermissions.Result access = accessIn(project);
-            throw new ForbiddenException(access.isRestricted(view) ? restrictedMessage(project, view)
-                    : "Your role can’t see " + MODULE_NAMES.getOrDefault(view, "this") + " in " + project.getName()
-                            + ". Ask an admin if you need it.");
+            throw access.isRestricted(view)
+                    ? new ForbiddenException(restrictedMessage(project, view), ErrorCodes.RESTRICTED)
+                    : new ForbiddenException("Your role can’t see " + MODULE_NAMES.getOrDefault(view, "this") + " in "
+                            + project.getName() + ". Ask an admin if you need it.", ErrorCodes.MODULE_UNAVAILABLE);
         }
     }
 
@@ -151,8 +162,7 @@ public class AccessPolicy {
         if (canWorkIn(project)) {
             return;
         }
-        throw new ForbiddenException(currentUser.can(Permission.WORK_IN_OWN_PROJECTS) ? notAMemberMessage
-                : VIEWER_MESSAGE);
+        throw cantWork(notAMemberMessage);
     }
 
     // ---------- Projects and members ----------

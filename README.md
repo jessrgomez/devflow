@@ -53,6 +53,24 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
+## Android groundwork (offline-first, step 2)
+
+Backend groundwork for the coming Android app, which will change things offline and sync them later. The
+web app doesn't use any of it and works exactly as before. Details: `backend/README.md`, "Conventions".
+
+- **No more lost task edits.** Two people editing the same task at the same moment used to risk one change
+  overwriting the other. Edits of a task now apply one after the other, each on the latest version.
+- **Task versions.** Tasks have a `version` that goes up with every saved change. A client sending
+  `If-Match: "<version>"` gets **409** `version_conflict` (with the latest task) instead of overwriting a change
+  saved since it last looked.
+- **Safe retries.** A change sent with `Idempotency-Key` is applied once, however often the app retries it
+  after a lost connection; the retry gets the first answer back.
+- **Error codes.** Every error answer has a stable `code` (`not_member`, `read_only`, `restricted`,
+  `version_conflict`...) next to its message, so the app can tell why a change was refused.
+- **Database:** `V12__task_versions.sql` adds `tasks.version`; `V13__idempotency_keys.sql` adds one table.
+  Both only add. They run automatically when the backend starts, so deploying this build migrates that
+  environment's database.
+
 ## Role permissions (RBAC with module-level permissions)
 
 Admins configure what each role can see and do in **Team & roles → Permissions** (`/team?section=permissions`).

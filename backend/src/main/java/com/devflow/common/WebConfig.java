@@ -54,6 +54,8 @@ public class WebConfig implements WebMvcConfigurer {
         registry.addMapping("/api/**")
                 .allowedOrigins(properties.corsAllowedOrigins().toArray(String[]::new))
                 .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE")
+                // Any request header (If-Match, Idempotency-Key included); these answer headers are readable too.
+                .exposedHeaders(IdempotencyFilter.REPLAYED_HEADER, "Retry-After")
                 .allowCredentials(true);
     }
 }

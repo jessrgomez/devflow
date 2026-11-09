@@ -4,6 +4,7 @@ import com.devflow.activity.ActivityService;
 import com.devflow.auth.AccessPolicy;
 import com.devflow.auth.ProjectPermission;
 import com.devflow.activity.Activity;
+import com.devflow.common.ConflictException;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.ForbiddenException;
 import com.devflow.common.Ids;
@@ -150,7 +151,7 @@ public class TaskService {
         Task task = new Task(Ids.newId("t"), projectId, number, project.getKey() + "-" + number, currentUser.id(),
                 time.now());
         task.apply(values, task.getCreatedAt());
-        tasks.save(task);
+        tasks.saveAndFlush(task); // gives it version 0
         events.publishEvent(new TaskCreated(task));
 
         activity.record(projectId, "created", "created", task.getKey(), "“" + task.getTitle() + "”");
@@ -159,16 +160,31 @@ public class TaskService {
         return task;
     }
 
+    @Transactional
+    public TaskResponse update(String taskId, PatchBody changes) {
+        return update(taskId, changes, null);
+    }
+
     /**
      * Changes any subset of the create fields, plus releaseId (the release the task
      * ships in, or null). Fields left out of the body keep their value.
+     *
+     * The task is locked while it changes, so edits made at the same moment apply one after the
+     * other, each to the latest fields. With {@code expectedVersion} (If-Match: the version the
+     * client edited), the change is refused with 409 when the task has been saved since.
      */
     @Transactional
-    public TaskResponse update(String taskId, PatchBody changes) {
-        Task task = require(taskId);
+    public TaskResponse update(String taskId, PatchBody changes, Long expectedVersion) {
+        Task task = tasks.findByIdForUpdate(taskId)
+                .orElseThrow(() -> new NotFoundException("This task no longer exists."));
         Project project = projects.require(task.getProjectId());
         access.requireWorkIn(project);
         requireUpdate(project, task.getType());
+        if (expectedVersion != null && !expectedVersion.equals(task.getVersion())) {
+            throw ConflictException.outdated(task.getKey() + " was changed by someone else after you opened it, so "
+                    + "your changes weren’t saved. Check the latest version, then make your change again.",
+                    TaskResponse.from(task));
+        }
         TaskValidator.Values current = TaskValidator.Values.of(task);
         TaskValidator.Values values = new TaskValidator.Values(
                 Text.trim(changes.string("title", current.title())),
@@ -205,6 +221,7 @@ public class TaskService {
     @Transactional
     public Task moveBug(Task task, String status) {
         task.apply(withStatus(TaskValidator.Values.of(task), status), time.now());
+        tasks.flush(); // the new version, for the live update
         live.taskSaved(TaskResponse.from(task));
         return task;
     }
@@ -234,6 +251,7 @@ public class TaskService {
         if (assigneeChanged) {
             notifyAssignee(task);
         }
+        tasks.flush(); // the new version, for the answer and the live update
         live.taskSaved(TaskResponse.from(task));
         return task;
     }
