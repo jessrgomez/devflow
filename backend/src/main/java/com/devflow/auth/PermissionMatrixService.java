@@ -3,6 +3,7 @@ package com.devflow.auth;
 import com.devflow.audit.AuditService;
 import com.devflow.common.ConflictException;
 import com.devflow.common.CurrentUser;
+import com.devflow.common.ErrorCodes;
 import com.devflow.common.ForbiddenException;
 import com.devflow.common.ValidationException;
 import com.devflow.live.LiveUpdates;
@@ -95,7 +96,8 @@ public class PermissionMatrixService {
         RoleGrants before = store.lockAndLoad(); // after another admin's change that was saving meanwhile
         if (body.version() != null && !body.version().equals(version(before))) {
             throw new ConflictException("Another admin changed the role permissions while you were editing, so "
-                    + "your changes weren't saved. Reload to see theirs, then make yours again.");
+                    + "your changes weren't saved. Reload to see theirs, then make yours again.",
+                    ErrorCodes.VERSION_CONFLICT, null);
         }
         List<String> violations = after.lockedViolations();
         if (!violations.isEmpty()) {

@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.time.Instant;
 import java.time.LocalDate;
 
@@ -58,6 +59,13 @@ public class Task {
 
     @Column(name = "updated_at")
     private Instant updatedAt;
+
+    /**
+     * Goes up by one with every saved change (null until the task is first saved). Clients send it back
+     * as If-Match so a change made from an outdated copy is refused instead of overwriting another one.
+     */
+    @Version
+    private Long version;
 
     protected Task() {
     }
@@ -156,5 +164,9 @@ public class Task {
 
     public Instant getUpdatedAt() {
         return updatedAt;
+    }
+
+    public Long getVersion() {
+        return version;
     }
 }

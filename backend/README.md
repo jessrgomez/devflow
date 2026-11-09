@@ -244,7 +244,7 @@ endpoints it maps to.
 | GET    | `/projects/{projectId}/tasks` | The project's tasks | `taskService.fetchProjectTasks`, dashboard |
 | GET    | `/tasks?assigneeId={userId}` | Tasks assigned to someone, in every project | `taskService.fetchAssignedTasks` |
 | POST   | `/projects/{projectId}/tasks` | Creates a task with the next key (WEB-153) | `taskService.createTask` |
-| PATCH  | `/tasks/{taskId}` | Changes any task form field | `taskService.updateTask` |
+| PATCH  | `/tasks/{taskId}` | Changes any task form field. Optional `If-Match: "<version>"`: **409** `version_conflict` with the latest task in `current` when it was saved since (see Concurrency and retries) | `taskService.updateTask` |
 | GET    | `/projects/{projectId}/sprints/current` | The sprint running today, or **204** if none | dashboard |
 | GET    | `/projects/{projectId}/activity?limit=20` | Activity feed, newest first (limit 1–100) | dashboard |
 | GET    | `/projects/{projectId}/qa/summary` | Counts by each case's newest result, or **204** if nothing has run | dashboard |
@@ -303,6 +303,35 @@ endpoints it maps to.
   missing), 404 (no such project, task, ...), 409 (two saves collided at the same moment, or the record isn't in
   a state that allows it, e.g. removing an account too soon), 413 (upload too large), 429 (too many sign-in
   attempts; `Retry-After` says when to try again).
+
+  Every error also has a **`code`**, a stable reason for clients that act on errors without a person reading
+  them (the wording of `detail` may change, the code doesn't):
+
+  | Status | `code` |
+  |---|---|
+  | 400 | `validation_failed` (with `errors`), `invalid_request` (unreadable body or parameter), `invalid_idempotency_key` |
+  | 401 | `unauthorized` |
+  | 403 | `not_member` (not on the project), `read_only` (a workspace role that can't make changes), `restricted` (turned off for this member), `module_unavailable` (the role can't see that module there), `csrf_failed`, `forbidden` (anything else the roles don't allow) |
+  | 404 | `not_found` |
+  | 409 | `version_conflict` (changed since the version you edited), `write_conflict` (collided with a change saved at the same moment; trying again usually works), `idempotency_in_progress`, `conflict` (the record's state doesn't allow it) |
+  | 413 | `upload_too_large` |
+  | 422 | `idempotency_key_reused` |
+  | 429 | `rate_limited` |
+  | 500 | `server_error` |
+
+  Spring's own errors (unknown URL, wrong method...) get a code from their status (`http_405` for one with none above).
+- **Concurrency and retries** (for clients that change things offline and sync later, like the Android app;
+  the web app uses neither):
+  - Tasks have a `version` that goes up with every saved change. Send it back as `If-Match: "3"` with
+    `PATCH /tasks/{taskId}`: if the task was saved since, nothing changes and the answer is **409**
+    `version_conflict` with the latest task in `current`. Without If-Match (or with `*`) the change applies to
+    the latest task. Either way, edits of the same task made at the same moment apply one after the other.
+  - `Idempotency-Key: <a new random UUID per change>` on any POST, PUT, PATCH or DELETE under `/api`
+    (not `/api/auth`) makes a retry safe: a successful answer is kept for 30 days per user and key, and the
+    same request sent again gets it back, marked `Idempotent-Replayed: true`, without running again. Error
+    answers aren't kept, so a retry after an error runs again. The same key with another method, path or body
+    is **422** `idempotency_key_reused` (uploads compare method and path only); while the first request still
+    runs, a retry gets **409** `idempotency_in_progress` with `Retry-After`.
 - **Signing in** (for scripts and tools; the app does this for you): `GET /api/auth/session` to get the
   `XSRF-TOKEN` cookie, then `POST /api/auth/login` with `{ email, password }` and the cookie's value in an
   `X-XSRF-TOKEN` header. Keep the cookies it returns (`JSESSIONID`, a new `XSRF-TOKEN`) and send the newest
@@ -404,6 +433,8 @@ src/main/resources/
   db/migration/V9__settings.sql         notification_preferences, workspace_settings (one row: name, session timeout)
   db/migration/V10__project_groups.sql  channels.is_project_group (one per project), messages.kind ('user' | 'system')
   db/migration/V11__role_permissions.sql  role_permissions: the role permission matrix (scope, role, permission), the defaults
+  db/migration/V12__task_versions.sql  tasks.version (optimistic concurrency, If-Match; existing tasks start at 0)
+  db/migration/V13__idempotency_keys.sql  idempotency_keys: kept answers to changes sent with Idempotency-Key (30 days)
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links
