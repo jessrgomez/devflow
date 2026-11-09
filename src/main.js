@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 
 import App from './App.vue'
 import router from './router/index.js'
+import { setUpNativeApp } from './platform/nativeApp.js'
 import { onForbidden, onUnauthorized } from './services/http.js'
 import { useAuthStore } from './stores/authStore.js'
 import { useLiveStore } from './stores/liveStore.js'
@@ -34,3 +35,6 @@ onForbidden(() => useWorkspaceStore().refreshAccess())
 useLiveStore().onSessionEnded(showSignInAfterSessionEnded)
 
 app.mount('#app')
+
+// Android app only: the hardware back button (does nothing in a browser).
+setUpNativeApp(router)

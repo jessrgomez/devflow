@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug builds only: plain http is allowed, for the development server on this computer
+  (http://10.0.2.2:5173 from the emulator) or on the local network (a phone). Release builds use
+  src/main/res/xml/network_security_config.xml, which allows HTTPS only.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

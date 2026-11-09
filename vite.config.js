@@ -24,7 +24,11 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
-  server: { proxy: apiProxy },
+  server: {
+    proxy: apiProxy,
+    // `cap sync` copies the build into android/: not a reason to reload open pages.
+    watch: { ignored: ['**/android/**'] },
+  },
   preview: { proxy: apiProxy },
   // Unit tests ("npm test"): the pure logic and the services, in Node (no browser needed).
   test: {

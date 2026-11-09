@@ -24,9 +24,11 @@ One workspace for development and QA teams: tasks, issues, QA, team chat and rel
 | Linting       | ESLint with `eslint-plugin-vue`         | The official Vue rules; catches mistakes, not formatting |
 | Deployment    | One Docker image (app + API), Compose with MySQL | One origin: no CORS or WebSocket proxy rules ([DEPLOY.md](DEPLOY.md)) |
 | CI            | GitHub Actions (`.github/workflows/ci.yml`) | Lint, unit tests, build, API tests on MySQL, image build |
+| Android app   | Capacitor 8 (`android/`)                | The same Vue app in an Android WebView; no second UI     |
 
-Frontend runtime dependencies: `vue`, `vue-router`, `pinia`. Dev dependencies: `vite`, `@vitejs/plugin-vue`,
-`vitest`, `eslint`, `@eslint/js`, `eslint-plugin-vue`, `globals`. The backend's dependencies are in `backend/pom.xml`.
+Frontend runtime dependencies: `vue`, `vue-router`, `pinia`, and for the Android app `@capacitor/core`,
+`@capacitor/android` and `@capacitor/app` (the web build loads none of them in a browser). Dev dependencies: `vite`,
+`@vitejs/plugin-vue`, `vitest`, `eslint`, `@eslint/js`, `eslint-plugin-vue`, `globals`, `@capacitor/cli`. The backend's dependencies are in `backend/pom.xml`.
 
 ## Getting started
 
@@ -53,7 +55,58 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
-## Android groundwork (offline-first, step 2)
+## Android app (Capacitor, online)
+
+DevFlow also runs as an Android app: the same Vue app, in an Android WebView, on the same Spring Boot API.
+**This stage is online only**: no local database, offline mode or sync yet.
+
+- **How it works:** the app opens DevFlow from a server (`server.url` in `capacitor.config.js`), the same pages
+  the browser gets, served with the API. Sign-in, the CSRF token and live updates therefore work as on the web,
+  and the backend needs no change. A later offline stage will bundle the pages into the app instead,
+  which needs its own sign-in (device tokens), because a bundled app runs on another origin (`https://localhost`)
+  where the session cookie and CSRF cookie don't reach the API.
+- **Phone-specific behavior** (`src/platform/nativeApp.js`, nothing in a browser): the hardware back button
+  does what Escape does first (closes the dialog on top, asking when a form has unsaved changes; closes chat
+  @mention suggestions, a menu, the drawer or the search panel; in search with text typed, clears the text),
+  then goes back a page, and on the first page moves the app to the background instead of closing it. The status
+  and navigation bars never cover the page (Capacitor 8 pads the WebView) and stay light in the phone's dark mode.
+  If DevFlow can't be loaded, the app shows `public/app-unreachable.html` with a "Try again" button.
+- **Not in the app yet: opening files** (QA evidence, bug attachments). The app has one window, and a file opened
+  in it would replace DevFlow with no way back, so these links show "open DevFlow in a browser" instead. Viewing
+  and saving files needs extra plugins (a later step).
+- **App:** `com.jessrgomez.devflow`, "DevFlow", Android 7.0 (API 24) and up, built for Android 16 (API 36).
+  App data (including the signed-in session) is left out of backups and of transfers to a new phone
+  (`allowBackup="false"`, `res/xml/data_extraction_rules.xml`). Release builds allow HTTPS only; plain http is allowed in debug
+  builds only (`android/app/src/debug/res/xml/network_security_config.xml`), for a development server.
+
+Requires Android Studio (its SDK and its bundled JDK) and Node.js 22.12 or later.
+
+```bash
+# On the emulator, with the backend on this computer:
+DEVFLOW_CORS_ORIGINS=http://localhost:5173,http://10.0.2.2:5173 ./mvnw spring-boot:run   # in backend/ (see below)
+npm run dev:android      # Vite on 127.0.0.1:5173 (the emulator reaches this computer at 10.0.2.2)
+npm run android:sync     # build, then copy the build and capacitor.config.js into android/
+npm run android:open     # open android/ in Android Studio, then Run (or: npx cap run android)
+```
+
+- **Which DevFlow the app opens:** `DEVFLOW_APP_URL` when you run `android:sync` (default
+  `http://10.0.2.2:5173`, the emulator's view of `npm run dev:android`). A phone on the same Wi-Fi:
+  `npm run dev:android:lan` and `http://<this computer's LAN address>:5173` (debug build). A real server: its `https://` address; other http
+  addresses are refused. Sync again after changing it.
+- **Live updates** check the page's origin: the backend allows its own address plus `DEVFLOW_CORS_ORIGINS`
+  (default `http://localhost:5173`). Through the Vite dev server, add the address the app uses
+  (`http://10.0.2.2:5173`, or the LAN one), as above. A server that serves DevFlow itself needs nothing.
+- **Signing in** follows the web's session policy: the session lasts while the app runs or sits in the
+  background (up to the server's idle timeout), and ends (sign in again) when Android closes the app, like
+  closing a browser. Checked on Android 16 (WebView 156): the session cookie isn't kept once the app's process
+  has ended, whether it was closed in the foreground or by Android in the background.
+- `dev:android:lan` makes the dev server, and through it the API, reachable from your whole network, with the
+  demo accounts' shared password. Use it only on a trusted network, and stop it afterwards. The `android/`
+  folder is the generated native project: the copied build (`app/src/main/assets/public`) isn't committed.
+- If Gradle can't download with a TLS "handshake_failure", build with Android Studio's JDK:
+  `JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"` (or build from Android Studio).
+
+## Android groundwork (backend)
 
 Backend groundwork for the coming Android app, which will change things offline and sync them later. The
 web app doesn't use any of it and works exactly as before. Details: `backend/README.md`, "Conventions".
