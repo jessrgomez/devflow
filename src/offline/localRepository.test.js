@@ -1,0 +1,169 @@
+import { describe, expect, it } from 'vitest'
+import { createLocalDatabase } from './database.js'
+import { createLocalRepository } from './localRepository.js'
+import { nodeSqliteAvailable, openNodeSqlite } from './nodeSqliteDriver.js'
+
+const sqlite = await nodeSqliteAvailable()
+
+// API objects as the server sends them (TaskResponse, BugSummary, TestCaseResponse...).
+const task = (id, projectId = 'p-web', extra = {}) => ({
+  id, key: `WEB-${id.slice(2)}`, projectId, type: 'task', status: 'todo', priority: 'medium',
+  assigneeId: 'u-1', version: 0, updatedAt: '2026-11-09T07:12:00.000Z', title: `Task ${id}`, ...extra,
+})
+const project = (id) => ({ id, key: id.slice(2).toUpperCase(), name: `Project ${id}` })
+
+function setUp() {
+  const db = createLocalDatabase(() => openNodeSqlite())
+  const as = (userId, workspace = 'https://devflow.acme.com') =>
+    createLocalRepository(db, { workspace, userId }, { now: () => '2026-11-09T08:00:00.000Z' })
+  return { db, as }
+}
+
+describe.skipIf(!sqlite)('local repository: records', () => {
+  it('stores records as the API returned them, and reads, updates and deletes them', async () => {
+    const { as } = setUp()
+    const alex = as('u-1')
+    expect(await alex.put('tasks', [task('t-1'), task('t-2', 'p-pay')])).toBe(2)
+
+    expect(await alex.get('tasks', 't-1')).toEqual(task('t-1'))
+    expect((await alex.list('tasks')).map((t) => t.id)).toEqual(['t-1', 't-2'])
+    expect((await alex.list('tasks', { projectId: 'p-pay' })).map((t) => t.id)).toEqual(['t-2'])
+
+    await alex.put('tasks', [task('t-1', 'p-web', { status: 'in_review', version: 1 })])
+    expect(await alex.get('tasks', 't-1')).toMatchObject({ status: 'in_review', version: 1 })
+    expect(await alex.list('tasks')).toHaveLength(2)
+
+    expect(await alex.remove('tasks', 't-1')).toBe(true)
+    expect(await alex.remove('tasks', 't-1')).toBe(false)
+    expect(await alex.get('tasks', 't-1')).toBeNull()
+  })
+
+  it('keeps the columns queries use in step with the payload', async () => {
+    const { db, as } = setUp()
+    await as('u-1').put('tasks', [task('t-1', 'p-web', { status: 'qa', assigneeId: null, version: 3 })])
+    expect(await db.query('SELECT project_id, task_key, type, status, assignee_id, version, server_updated_at, cached_at FROM tasks'))
+      .toEqual([{
+        project_id: 'p-web', task_key: 'WEB-1', type: 'task', status: 'qa', assignee_id: null, version: 3,
+        server_updated_at: '2026-11-09T07:12:00.000Z', cached_at: '2026-11-09T08:00:00.000Z',
+      }])
+  })
+
+  it('writes a batch all or nothing', async () => {
+    const { as } = setUp()
+    const alex = as('u-1')
+    await expect(alex.put('tasks', [task('t-1'), { id: 't-2', key: 'WEB-2' }])).rejects.toMatchObject({ code: 'invalid_record' })
+    await expect(alex.put('tasks', [task('t-1'), task('t-2', 'p-web', { type: null })])).rejects.toMatchObject({ code: 'query_failed' })
+    expect(await alex.list('tasks')).toEqual([])
+  })
+
+  it('stores each kind of cached data', async () => {
+    const { as } = setUp()
+    const alex = as('u-1')
+    await alex.put('projects', [project('p-web')])
+    await alex.put('bugs', [{ id: 't-145', key: 'WEB-145', projectId: 'p-web', status: 'open', severity: 'critical', assigneeId: 'u-1' }])
+    await alex.put('test_cases', [{ id: 'tc-1', key: 'TC-1', projectId: 'p-web', title: 'Pay', steps: [{ action: 'Open', expected: 'Opens' }] }])
+    await alex.put('test_results', [{ id: 'r-1', testCaseId: 'tc-1', projectId: 'p-web', status: 'failed', executedAt: '2026-11-09T07:00:00.000Z' }])
+    expect(await alex.get('projects', 'p-web')).toEqual(project('p-web'))
+    expect((await alex.get('bugs', 't-145')).severity).toBe('critical')
+    expect((await alex.get('test_cases', 'tc-1')).steps).toHaveLength(1)
+    expect(await alex.list('test_results', { projectId: 'p-web' })).toHaveLength(1)
+  })
+
+  it('refuses unknown data, records without IDs and a missing user', async () => {
+    const { db, as } = setUp()
+    const alex = as('u-1')
+    await expect(alex.list('users')).rejects.toMatchObject({ code: 'unknown_table' })
+    await expect(alex.get('tasks; DROP TABLE tasks', 't-1')).rejects.toMatchObject({ code: 'unknown_table' })
+    await expect(alex.list('toString')).rejects.toMatchObject({ code: 'unknown_table' })
+    await expect(alex.list('projects', { projectId: 'p-web' })).rejects.toMatchObject({ code: 'invalid_filter' })
+    await expect(alex.put('tasks', [{ ...task('t-1'), id: '' }])).rejects.toMatchObject({ code: 'invalid_record' })
+    expect(() => createLocalRepository(db, { workspace: 'https://devflow.acme.com', userId: '' })).toThrow(/signed-in user/)
+    expect(() => createLocalRepository(db, { userId: 'u-1' })).toThrow(/workspace/)
+  })
+
+  it('treats hostile values as plain values', async () => {
+    const { as } = setUp()
+    const alex = as('u-1')
+    const id = "t-9' OR '1'='1"
+    await alex.put('tasks', [task('t-1'), task(id)])
+    expect((await alex.get('tasks', id)).id).toBe(id)
+    expect(await alex.list('tasks', { projectId: "p-web' OR '1'='1" })).toEqual([])
+    expect(await alex.remove('tasks', "x' OR '1'='1")).toBe(false)
+    expect(await alex.list('tasks')).toHaveLength(2)
+  })
+})
+
+describe.skipIf(!sqlite)('local repository: one user, one server', () => {
+  it('never shows one person\'s data to another, or one server\'s to another', async () => {
+    const { as } = setUp()
+    const alex = as('u-1')
+    const sofia = as('u-4')
+    const alexElsewhere = as('u-1', 'https://other.example.com')
+    await alex.put('tasks', [task('t-1')])
+    await sofia.put('tasks', [task('t-1', 'p-web', { title: 'Sofia sees it differently' })])
+
+    expect((await alex.get('tasks', 't-1')).title).toBe('Task t-1')
+    expect((await sofia.get('tasks', 't-1')).title).toBe('Sofia sees it differently')
+    expect(await alexElsewhere.get('tasks', 't-1')).toBeNull()
+    expect(await alexElsewhere.list('tasks')).toEqual([])
+
+    expect(await sofia.remove('tasks', 't-1')).toBe(true)
+    expect(await alex.get('tasks', 't-1')).not.toBeNull()
+  })
+
+  it('forgets projects the person no longer sees, and everything on clear()', async () => {
+    const { db, as } = setUp()
+    const alex = as('u-1')
+    const sofia = as('u-4')
+    await alex.put('projects', [project('p-web'), project('p-pay')])
+    await alex.put('tasks', [task('t-1'), task('t-2', 'p-pay')])
+    await alex.put('test_results', [{ id: 'r-1', testCaseId: 'tc-1', projectId: 'p-pay', status: 'passed' }])
+    await alex.setSyncState('tasks', { cursor: '42' }, 'p-pay')
+    await alex.setSyncState('tasks', { cursor: '41' }, 'p-web')
+    await sofia.put('tasks', [task('t-2', 'p-pay')])
+
+    await alex.keepOnlyProjects(['p-web'])
+    expect((await alex.list('projects')).map((p) => p.id)).toEqual(['p-web'])
+    expect((await alex.list('tasks')).map((t) => t.id)).toEqual(['t-1'])
+    expect(await alex.list('test_results')).toEqual([])
+    expect(await alex.getSyncState('tasks', 'p-pay')).toBeNull()
+    expect(await alex.getSyncState('tasks', 'p-web')).toMatchObject({ cursor: '41' })
+    expect(await sofia.list('tasks')).toHaveLength(1) // someone else's data untouched
+
+    await db.run("INSERT INTO pending_operations (id, workspace, user_id, entity, entity_id, operation, payload, created_at, updated_at) VALUES ('op-1', 'https://devflow.acme.com', 'u-1', 'task', 't-1', 'update', '{}', 'now', 'now')")
+    expect(await alex.clear()).toBeGreaterThan(0)
+    for (const name of ['projects', 'tasks', 'bugs', 'test_cases', 'test_results']) expect(await alex.list(name)).toEqual([])
+    expect(await alex.getSyncState('tasks', 'p-web')).toBeNull()
+    expect(await db.query('SELECT COUNT(*) AS n FROM pending_operations')).toEqual([{ n: 0 }])
+    expect(await sofia.list('tasks')).toHaveLength(1)
+  })
+
+  it('forgets everyone else’s data on the phone, keeping this user’s', async () => {
+    const { db, as } = setUp()
+    await as('u-1').put('tasks', [task('t-1')])
+    await as('u-4').put('tasks', [task('t-1')])
+    await as('u-1', 'https://other.example.com').put('tasks', [task('t-1')])
+    await as('u-4').setSyncState('tasks', { cursor: '9' })
+    expect(await as('u-1').forgetOtherUsers()).toBe(3)
+    expect(await db.query('SELECT workspace, user_id FROM tasks')).toEqual([{ workspace: 'https://devflow.acme.com', user_id: 'u-1' }])
+    expect(await db.query('SELECT COUNT(*) AS n FROM sync_state')).toEqual([{ n: 0 }])
+  })
+
+  it('updates a cached record in place', async () => {
+    const { db, as } = setUp()
+    const alex = as('u-1')
+    await alex.put('tasks', [task('t-1')])
+    const [{ rowid }] = await db.query('SELECT rowid FROM tasks')
+    await alex.put('tasks', [task('t-1', 'p-web', { status: 'qa' })])
+    expect(await db.query('SELECT rowid, status FROM tasks')).toEqual([{ rowid, status: 'qa' }])
+  })
+
+  it('records when data was last brought up to date', async () => {
+    const { as } = setUp()
+    const alex = as('u-1')
+    expect(await alex.getSyncState('tasks')).toBeNull()
+    await alex.setSyncState('tasks', { cursor: 'c-1', syncedAt: '2026-11-09T09:00:00.000Z' })
+    expect(await alex.getSyncState('tasks')).toEqual({ cursor: 'c-1', syncedAt: '2026-11-09T09:00:00.000Z' })
+    expect(await as('u-4').getSyncState('tasks')).toBeNull()
+  })
+})

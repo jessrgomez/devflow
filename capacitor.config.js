@@ -34,9 +34,18 @@ const config = {
     // "Try again" opens this address again; the page itself is public/app-unreachable.html.
     errorPath: `app-unreachable.html?retry=${encodeURIComponent(appUrl)}`,
   },
+  // No Capacitor logs, debug builds included: they would print every plugin call's data to the
+  // device log, local database values (and its passphrase, once) among them.
+  loggingBehavior: 'none',
   plugins: {
     // DevFlow is light only: dark status and navigation bar icons, also when the phone is in dark mode.
     SystemBars: { style: 'LIGHT' },
+    // The local database (src/offline/) is SQLCipher-encrypted; its passphrase is kept in Android's
+    // Keystore-backed storage. No biometric prompt.
+    CapacitorSQLite: {
+      androidIsEncryption: true,
+      androidBiometric: { biometricAuth: false },
+    },
   },
 }
 

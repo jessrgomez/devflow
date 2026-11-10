@@ -9,6 +9,9 @@
  *   3. otherwise the app goes back to the previous page;
  *   4. on the first page, the app moves to the background instead of closing.
  *
+ * Local database (src/offline/): opened, and its schema brought up to date, at start-up, in the
+ * background. Nothing reads or writes it yet; if it fails, the app works as before (online).
+ *
  * Files (evidence, bug attachments): the app can't open or save them yet. A file opened in the app's
  * only window would replace DevFlow and leave no way back, so their links show a message instead.
  */
@@ -40,6 +43,10 @@ export async function setUpNativeApp(router) {
     },
     true,
   )
+
+  import('@/offline/localDatabase.js')
+    .then(({ localDatabase }) => localDatabase.init())
+    .catch((error) => console.warn('Local database unavailable:', error?.code ?? '', error?.message ?? error))
 
   // Loaded only in the app (a separate chunk the browser never downloads).
   const { App } = await import('@capacitor/app')

@@ -27,7 +27,8 @@ One workspace for development and QA teams: tasks, issues, QA, team chat and rel
 | Android app   | Capacitor 8 (`android/`)                | The same Vue app in an Android WebView; no second UI     |
 
 Frontend runtime dependencies: `vue`, `vue-router`, `pinia`, and for the Android app `@capacitor/core`,
-`@capacitor/android` and `@capacitor/app` (the web build loads none of them in a browser). Dev dependencies: `vite`,
+`@capacitor/android`, `@capacitor/app` and `@capacitor-community/sqlite` (the web build loads none of them in a
+browser). Dev dependencies: `vite`,
 `@vitejs/plugin-vue`, `vitest`, `eslint`, `@eslint/js`, `eslint-plugin-vue`, `globals`, `@capacitor/cli`. The backend's dependencies are in `backend/pom.xml`.
 
 ## Getting started
@@ -105,6 +106,62 @@ npm run android:open     # open android/ in Android Studio, then Run (or: npx ca
   folder is the generated native project: the copied build (`app/src/main/assets/public`) isn't committed.
 - If Gradle can't download with a TLS "handshake_failure", build with Android Studio's JDK:
   `JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"` (or build from Android Studio).
+
+### Local database (Android app)
+
+The Android app has a local SQLite database for the offline work to come. **Nothing reads or writes it yet**:
+no caching, offline editing or sync. The app opens it at start-up and keeps its schema up to date; if that
+fails, the app works as before.
+
+- **Where:** `src/offline/`, loaded only inside the app (a browser never downloads it).
+  - `database.js`: one connection, reused; statements run one at a time; transactions; migrations.
+  - `migrations.js`: the schema, one numbered migration per version.
+  - `localRepository.js`: the only way to read or write local data.
+  - `nativeSqlite.js`: `@capacitor-community/sqlite` with SQLCipher.
+- **Tables:** cached `projects`, `tasks` (bugs included), `bugs`, `test_cases` and `test_results`; `sync_state`
+  (when data was last brought up to date); `pending_operations` (offline changes waiting to be sent; empty for now).
+  - **Each row** keeps the server's JSON as returned (`payload`), plus the few columns queries filter on.
+  - **Times** are UTC ISO strings with milliseconds, as the API sends them.
+- **One user, one server:** every row belongs to a workspace (the server's address) and a user, and the
+  repository scopes every statement to both. Table and column names come from the code, never from callers; values
+  are always bound parameters.
+  - **Not a wall:** this is a rule of the code. Everyone who signs in on the same phone shares one encrypted file.
+  - **Cleanup functions** (not called yet; sign-in and sign-out will call them once local data is used):
+    - `forgetOtherUsers()`: removes everyone else's rows.
+    - `keepOnlyProjects()`: forgets projects the person can no longer see.
+    - `clear()`: forgets everything of theirs.
+  - **Cached permission fields** (a bug's `availableActions`, `canEdit`) only describe the moment they were cached:
+    they never decide what is allowed.
+- **Encrypted at rest:** SQLCipher. The passphrase is made on the phone (random, 32 bytes) the first time and kept by
+  the plugin in Android's EncryptedSharedPreferences (key in the Android Keystore); nothing is hard-coded, and app data
+  is excluded from backups.
+  - **Logs:** Capacitor logging is off (`loggingBehavior: 'none'`), so plugin calls (the passphrase once, then query
+    values) never reach the device log, debug builds included.
+  - **Clearing app data** removes the file and the passphrase together: the next start makes a new, empty database.
+  - **Known gap:** if the stored passphrase alone becomes unreadable (a Keystore failure) while the file remains, opening
+    fails (`unavailable`) until the app's data is cleared. The app keeps working online. Whether to delete and recreate
+    the file automatically is decided with the offline stage, when it may hold unsent changes.
+- **Adding a migration:** append `{ version: <last + 1>, statements: [...] }` to `migrations.js` and never change one
+  that has shipped. Each runs in a transaction with its version number, so it applies completely or not at all; a
+  failed one is retried on the next start. An app older than the database refuses it (`newer_schema`) instead of
+  touching it.
+- **Safety nets:**
+  - A transaction that runs longer than 30 s is undone (`transaction_timeout`). Inside a transaction, use its own `tx`,
+    never the database's outer calls.
+  - A page reloaded in the middle of a transaction (signing out reloads the page) doesn't leave the database locked:
+    the next page undoes it first.
+  - Migrations can't contain SQL the plugin would rewrite: `--` comments, several statements in one, or `sql_deleted`
+    and `last_modified` columns.
+- **Tests:**
+  - Unit tests run on Node's built-in SQLite (`nodeSqliteDriver.js`). They need Node 22.13 or later and are skipped
+    on older Node.
+  - `tests/android/localDatabase.device.js` checks the real database inside the app on an emulator or phone. It covers
+    a page reload in the middle of a transaction and a full restart, and uses its own test database, never the app's.
+- **Size:** SQLCipher adds about 9 MB to the debug APK (native code for four CPU types). A release built as an Android
+  App Bundle only delivers the phone's own.
+- **Extra packages:** the plugin requires `jeep-sqlite` (its browser version, with `sql.js` and Stencil), installed but
+  never used or bundled.
+- **Android permissions:** the plugin's biometric library adds two; the app manifest removes them (no biometrics).
 
 ## Android groundwork (backend)
 
