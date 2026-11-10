@@ -2,7 +2,7 @@
  * Reading and writing the local database (database.js) for one signed-in user of one DevFlow
  * server. The only way the rest of the app will touch local data: no SQL outside this file.
  *
- *   const local = createLocalRepository(localDatabase, { workspace: location.origin, userId })
+ *   const local = createLocalRepository(localDatabase, { workspace: apiBaseUrl() || location.origin, userId })
  *   await local.put('tasks', tasksFromTheApi)      // insert or replace, as the API returned them
  *   await local.list('tasks', { projectId })       // the API's objects again
  *

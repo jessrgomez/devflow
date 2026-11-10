@@ -1,5 +1,6 @@
 package com.devflow.live;
 
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -21,5 +22,9 @@ record LiveEvent(String type, String projectId, Object data, String recipientId,
 
     /** An account changed (deactivated, password, role): its open connections are checked again. */
     record AccountChanged(String userId) {
+    }
+
+    /** Phones were signed out (DeviceSessions): their open connections are closed. */
+    record DeviceSessionsEnded(List<String> sessionIds) {
     }
 }

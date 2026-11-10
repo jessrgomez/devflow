@@ -23,6 +23,7 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
+import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.header.writers.ContentSecurityPolicyHeaderWriter;
 import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
@@ -44,6 +45,11 @@ import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
  *   and no CSRF token, but a signature or token checked by each endpoint.
  * - The app's own pages (when the API serves the built frontend) get a strict
  *   Content-Security-Policy: scripts, styles and connections from this origin only.
+ * - The Android app signs in with tokens instead of a cookie (DeviceSessions):
+ *   "Authorization: Bearer" on every request (DeviceTokenFilter). Those requests
+ *   need no CSRF token: a browser never adds that header by itself, so another
+ *   site can't make one. A Bearer token that doesn't work is a 401, never a
+ *   fallback to a cookie sent along.
  */
 @Configuration
 @EnableWebSecurity
@@ -83,14 +89,18 @@ public class SecurityConfig {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityContextRepository securityContextRepository,
-            CookieCsrfTokenRepository csrfTokenRepository, UserRepository users) throws Exception {
+            CookieCsrfTokenRepository csrfTokenRepository, UserRepository users, DeviceSessions deviceSessions,
+            LiveTickets liveTickets) throws Exception {
         // Plain (not masked) tokens: the frontend sends back exactly the cookie's value. The cookie is
         // first issued by GET /api/auth/session, which the frontend calls when it starts (AuthController).
         http
                 .securityContext(context -> context.securityContextRepository(securityContextRepository))
                 .csrf(csrf -> csrf.csrfTokenRepository(csrfTokenRepository)
                         .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())
-                        .ignoringRequestMatchers("/api/integrations/**"))
+                        .ignoringRequestMatchers("/api/integrations/**")
+                        .ignoringRequestMatchers(DeviceTokenFilter::signedInWithToken)
+                        .ignoringRequestMatchers("/api/auth/device/login", "/api/auth/device/refresh",
+                                "/api/auth/device/logout"))
                 .cors(Customizer.withDefaults())
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
@@ -98,6 +108,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.GET, "/api/auth/session").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/device/login", "/api/auth/device/refresh",
+                                "/api/auth/device/logout").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/integrations/**").permitAll()
                         .requestMatchers("/api/**").authenticated()
@@ -112,6 +124,9 @@ public class SecurityConfig {
                         .logoutUrl("/api/auth/logout")
                         .deleteCookies("JSESSIONID")
                         .logoutSuccessHandler(new HttpStatusReturningLogoutSuccessHandler(HttpStatus.NO_CONTENT)))
+                // The app's token is checked before CSRF and sign-out (so only a working token skips CSRF); the
+                // account behind any sign-in is checked just before authorization.
+                .addFilterBefore(new DeviceTokenFilter(deviceSessions, liveTickets), CsrfFilter.class)
                 .addFilterBefore(new ActiveAccountFilter(users), AuthorizationFilter.class);
         return http.build();
     }

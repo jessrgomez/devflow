@@ -1,6 +1,7 @@
 /*
  * The Android app (Capacitor) only; in a browser, setUpNativeApp does nothing. The app shows the
- * same pages as the web app (capacitor.config.js), so this only adds what a phone needs on top.
+ * same pages as the web app, built into it (capacitor.config.js), so this only adds what a phone
+ * needs on top. Signing in with tokens: deviceSession.js.
  *
  * Hardware back button, in this order:
  *   1. an open dialog closes, as with Escape (a form with unsaved changes asks first);
@@ -16,18 +17,10 @@
  * only window would replace DevFlow and leave no way back, so their links show a message instead.
  */
 import { useToastStore } from '@/stores/toastStore.js'
+import { apiBaseUrl, isNativeApp } from './platform.js'
 
 export const FILES_UNAVAILABLE_MESSAGE =
   'Files can’t be opened in the Android app yet. To view this one, open DevFlow in a browser.'
-
-/**
- * True inside the Android app: Capacitor's native bridge, which the app adds to the page before it
- * loads, defines window.Capacitor. Checked without importing @capacitor/core, so the web bundle
- * doesn't grow.
- */
-export function isNativeApp() {
-  return window.Capacitor?.isNativePlatform?.() === true
-}
 
 export async function setUpNativeApp(router) {
   if (!isNativeApp()) return
@@ -36,7 +29,7 @@ export async function setUpNativeApp(router) {
   document.addEventListener(
     'click',
     (event) => {
-      if (isApiLink(event.target, window.location)) {
+      if (isApiLink(event.target, window.location, apiBaseUrl())) {
         event.preventDefault()
         toast.info(FILES_UNAVAILABLE_MESSAGE)
       }
@@ -60,12 +53,16 @@ export async function setUpNativeApp(router) {
   })
 }
 
-/** A link to this server's API (a file download), not to a page of the app. */
-export function isApiLink(target, location) {
+/**
+ * A link to the API (a file download), not to a page of the app: on the page's own origin, or on the
+ * API's address when the app's pages are built into it (`apiBase`).
+ */
+export function isApiLink(target, location, apiBase = '') {
   const link = target?.closest?.('a[href]')
   if (!link) return false
   const url = new URL(link.getAttribute('href'), location.href)
-  return url.origin === location.origin && url.pathname.startsWith('/api/')
+  const apiOrigin = apiBase ? new URL(apiBase).origin : location.origin
+  return (url.origin === location.origin || url.origin === apiOrigin) && url.pathname.startsWith('/api/')
 }
 
 /** Closes the dialog, list, menu, drawer or search panel on top, the way Escape does; false when none is open. */

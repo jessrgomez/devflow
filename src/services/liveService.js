@@ -14,6 +14,8 @@
  * - Close code 4401 means the session ended (or was renewed). A connection
  *   refused before it opened can mean the same. Either way checkSession()
  *   decides whether to reconnect or stop.
+ * - The Android app connects to the API's address with a one-time ticket
+ *   instead of the cookie (useLiveAddress, set by platform/deviceSession.js).
  */
 
 export const SESSION_ENDED_CLOSE_CODE = 4401
@@ -21,9 +23,20 @@ const LIVE_PATH = '/api/live'
 const RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 30_000]
 const SILENCE_LIMIT_MS = 60_000
 
-function liveUrl() {
+function sameOriginAddress() {
   const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   return `${scheme}//${window.location.host}${LIVE_PATH}`
+}
+
+/**
+ * Where each new connection goes: an address, or a promise of one. Browsers connect right away; the
+ * Android app asks the API for a one-time ticket first (deviceSession.js).
+ */
+let liveAddress = sameOriginAddress
+
+/** Android app only: how to get the address of each new connection (may return a promise). */
+export function useLiveAddress(getAddress) {
+  liveAddress = getAddress ?? sameOriginAddress
 }
 
 /** The next retry delay, spread by ±20% so tabs don't all reconnect at the same moment. */
@@ -46,12 +59,37 @@ export function createLiveConnection({ onEvent, onStatus, checkSession }) {
   let hasBeenLive = false // after the first connection, every new one may have missed events
   let retryTimer = null
   let silenceTimer = null
+  let attempt = 0 // which connect() is the latest: an older one still getting its address gives up
 
   function connect() {
     clearTimeout(retryTimer)
     onStatus(hasBeenLive || failedAttempts > 0 ? 'reconnecting' : 'connecting')
+    const thisAttempt = ++attempt
 
-    const current = new WebSocket(liveUrl())
+    let address
+    try {
+      address = liveAddress()
+    } catch {
+      address = null
+    }
+    if (typeof address?.then !== 'function') {
+      open(address)
+      return
+    }
+    address
+      .catch(() => null)
+      .then((value) => {
+        if (!stopped && thisAttempt === attempt) open(value)
+      })
+  }
+
+  function open(address) {
+    if (!address) {
+      // No address (the app got no ticket: offline, or signed out): like a connection refused.
+      retryAfterClose(false)
+      return
+    }
+    const current = new WebSocket(address)
     socket = current
     let opened = false
 
@@ -80,19 +118,23 @@ export function createLiveConnection({ onEvent, onStatus, checkSession }) {
       socket = null
       clearTimeout(silenceTimer)
       if (stopped) return
-      onStatus('reconnecting')
-      if (!opened) failedAttempts += 1
-
-      if (closeEvent.code === SESSION_ENDED_CLOSE_CODE || !opened) {
-        const stillSignedIn = await checkSession()
-        if (stopped) return
-        if (!stillSignedIn) {
-          stop()
-          return
-        }
-      }
-      retryTimer = setTimeout(connect, retryDelay(failedAttempts))
+      await retryAfterClose(opened, closeEvent.code)
     }
+  }
+
+  async function retryAfterClose(opened, code) {
+    onStatus('reconnecting')
+    if (!opened) failedAttempts += 1
+
+    if (code === SESSION_ENDED_CLOSE_CODE || !opened) {
+      const stillSignedIn = await checkSession()
+      if (stopped) return
+      if (!stillSignedIn) {
+        stop()
+        return
+      }
+    }
+    retryTimer = setTimeout(connect, retryDelay(failedAttempts))
   }
 
   /** A connection that stays silent past the ping interval is dead: replace it. */

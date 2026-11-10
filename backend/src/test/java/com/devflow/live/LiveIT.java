@@ -45,6 +45,8 @@ class LiveIT extends ApiIntegrationTest {
     private static final String DANIEL = "daniel.okafor@devflow.example"; // admin
     private static final String HANA = "hana.kim@devflow.example"; // viewer
     private static final long WAIT_SECONDS = 5;
+    /** The Android app's pages (devflow.app-origins). */
+    private static final String APP_ORIGIN = "https://localhost";
 
     @LocalServerPort
     private int port;
@@ -225,6 +227,80 @@ class LiveIT extends ApiIntegrationTest {
         assertThat(signIn(SOFIA).send("PATCH", "/api/tasks/t-142", "{\"priority\": \"low\"}").statusCode())
                 .isEqualTo(200);
         assertThat(phoneLive.next().at("/data/priority").asString()).isEqualTo("low");
+    }
+
+    @Test
+    void theAppConnectsWithAOneTimeTicketNeverWithACookie() throws Exception {
+        String access = phoneSignIn(ALEX).get("accessToken").asString();
+        String ticket = liveTicket(access);
+        Live phoneLive = openLiveWithTicket(ticket);
+
+        assertThat(signIn(SOFIA).send("PATCH", "/api/tasks/t-142", "{\"priority\": \"low\"}").statusCode())
+                .isEqualTo(200);
+        JsonNode event = phoneLive.next();
+        assertThat(event.get("type").asString()).isEqualTo("task.saved");
+        assertThat(event.at("/data/priority").asString()).isEqualTo("low");
+
+        // A ticket works once; none at all, or a browser's cookie from the app's pages, doesn't.
+        assertThatThrownBy(() -> openLiveWithTicket(ticket)).hasStackTraceContaining("401");
+        assertThatThrownBy(() -> openLiveWithTicket("made-up")).hasStackTraceContaining("401");
+        Browser alex = signIn(ALEX);
+        assertThatThrownBy(() -> alex.openLive(APP_ORIGIN)).hasStackTraceContaining("401");
+    }
+
+    @Test
+    void signingOutAPhoneClosesItsLiveConnection() throws Exception {
+        JsonNode phone = phoneSignIn(ALEX);
+        JsonNode otherPhone = phoneSignIn(ALEX);
+        Live phoneLive = openLiveWithTicket(liveTicket(phone.get("accessToken").asString()));
+        Live otherLive = openLiveWithTicket(liveTicket(otherPhone.get("accessToken").asString()));
+
+        HttpResponse<String> signedOut = phoneRequest("POST", "/api/auth/device/logout", null,
+                "{\"refreshToken\": \"" + phone.get("refreshToken").asString() + "\"}");
+        assertThat(signedOut.statusCode()).isEqualTo(204);
+
+        assertThat(phoneLive.awaitClose().getCode()).isEqualTo(LiveConnections.SESSION_ENDED.getCode());
+        assertThat(otherLive.isOpen()).isTrue();
+    }
+
+    private JsonNode phoneSignIn(String email) throws Exception {
+        HttpResponse<String> response = phoneRequest("POST", "/api/auth/device/login", null,
+                "{\"email\": \"" + email + "\", \"password\": \"" + DEMO_PASSWORD + "\", \"deviceName\": \"Pixel 8\"}");
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        return json.readTree(response.body());
+    }
+
+    private String liveTicket(String accessToken) throws Exception {
+        HttpResponse<String> response = phoneRequest("POST", "/api/auth/device/live-ticket", accessToken, null);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        return json.readTree(response.body()).get("ticket").asString();
+    }
+
+    /** A request as the Android app sends it: its pages' origin, a token, no cookies. */
+    private HttpResponse<String> phoneRequest(String method, String path, String accessToken, String body)
+            throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(sameOrigin() + path))
+                .header("Accept", "application/json")
+                .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(body));
+        if (body != null) {
+            request.header("Content-Type", "application/json");
+        }
+        if (accessToken != null) {
+            request.header("Authorization", "Bearer " + accessToken);
+        }
+        return HttpClient.newHttpClient().send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private Live openLiveWithTicket(String ticket) throws Exception {
+        WebSocketHttpHeaders headers = new WebSocketHttpHeaders();
+        headers.setOrigin(APP_ORIGIN);
+        Live live = new Live();
+        new StandardWebSocketClient()
+                .execute(live, headers, URI.create("ws://localhost:" + port + LiveConfig.PATH + "?ticket=" + ticket))
+                .get(WAIT_SECONDS, TimeUnit.SECONDS);
+        openConnections.add(live);
+        return live;
     }
 
     private Browser signIn(String email) throws Exception {

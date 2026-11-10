@@ -55,6 +55,9 @@ server:
 devflow:
   # Browser origins allowed to call the API directly (the Vite dev server).
   cors-allowed-origins: ${DEVFLOW_CORS_ORIGINS:http://localhost:5173}
+  # The Android app's own pages (Capacitor serves them from https://localhost). They call the API
+  # with the app's tokens only: no cookies are accepted from them. Empty: no app can call the API.
+  app-origins: ${DEVFLOW_APP_ORIGINS:https://localhost}
   # "Secure" cookies are only sent over HTTPS. Turn on whenever the API is served over HTTPS.
   secure-cookies: ${DEVFLOW_SECURE_COOKIES:false}
   # First admin of an empty database (ignored once an admin exists). See AdminBootstrap.

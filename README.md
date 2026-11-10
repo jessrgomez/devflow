@@ -56,54 +56,70 @@ with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show i
 The backend has its own tests (`mvnw verify` in `backend/`). CI runs all of them, and builds the Docker image,
 on every push to `main` and every pull request.
 
-## Android app (Capacitor, online)
+## Android app (Capacitor)
 
 DevFlow also runs as an Android app: the same Vue app, in an Android WebView, on the same Spring Boot API.
-**This stage is online only**: no local database, offline mode or sync yet.
+**Not offline yet:** the app opens without a network, but it needs the server to sign in and to show data.
+No caching, offline editing or sync yet.
 
-- **How it works:** the app opens DevFlow from a server (`server.url` in `capacitor.config.js`), the same pages
-  the browser gets, served with the API. Sign-in, the CSRF token and live updates therefore work as on the web,
-  and the backend needs no change. A later offline stage will bundle the pages into the app instead,
-  which needs its own sign-in (device tokens), because a bundled app runs on another origin (`https://localhost`)
-  where the session cookie and CSRF cookie don't reach the API.
+- **Pages built into the app:** `npm run android:sync` builds the pages (`vite build --mode android`, into
+  `dist-android/`) and copies them into the app. The app opens them from `https://localhost` and calls the API at
+  the address built into it (`DEVFLOW_ANDROID_API_URL`).
+- **Signing in with tokens, not cookies** (`src/platform/deviceSession.js`, backend `auth/DeviceSessions.java`).
+  The app's pages aren't on the API's origin, so the browser's session cookie and CSRF cookie can't work there.
+  - **Access token:** sent with every request (`Authorization: Bearer`). It works for 15 minutes and is kept in memory
+    only. An expired one is renewed and the request sent again.
+  - **Refresh token:** kept in the phone's secure storage (Android Keystore, `@aparajita/capacitor-secure-storage`),
+    never in the local database, `localStorage` or the device log. Each use replaces it.
+  - **How long:** a phone stays signed in while it's used at least once a week, for up to 30 days. Reopening the app
+    keeps you signed in. The workspace's idle timeout (Settings) is for browsers only. An account keeps at most 10
+    signed-in phones; signing in on another signs out the one signed in longest ago.
+  - **Signed out** when you sign out, when the account is deactivated or removed, when its password is changed
+    (anywhere: changing it on the phone keeps that phone signed in) or reset, and with **Settings → Password &
+    security → Sign out all phones** ("other phones" in the app). A copied refresh token is noticed when any earlier
+    refresh token of the phone is used again, and the phone is signed out.
+  - **Server not reachable at start-up:** the sign-in page says so, with "Try again" (no password needed while the
+    phone is still signed in).
+  - **The same rules:** a request with a token gets the same permission checks as one from a browser.
+- **Live updates:** the app asks for a one-time ticket (30 seconds) with its token, then opens `/api/live?ticket=...`
+  (a WebSocket can't send the token). Signing the phone out closes it.
 - **Phone-specific behavior** (`src/platform/nativeApp.js`, nothing in a browser): the hardware back button
   does what Escape does first (closes the dialog on top, asking when a form has unsaved changes; closes chat
   @mention suggestions, a menu, the drawer or the search panel; in search with text typed, clears the text),
   then goes back a page, and on the first page moves the app to the background instead of closing it. The status
   and navigation bars never cover the page (Capacitor 8 pads the WebView) and stay light in the phone's dark mode.
-  If DevFlow can't be loaded, the app shows `public/app-unreachable.html` with a "Try again" button.
-- **Not in the app yet: opening files** (QA evidence, bug attachments). The app has one window, and a file opened
-  in it would replace DevFlow with no way back, so these links show "open DevFlow in a browser" instead. Viewing
-  and saving files needs extra plugins (a later step).
+- **Not in the app yet: files** (QA evidence, bug attachments). Their links show "open DevFlow in a browser"
+  instead of replacing DevFlow in the app's only window, and image previews don't load (they need the browser's
+  session). Viewing and saving files needs extra plugins (a later step).
 - **App:** `com.jessrgomez.devflow`, "DevFlow", Android 7.0 (API 24) and up, built for Android 16 (API 36).
-  App data (including the signed-in session) is left out of backups and of transfers to a new phone
-  (`allowBackup="false"`, `res/xml/data_extraction_rules.xml`). Release builds allow HTTPS only; plain http is allowed in debug
-  builds only (`android/app/src/debug/res/xml/network_security_config.xml`), for a development server.
+  App data (including the kept sign-in) is left out of backups and of transfers to a new phone
+  (`allowBackup="false"`, `res/xml/data_extraction_rules.xml`): a reinstalled or new phone signs in again. Release
+  builds allow HTTPS only; plain http is allowed in debug builds only
+  (`android/app/src/debug/res/xml/network_security_config.xml`), for a development server.
 
 Requires Android Studio (its SDK and its bundled JDK) and Node.js 22.12 or later.
 
 ```bash
-# On the emulator, with the backend on this computer:
-DEVFLOW_CORS_ORIGINS=http://localhost:5173,http://10.0.2.2:5173 ./mvnw spring-boot:run   # in backend/ (see below)
-npm run dev:android      # Vite on 127.0.0.1:5173 (the emulator reaches this computer at 10.0.2.2)
-npm run android:sync     # build, then copy the build and capacitor.config.js into android/
+# On the emulator, with the backend on this computer (port 8080, see below):
+npm run android:sync     # build the pages for the app, then copy them and capacitor.config.js into android/
 npm run android:open     # open android/ in Android Studio, then Run (or: npx cap run android)
 ```
 
-- **Which DevFlow the app opens:** `DEVFLOW_APP_URL` when you run `android:sync` (default
-  `http://10.0.2.2:5173`, the emulator's view of `npm run dev:android`). A phone on the same Wi-Fi:
-  `npm run dev:android:lan` and `http://<this computer's LAN address>:5173` (debug build). A real server: its `https://` address; other http
-  addresses are refused. Sync again after changing it.
-- **Live updates** check the page's origin: the backend allows its own address plus `DEVFLOW_CORS_ORIGINS`
-  (default `http://localhost:5173`). Through the Vite dev server, add the address the app uses
-  (`http://10.0.2.2:5173`, or the LAN one), as above. A server that serves DevFlow itself needs nothing.
-- **Signing in** follows the web's session policy: the session lasts while the app runs or sits in the
-  background (up to the server's idle timeout), and ends (sign in again) when Android closes the app, like
-  closing a browser. Checked on Android 16 (WebView 156): the session cookie isn't kept once the app's process
-  has ended, whether it was closed in the foreground or by Android in the background.
-- `dev:android:lan` makes the dev server, and through it the API, reachable from your whole network, with the
-  demo accounts' shared password. Use it only on a trusted network, and stop it afterwards. The `android/`
-  folder is the generated native project: the copied build (`app/src/main/assets/public`) isn't committed.
+- **Which API the app talks to:** `DEVFLOW_ANDROID_API_URL` when you run `android:sync` (default
+  `http://10.0.2.2:8080`, the emulator's view of this computer). A phone on the same Wi-Fi:
+  `http://<this computer's LAN address>:8080`, with the backend listening there (`DEVFLOW_ADDRESS=0.0.0.0`; only on a
+  trusted network: the demo accounts share one password). A real server: its `https://` address. Other http addresses
+  are refused. Sync again after changing it. The address is built into the app; there's no production address yet.
+- **The API accepts the app's pages** (`https://localhost`, `DEVFLOW_APP_ORIGINS`) for token requests only: no cookie is
+  accepted from them. Nothing to set up for the emulator or a phone.
+- **Developing the pages:** `DEVFLOW_APP_URL=http://10.0.2.2:5173` with `npm run dev:android` (Vite on 127.0.0.1:5173)
+  shows the pages from the Vite dev server instead (a phone: `npm run dev:android:lan` and the LAN address), so changes
+  appear without syncing again (debug builds; the app then needs that server, and shows `public/app-unreachable.html`
+  with "Try again" when it can't reach it). For live updates in this mode, add the address the app uses to the backend's
+  `DEVFLOW_CORS_ORIGINS` (`http://localhost:5173,http://10.0.2.2:5173`). Unset it and sync again to go back to the
+  built-in pages.
+- The `android/` folder is the generated native project: the copied build (`app/src/main/assets/public`) isn't
+  committed.
 - If Gradle can't download with a TLS "handshake_failure", build with Android Studio's JDK:
   `JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"` (or build from Android Studio).
 

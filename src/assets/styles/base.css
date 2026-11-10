@@ -368,6 +368,11 @@ input[type='radio'] {
   font-size: var(--text-sm);
 }
 
+.form-alert__action {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
 /* Native dialogs: stop the page behind an open dialog from scrolling. */
 html:has(dialog[open]) {
   overflow: hidden;

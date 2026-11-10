@@ -10,6 +10,7 @@ import AppIcon from '@/components/base/AppIcon.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import FormField from '@/components/base/FormField.vue'
 import { getRoleMeta } from '@/constants/roles.js'
+import { isNativeApp } from '@/platform/platform.js'
 import { safeRedirect } from '@/router/index.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { validateSignIn } from '@/utils/accountValidation.js'
@@ -23,6 +24,20 @@ const errors = ref({})
 const formError = ref('')
 const submitting = ref(false)
 const showPassword = ref(false)
+
+// The Android app, when the server couldn't be reached at start-up: it may still have a sign-in kept,
+// so it can try again without the password (a browser reloads the page instead).
+const canRetry = computed(() => isNativeApp() && auth.error?.status === 0)
+const retrying = ref(false)
+async function retry() {
+  retrying.value = true
+  try {
+    await auth.ensureSessionChecked({ maxAgeMs: 0 })
+    if (auth.isSignedIn) await router.replace(safeRedirect(route.query.redirect))
+  } finally {
+    retrying.value = false
+  }
+}
 
 const NOTICES = {
   'signed-out': { tone: 'info', text: 'You signed out.' },
@@ -124,6 +139,15 @@ async function handleSubmit() {
         <div v-if="auth.error && !formError" class="form-alert" role="alert">
           <AppIcon name="alert" :size="16" />
           <span>{{ auth.error.message }}</span>
+          <button
+            v-if="canRetry"
+            type="button"
+            class="btn btn--secondary btn--sm form-alert__action"
+            :disabled="retrying"
+            @click="retry"
+          >
+            {{ retrying ? 'Trying…' : 'Try again' }}
+          </button>
         </div>
         <div v-if="formError" class="form-alert" role="alert">
           <AppIcon name="alert" :size="16" />

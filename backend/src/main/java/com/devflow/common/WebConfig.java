@@ -4,10 +4,11 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.web.servlet.config.annotation.CorsRegistry;
-import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.databind.JacksonModule;
 import tools.jackson.databind.SerializationContext;
@@ -15,7 +16,7 @@ import tools.jackson.databind.module.SimpleModule;
 import tools.jackson.databind.ser.std.StdSerializer;
 
 @Configuration
-public class WebConfig implements WebMvcConfigurer {
+public class WebConfig {
 
     /*
      * Timestamps go out exactly like JavaScript's toISOString(): UTC with three
@@ -24,6 +25,10 @@ public class WebConfig implements WebMvcConfigurer {
      */
     private static final DateTimeFormatter TIMESTAMP_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
+
+    private static final List<String> METHODS = List.of("GET", "POST", "PUT", "PATCH", "DELETE");
+    /** Answer headers the pages may read. */
+    private static final List<String> EXPOSED_HEADERS = List.of(IdempotencyFilter.REPLAYED_HEADER, "Retry-After");
 
     private final DevflowProperties properties;
 
@@ -48,14 +53,37 @@ public class WebConfig implements WebMvcConfigurer {
         return module;
     }
 
-    @Override
-    public void addCorsMappings(CorsRegistry registry) {
-        // Credentials: the session cookie is sent along. Only the origins listed here may do that.
-        registry.addMapping("/api/**")
-                .allowedOrigins(properties.corsAllowedOrigins().toArray(String[]::new))
-                .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE")
-                // Any request header (If-Match, Idempotency-Key included); these answer headers are readable too.
-                .exposedHeaders(IdempotencyFilter.REPLAYED_HEADER, "Retry-After")
-                .allowCredentials(true);
+    /**
+     * Who may call the API from another origin (Spring Security applies it, SecurityConfig):
+     *
+     * - The listed web origins (the Vite dev server) with credentials: the session cookie goes along.
+     * - The Android app's pages (devflow.app-origins) without credentials: they send their token in
+     *   the Authorization header, and no cookie is accepted from them.
+     */
+    @Bean
+    CorsConfigurationSource corsConfigurationSource() {
+        CorsConfiguration web = new CorsConfiguration();
+        web.setAllowedOrigins(properties.corsAllowedOrigins());
+        web.setAllowedMethods(METHODS);
+        web.addAllowedHeader("*"); // If-Match and Idempotency-Key included
+        web.setExposedHeaders(EXPOSED_HEADERS);
+        web.setAllowCredentials(true);
+        web.setMaxAge(1800L);
+
+        CorsConfiguration app = new CorsConfiguration();
+        app.setAllowedOrigins(properties.appOrigins());
+        app.setAllowedMethods(METHODS);
+        app.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", IdempotencyFilter.HEADER, "If-Match"));
+        app.setExposedHeaders(EXPOSED_HEADERS);
+        app.setAllowCredentials(false);
+        app.setMaxAge(1800L);
+
+        return request -> {
+            if (!request.getRequestURI().substring(request.getContextPath().length()).startsWith("/api/")) {
+                return null;
+            }
+            String origin = request.getHeader("Origin");
+            return origin != null && properties.appOrigins().contains(origin) ? app : web;
+        };
     }
 }

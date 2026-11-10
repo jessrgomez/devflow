@@ -17,6 +17,8 @@ import PageHeader from '@/components/base/PageHeader.vue'
 import ChangePasswordDialog from '@/components/layout/ChangePasswordDialog.vue'
 import { usePermissions } from '@/composables/usePermissions.js'
 import { PERMISSIONS, PROJECT_PERMISSIONS, getRoleMeta } from '@/constants/roles.js'
+import { isNativeApp } from '@/platform/platform.js'
+import * as authService from '@/services/authService.js'
 import * as settingsService from '@/services/settingsService.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
@@ -124,6 +126,22 @@ async function savePreferences() {
 // ---------- Password & security ----------
 const passwordDialogOpen = ref(false)
 const sessionHours = computed(() => Math.round((workspace.settings?.sessionTimeoutMinutes ?? 480) / 60))
+// In the Android app this phone stays signed in; from a browser, every phone is signed out.
+const inApp = isNativeApp()
+const signingOutDevices = ref(false)
+
+async function signOutOtherDevices() {
+  signingOutDevices.value = true
+  try {
+    const { signedOut } = await authService.signOutOtherDevices()
+    const phones = `${signedOut} ${signedOut === 1 ? 'phone' : 'phones'}`
+    toast.success(signedOut ? `Signed out ${phones}.` : `No ${inApp ? 'other ' : ''}phones were signed in.`)
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    signingOutDevices.value = false
+  }
+}
 
 // ---------- Projects ----------
 const selectedProjectId = ref('')
@@ -374,6 +392,22 @@ watch(
             <div class="facts__row">
               <dt>Sessions</dt>
               <dd>You’re signed out after {{ sessionHours }} {{ sessionHours === 1 ? 'hour' : 'hours' }} without any activity.</dd>
+            </div>
+            <div class="facts__row">
+              <dt>Android app</dt>
+              <dd>
+                Phones stay signed in for up to 30 days, as long as they’re used at least once a week. Lost one?
+                Sign {{ inApp ? 'the others' : 'them' }} out here.
+                <button
+                  type="button"
+                  class="btn btn--secondary btn--sm facts__action"
+                  :disabled="signingOutDevices"
+                  @click="signOutOtherDevices"
+                >
+                  <AppIcon name="lock" :size="14" />
+                  {{ signingOutDevices ? 'Signing out…' : inApp ? 'Sign out other phones' : 'Sign out all phones' }}
+                </button>
+              </dd>
             </div>
             <div class="facts__row">
               <dt>Your access</dt>

@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router/index.js'
 import { setUpNativeApp } from './platform/nativeApp.js'
+import { isNativeApp } from './platform/platform.js'
 import { onForbidden, onUnauthorized } from './services/http.js'
 import { useAuthStore } from './stores/authStore.js'
 import { useLiveStore } from './stores/liveStore.js'
@@ -11,6 +12,13 @@ import { useWorkspaceStore } from './stores/workspaceStore.js'
 
 import './assets/styles/tokens.css'
 import './assets/styles/base.css'
+
+// Android app: sign in with the app's tokens instead of a session cookie. Set before the router's
+// first navigation, which checks the session (platform/deviceSession.js; not loaded in a browser).
+if (isNativeApp()) {
+  const { useDeviceSignIn } = await import('./platform/deviceSession.js')
+  useDeviceSignIn()
+}
 
 const app = createApp(App)
 

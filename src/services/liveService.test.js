@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SESSION_ENDED_CLOSE_CODE, createLiveConnection } from './liveService.js'
+import { SESSION_ENDED_CLOSE_CODE, createLiveConnection, useLiveAddress } from './liveService.js'
 
 /** Stands in for the browser's WebSocket; the test opens, sends and closes it. */
 class FakeWebSocket {
@@ -139,5 +139,79 @@ describe('live connection', () => {
     expect(FakeWebSocket.instances[0].closedWith).toBe(1000)
     await vi.advanceTimersByTimeAsync(60_000)
     expect(FakeWebSocket.instances).toHaveLength(1)
+  })
+})
+
+describe('live connection in the Android app (an address that needs a request first)', () => {
+  let statuses
+  let checkSession
+  let connection
+  let tickets
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    FakeWebSocket.instances = []
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    vi.stubGlobal('window', { location: { protocol: 'https:', host: 'localhost' }, addEventListener: vi.fn(), removeEventListener: vi.fn() })
+    statuses = []
+    tickets = 0
+    checkSession = vi.fn().mockResolvedValue(true)
+  })
+
+  afterEach(() => {
+    connection?.stop()
+    useLiveAddress(null)
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  function start(getAddress) {
+    useLiveAddress(getAddress)
+    connection = createLiveConnection({ onEvent: () => {}, onStatus: (status) => statuses.push(status), checkSession })
+    connection.start()
+  }
+
+  it('connects to the address it was given, with a new ticket each time', async () => {
+    start(async () => `ws://10.0.2.2:8080/api/live?ticket=t${++tickets}`)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(latest().url).toBe('ws://10.0.2.2:8080/api/live?ticket=t1')
+    latest().open()
+    latest().drop()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(latest().url).toBe('ws://10.0.2.2:8080/api/live?ticket=t2')
+  })
+
+  it('no ticket (offline, signed out) counts as a refused connection: the session is checked, then it retries', async () => {
+    let fail = true
+    start(async () => {
+      if (fail) throw new Error('offline')
+      return 'ws://10.0.2.2:8080/api/live?ticket=ok'
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(FakeWebSocket.instances).toHaveLength(0)
+    expect(checkSession).toHaveBeenCalledOnce()
+    expect(statuses).toEqual(['connecting', 'reconnecting'])
+    fail = false
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(latest().url).toBe('ws://10.0.2.2:8080/api/live?ticket=ok')
+  })
+
+  it('stops for good when the session ended, and a ticket arriving after stop() opens nothing', async () => {
+    checkSession.mockResolvedValue(false)
+    start(async () => {
+      throw new Error('401')
+    })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(checkSession).toHaveBeenCalledOnce()
+    expect(FakeWebSocket.instances).toHaveLength(0)
+
+    let release
+    start(() => new Promise((resolve) => (release = resolve)))
+    connection.stop()
+    release('ws://late')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(FakeWebSocket.instances).toHaveLength(0)
   })
 })

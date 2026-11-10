@@ -162,6 +162,11 @@ public class LiveUpdates {
         events.publishEvent(new LiveEvent.AccountChanged(userId));
     }
 
+    /** These phones' sign-ins ended (signed out, revoked, expired): their open connections close. */
+    public void deviceSessionsEnded(List<String> sessionIds) {
+        events.publishEvent(new LiveEvent.DeviceSessionsEnded(List.copyOf(sessionIds)));
+    }
+
     private void toEveryone(String type, String projectId, Object data) {
         events.publishEvent(new LiveEvent(type, projectId, data, null));
     }

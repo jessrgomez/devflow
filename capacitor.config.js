@@ -1,41 +1,54 @@
 /*
  * Capacitor: the DevFlow Android app (android/). Read by `npx cap sync` / `cap run`, which copy the
- * result into the Android project, so set DEVFLOW_APP_URL before syncing, not at run time.
+ * result into the Android project, so set these before syncing (`npm run android:sync`), not at run
+ * time.
  *
- * Step 2, online only: the app shows DevFlow from a server (server.url), the same pages as the web
- * app, served with its API. Sign-in, CSRF and live updates then work exactly as on the web, with no
- * change to the backend (opening files isn't supported yet: src/platform/nativeApp.js). An app that works offline (later steps) will bundle the pages
- * instead and needs its own sign-in (device tokens); see README, "Android app".
+ * The app's pages are built into it (dist-android, `vite build --mode android`): it opens without a
+ * network. It talks to the API at its own address, signing in with tokens instead of a cookie
+ * (src/platform/deviceSession.js; opening files isn't supported yet: src/platform/nativeApp.js).
  *
- *   DEVFLOW_APP_URL  The DevFlow address the app opens. Default: http://10.0.2.2:5173, the Vite dev
- *                    server on this computer as the Android emulator sees it (`npm run dev:android`).
- *                    A phone on the same network: http://<this computer's LAN address>:5173
- *                    (`npm run dev:android:lan`).
- *                    Anything else must be https://. Plain http only works in debug builds
- *                    (android/app/src/debug/res/xml/network_security_config.xml).
+ *   DEVFLOW_ANDROID_API_URL  The DevFlow API the app talks to. Default: http://10.0.2.2:8080, the API
+ *                            on this computer as the Android emulator sees it. A phone on the same
+ *                            network: http://<this computer's LAN address>:8080 (the API must listen
+ *                            there: DEVFLOW_ADDRESS). Anything else must be https://. Plain http only
+ *                            works in debug builds (android/app/src/debug/res/xml/network_security_config.xml).
+ *                            Read by the Vite build (vite.config.js); checked here as well.
+ *   DEVFLOW_APP_URL          Development only: show the pages of this server instead (the Vite dev
+ *                            server, `npm run dev:android`: http://10.0.2.2:5173 from the emulator),
+ *                            so changes show up without rebuilding the app. It passes /api on to the
+ *                            API like it does for the browser. Unset: the built-in pages.
  *
  * ES module (package.json "type": "module") exported as module.exports, which the Capacitor CLI
  * loads with require(): this needs Node 22.12 or later (Capacitor 8 needs Node 22 anyway).
  */
-const EMULATOR_DEV_URL = 'http://10.0.2.2:5173'
+import { checkServerUrl } from './src/platform/serverUrl.js'
 
-const appUrl = (process.env.DEVFLOW_APP_URL || EMULATOR_DEV_URL).trim().replace(/\/+$/, '')
-checkAppUrl(appUrl)
+const EMULATOR_API_URL = 'http://10.0.2.2:8080'
+
+const apiUrl = checkServerUrl('DEVFLOW_ANDROID_API_URL', process.env.DEVFLOW_ANDROID_API_URL || EMULATOR_API_URL)
+const devServerUrl = process.env.DEVFLOW_APP_URL ? checkServerUrl('DEVFLOW_APP_URL', process.env.DEVFLOW_APP_URL) : null
 
 const config = {
   appId: 'com.jessrgomez.devflow',
   appName: 'DevFlow',
-  // The Vite build (`npm run build`). Copied into the app, though Step 2 shows the server's pages;
-  // only the error page below is used from it.
-  webDir: 'dist',
-  server: {
-    url: appUrl,
-    // Shown when DevFlow can't be loaded (no network, server down, an error answer to the page). Its
-    // "Try again" opens this address again; the page itself is public/app-unreachable.html.
-    errorPath: `app-unreachable.html?retry=${encodeURIComponent(appUrl)}`,
+  // The Android build of the pages (`vite build --mode android`).
+  webDir: 'dist-android',
+  ...(devServerUrl && {
+    server: {
+      url: devServerUrl,
+      // Shown when the dev server can't be loaded. Its "Try again" opens this address again; the
+      // page itself is public/app-unreachable.html.
+      errorPath: `app-unreachable.html?retry=${encodeURIComponent(devServerUrl)}`,
+    },
+  }),
+  android: {
+    // The built-in pages are https://localhost. A development API on plain http is then "mixed
+    // content", which the WebView blocks unless allowed. Only for such an address: an https API
+    // never needs it, and release builds refuse plain http anyway.
+    allowMixedContent: !devServerUrl && apiUrl.startsWith('http:'),
   },
   // No Capacitor logs, debug builds included: they would print every plugin call's data to the
-  // device log, local database values (and its passphrase, once) among them.
+  // device log, local database values, tokens and the database passphrase among them.
   loggingBehavior: 'none',
   plugins: {
     // DevFlow is light only: dark status and navigation bar icons, also when the phone is in dark mode.
@@ -47,25 +60,6 @@ const config = {
       androidBiometric: { biometricAuth: false },
     },
   },
-}
-
-/** http:// only for this computer, the emulator's view of it, or a private IPv4 address (development). */
-function checkAppUrl(url) {
-  let parsed
-  try {
-    parsed = new URL(url)
-  } catch {
-    throw new Error(`DEVFLOW_APP_URL isn't a valid address: ${url}`)
-  }
-  if (parsed.protocol === 'https:') return
-  const host = parsed.hostname
-  const ipv4 = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
-  const development =
-    host === 'localhost' ||
-    (ipv4 && (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)))
-  if (parsed.protocol !== 'http:' || !development) {
-    throw new Error(`DEVFLOW_APP_URL must be https:// (plain http only for development addresses): ${url}`)
-  }
 }
 
 export { config as 'module.exports' }
