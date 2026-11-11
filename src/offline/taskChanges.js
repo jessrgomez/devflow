@@ -35,7 +35,7 @@ export const PENDING_MESSAGES = {
     'This task has changes saved on this phone that haven’t been sent to the server yet, so it can’t be changed online until they’re sent.',
   unreadableOnline:
     'The changes saved on this phone couldn’t be read, so tasks can’t be changed right now. Try again, or restart DevFlow.',
-  bugOffline: 'Bugs can be changed in Issues & Bugs once you’re back online.',
+  bugOffline: 'Bugs follow their own workflow: change this one on its page in Issues & Bugs.',
   assigneeOffline: 'Assigning work needs a connection: the server checks who is on the project.',
 }
 
@@ -138,27 +138,35 @@ export function mergeChange(existing, server, changes) {
     return { operation: OPERATIONS.CREATE, payload: { ...existing.payload, input }, baseVersion: null }
   }
   if (!server) throw new TypeError('An update needs the server’s copy of the task.')
-  // Each changed field's server value when it was first changed offline (for Step 8 to compare).
-  const original = { ...(existing?.payload.original ?? {}) }
-  const merged = { ...(existing?.payload.changes ?? {}) }
-  for (const [field, value] of Object.entries(picked)) {
-    if (!Object.hasOwn(original, field)) original[field] = normalized(server[field])
-    merged[field] = value
-  }
-  // Changed back: no longer a change, but only while the server still has that value too. If
-  // someone changed it on the server meanwhile, the value typed here is a change of its own.
-  for (const field of Object.keys(merged)) {
-    if (same(merged[field], original[field]) && same(server[field], original[field])) {
-      delete merged[field]
-      delete original[field]
-    }
-  }
+  const { changes: merged, original } = mergeFieldChanges(existing?.payload, server, picked)
   if (!Object.keys(merged).length) return null
   return {
     operation: OPERATIONS.UPDATE,
     payload: { changes: merged, original },
     baseVersion: existing ? existing.baseVersion : (Number.isInteger(server.version) ? server.version : null),
   }
+}
+
+/**
+ * Field changes merged into an update's { changes, original } (tasks and bugs alike). `original`
+ * keeps each changed field's server value from when it was first changed offline (for Step 8 to
+ * compare). A field changed back is no longer a change, but only while the server still has that
+ * value too: if someone changed it on the server meanwhile, the value typed here is a change of its own.
+ */
+export function mergeFieldChanges(previous, server, picked) {
+  const original = { ...(previous?.original ?? {}) }
+  const changes = { ...(previous?.changes ?? {}) }
+  for (const [field, value] of Object.entries(picked)) {
+    if (!Object.hasOwn(original, field)) original[field] = normalized(server[field])
+    changes[field] = value
+  }
+  for (const field of Object.keys(changes)) {
+    if (same(changes[field], original[field]) && same(server[field], original[field])) {
+      delete changes[field]
+      delete original[field]
+    }
+  }
+  return { changes, original }
 }
 
 /**

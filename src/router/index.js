@@ -53,17 +53,18 @@ const routes = [
       },
       {
         // ?project=WEB (or all) and the filters are in the query; the view sets the title.
+        // offline: the Android app keeps bugs on the phone (Step 6).
         path: 'issues',
         name: 'issues',
         component: () => import('@/views/IssuesView.vue'),
-        meta: { title: 'Issues & Bugs', module: 'issues' },
+        meta: { title: 'Issues & Bugs', module: 'issues', offline: true },
       },
       {
-        // One bug by key: /issues/WEB-145. The view sets the title.
+        // One bug by key: /issues/WEB-145 (or /issues/DRAFT-1A2B3C4D, reported offline). The view sets the title.
         path: 'issues/:bugKey',
         name: 'bug',
         component: () => import('@/views/BugDetailView.vue'),
-        meta: { module: 'issues' },
+        meta: { module: 'issues', offline: true },
       },
       {
         // /qa opens the selected project (the view adds its key); the view sets the full title.

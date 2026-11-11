@@ -7,6 +7,10 @@
  *
  * There is no reporter or bug ID field: the API sets both (you, and the project's
  * next key such as WEB-153).
+ *
+ * Android app, offline (Step 6): the parent saves on the phone (useLocalBugs). The assignee stays as
+ * it is (the server checks who is on the project), files wait for a connection, and the related
+ * task is one saved on the phone (`fetchTasks`), and can't change on a bug already on the server.
  */
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
@@ -15,6 +19,7 @@ import { useDiscardConfirm } from '@/composables/useDiscardConfirm.js'
 import FormField from '@/components/base/FormField.vue'
 import { BUG_ENVIRONMENTS, BUG_SEVERITIES } from '@/constants/bugMeta.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
+import { BUG_MESSAGES } from '@/offline/bugChanges.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { allowedAssignees, canBeGivenWork, isAssigneeLocked } from '@/utils/permissions.js'
 import { TASK_PRIORITIES } from '@/constants/taskMeta.js'
@@ -39,6 +44,8 @@ const props = defineProps({
   defaultProjectId: { type: String, default: null },
   usersById: { type: Object, default: () => ({}) },
   submit: { type: Function, required: true },
+  /** The tasks a bug can name as related, for a project id (offline: the ones on the phone). */
+  fetchTasks: { type: Function, default: fetchProjectTasks },
 })
 
 const emit = defineEmits(['close'])
@@ -81,7 +88,23 @@ const assignRule = computed(() => ({
   userId: auth.user?.id,
   currentAssigneeId: props.bug?.assigneeId ?? null,
 }))
-const assigneeLocked = computed(() => isAssigneeLocked(assignRule.value))
+const offline = computed(() => auth.isOffline)
+/** What changed in the form by itself when the connection did (see the watcher below). */
+const notice = ref('')
+const assigneeLocked = computed(() => offline.value || isAssigneeLocked(assignRule.value))
+const assigneeHint = computed(() => {
+  if (offline.value) return BUG_MESSAGES.assigneeOffline
+  return assignRule.value.canAssignOthers || !form.projectId
+    ? ''
+    : 'Only the project’s Project Manager, Team Lead or Tech Lead can assign work to someone else.'
+})
+// A bug already on the server keeps its related task offline (the server checks the task).
+const relatedLocked = computed(() => offline.value && isEdit.value && !props.bug?.localDraft)
+const relatedHint = computed(() => {
+  if (relatedLocked.value) return 'Changing the related task needs a connection: the server checks the task.'
+  if (tasksStatus.value === 'error') return 'The project’s tasks couldn’t be loaded.'
+  return offline.value ? 'A task saved on this phone (yours, and drafts).' : 'The story or task this bug affects.'
+})
 const assigneeOptions = computed(() => allowedAssignees(memberAssigneeOptions.value, assignRule.value))
 
 // Members of the project, plus the current assignee if they've since left it.
@@ -107,7 +130,7 @@ async function loadTasks(projectId) {
   if (!projectId) return
   tasksStatus.value = 'loading'
   try {
-    const tasks = await fetchProjectTasks(projectId)
+    const tasks = await props.fetchTasks(projectId)
     if (projectId !== form.projectId) return
     projectTasks.value = tasks
     tasksStatus.value = 'success'
@@ -119,7 +142,7 @@ async function loadTasks(projectId) {
 const relatedTaskOptions = computed(() => {
   const options = projectTasks.value
     .filter((task) => task.id !== props.bug?.id)
-    .map((task) => ({ value: task.id, label: `${task.key} · ${task.title}` }))
+    .map((task) => ({ value: task.id, label: `${task.localDraft ? 'Draft' : task.key} · ${task.title}` }))
   // Keep the current related task selectable even before the list arrives.
   const current = props.bug?.relatedTask
   if (current && !options.some((option) => option.value === current.id)) {
@@ -136,6 +159,7 @@ function resetForm() {
   errors.value = {}
   submitted.value = false
   saveError.value = ''
+  notice.value = ''
   initialSnapshot.value = JSON.stringify(form)
   loadTasks(projectId)
 }
@@ -159,6 +183,35 @@ watch(
   },
 )
 
+// Android app, going offline or back online with the form open: what was typed stays. The tasks
+// to pick from change (the server's or the phone's); the assignee and a server bug's related task
+// go back to what they were (they can't change offline), and a related task that isn't among the
+// new choices is cleared. `notice` says so.
+watch(offline, async (isOffline) => {
+  if (!props.open) return
+  const changed = []
+  const originalAssignee = props.bug?.assigneeId ?? ''
+  if (isOffline && form.assigneeId !== originalAssignee) {
+    form.assigneeId = originalAssignee
+    changed.push('the assignee')
+  }
+  const originalRelated = props.bug?.relatedTask?.id ?? props.bug?.relatedTaskId ?? ''
+  if (relatedLocked.value && form.relatedTaskId !== originalRelated) {
+    form.relatedTaskId = originalRelated
+    changed.push('the related task')
+  }
+  const projectId = form.projectId
+  await loadTasks(projectId)
+  if (projectId === form.projectId && form.relatedTaskId && form.relatedTaskId !== originalRelated
+    && !relatedTaskOptions.value.some((option) => option.value === form.relatedTaskId)) {
+    form.relatedTaskId = ''
+    changed.push('the related task')
+  }
+  notice.value = changed.length
+    ? `${isOffline ? 'You’re offline now' : 'You’re back online'}: ${[...new Set(changed)].join(' and ')} went back, as ${isOffline ? 'it needs a connection' : 'the task isn’t on the server yet'}.`
+    : ''
+})
+
 function validate() {
   const result = validateBugForm(form, {
     before: props.bug,
@@ -180,6 +233,8 @@ watch(
 
 // ---------- Files (new bugs; an existing bug's page has its own upload) ----------
 function fileProblems() {
+  // Chosen before going offline: kept in the form, never dropped without a word.
+  if (offline.value && files.value.length) return `${BUG_MESSAGES.attachmentsOffline} Or remove the files to save the report on this phone.`
   if (files.value.length > EVIDENCE_MAX_ITEMS) return `Attach up to ${EVIDENCE_MAX_ITEMS} files at a time.`
   for (const file of files.value) {
     const problem = checkEvidenceFile(file)
@@ -199,9 +254,14 @@ function removeFile(index) {
 
 // ---------- Saving ----------
 async function handleSubmit() {
+  if (saving.value) return // a second submit while the first is saving would save twice
   submitted.value = true
   errors.value = validate()
-  if (await focusFirstError()) return
+  // Checked before anything is awaited: a second tap right after this one must find `saving` set.
+  if (Object.keys(FIELD_ELEMENT_IDS).some((name) => errors.value[name])) {
+    focusFirstError()
+    return
+  }
 
   saving.value = true
   saveError.value = ''
@@ -245,7 +305,7 @@ const counter = (value, max) => `${value.trim().length} / ${max} characters`
 <template>
   <BaseDialog
     :open="open"
-    :title="isEdit ? `Edit ${bug.key}` : 'Report a bug'"
+    :title="isEdit ? (bug.localDraft ? 'Edit bug report' : `Edit ${bug.key}`) : 'Report a bug'"
     size="lg"
     :before-close="confirmClose"
     @close="emit('close')"
@@ -255,6 +315,16 @@ const counter = (value, max) => `${value.trim().length} / ${max} characters`
         Fields marked <span aria-hidden="true">*</span> are required.
         <template v-if="!isEdit">The bug ID is assigned when you save, and you’re recorded as the reporter.</template>
       </p>
+
+      <div v-if="offline" class="form-alert form-alert--info" role="status">
+        <AppIcon name="wifi-off" :size="16" />
+        <span>You’re offline: this is saved on this phone only, and isn’t sent to the server yet.</span>
+      </div>
+
+      <div v-if="notice" class="form-alert form-alert--info" role="status">
+        <AppIcon name="alert" :size="16" />
+        <span>{{ notice }}</span>
+      </div>
 
       <div v-if="saveError" class="form-alert" role="alert">
         <AppIcon name="alert" :size="16" />
@@ -460,7 +530,7 @@ const counter = (value, max) => `${value.trim().length} / ${max} characters`
           <FormField
             id="bug-assignee"
             label="Assignee"
-            :hint="assignRule.canAssignOthers || !form.projectId ? '' : 'Only the project’s Project Manager, Team Lead or Tech Lead can assign work to someone else.'"
+            :hint="assigneeHint"
             :error="errors.assigneeId"
           >
             <template #default="{ describedBy, invalid }">
@@ -483,7 +553,7 @@ const counter = (value, max) => `${value.trim().length} / ${max} characters`
           <FormField
             id="bug-related"
             label="Related task"
-            :hint="tasksStatus === 'error' ? 'The project’s tasks couldn’t be loaded.' : 'The story or task this bug affects.'"
+            :hint="relatedHint"
             :error="errors.relatedTaskId"
             class="form-grid__full"
           >
@@ -492,7 +562,7 @@ const counter = (value, max) => `${value.trim().length} / ${max} characters`
                 id="bug-related"
                 v-model="form.relatedTaskId"
                 class="form-control"
-                :disabled="!form.projectId"
+                :disabled="!form.projectId || relatedLocked"
                 :aria-describedby="describedBy"
                 :aria-invalid="invalid"
               >
@@ -544,7 +614,11 @@ const counter = (value, max) => `${value.trim().length} / ${max} characters`
                   :aria-invalid="invalid"
                   @change="addFiles"
                 />
-                <button type="button" class="btn btn--secondary btn--sm" @click="fileInput?.click()">
+                <p v-if="offline && !files.length" class="bug-files__offline">
+                  <AppIcon name="wifi-off" :size="14" />
+                  {{ BUG_MESSAGES.attachmentsOffline }}
+                </p>
+                <button v-if="!offline" type="button" class="btn btn--secondary btn--sm" @click="fileInput?.click()">
                   <AppIcon name="paperclip" :size="14" />
                   Add files
                 </button>
@@ -573,7 +647,7 @@ const counter = (value, max) => `${value.trim().length} / ${max} characters`
     <template #footer>
       <button type="button" class="btn btn--secondary" :disabled="saving" @click="cancel">Cancel</button>
       <button type="submit" form="bug-form" class="btn btn--primary" :disabled="saving">
-        {{ saving ? 'Saving…' : isEdit ? 'Save changes' : 'Report bug' }}
+        {{ saving ? 'Saving…' : offline ? 'Save on this phone' : isEdit ? 'Save changes' : 'Report bug' }}
       </button>
     </template>
   </BaseDialog>
@@ -614,5 +688,13 @@ const counter = (value, max) => `${value.trim().length} / ${max} characters`
 .bug-files__size {
   color: var(--color-text-muted);
   white-space: nowrap;
+}
+
+.bug-files__offline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
 }
 </style>

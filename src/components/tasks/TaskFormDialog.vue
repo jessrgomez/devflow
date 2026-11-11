@@ -99,7 +99,7 @@ const assignRule = computed(() => ({
   currentAssigneeId: props.task?.assigneeId ?? null,
 }))
 // Android app, offline: saved on the phone only (useLocalTasks). The assignee stays as it is (the
-// server checks project membership), and bugs are reported online.
+// server checks project membership), and bugs are reported in Issues & Bugs (it works offline too).
 const offline = computed(() => auth.isOffline)
 const assigneeLocked = computed(() => offline.value || isAssigneeLocked(assignRule.value))
 const assigneeHint = computed(() => {

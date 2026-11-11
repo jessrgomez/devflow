@@ -21,13 +21,14 @@ export function cacheAssignedTasks(userId, tasks, isCurrent) {
   return withLocalData(userId, (local) => local.replaceAssignedTasks(tasks), isCurrent)
 }
 
-/** Offline: { tasks, operations, cachedAt }: the tasks as last kept, the pending changes, and when the list was kept. */
+/** Offline: { tasks, operations, cachedAt }: the tasks as last kept, all pending changes, and when the list was kept. */
 export function readAssignedTasks(userId, isCurrent) {
   return withLocalData(
     userId,
     async (local) => {
       const tasks = await local.list('tasks', { assigneeId: userId })
-      const operations = await local.pendingOperations({ entity: TASK_ENTITY })
+      // Bug changes too (Step 6): a bug assigned to the person shows its column as changed offline.
+      const operations = await local.pendingOperations()
       const synced = await local.getSyncState(ASSIGNED_TASKS)
       return { tasks, operations, cachedAt: synced?.syncedAt ?? null }
     },
@@ -35,9 +36,12 @@ export function readAssignedTasks(userId, isCurrent) {
   )
 }
 
-/** The changes to tasks waiting to be sent, in order. */
+/**
+ * The changes waiting to be sent, in order: to tasks, and to bugs (Step 6), which are tasks on the
+ * board too and stay locked there until theirs are sent.
+ */
 export function pendingTaskOperations(userId, isCurrent) {
-  return withLocalData(userId, (local) => local.pendingOperations({ entity: TASK_ENTITY }), isCurrent)
+  return withLocalData(userId, (local) => local.pendingOperations(), isCurrent)
 }
 
 /** How many changes of any kind are waiting to be sent (signing out deletes them). */

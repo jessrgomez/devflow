@@ -4,6 +4,11 @@
  * in the scope picker), with summary cards, search, filters, sorting and pages.
  * Everything is in the URL: /issues?project=WEB&q=&status=&severity=&priority=&assignee=&sort=&page=
  * The list is filtered, sorted and paged by the API. Bugs others report or move arrive live.
+ *
+ * Android app (Step 6, useLocalBugs): the bugs are kept on the phone as they arrive. Offline, the
+ * list comes from the phone (searched, filtered and paged there), and a bug report is saved on the
+ * phone only. Bugs with changes not sent yet show "Pending sync"; online, the reports saved on the
+ * phone are listed above the server's.
  */
 import { computed, reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -18,7 +23,8 @@ import BugList from '@/components/bugs/BugList.vue'
 import StatCard from '@/components/dashboard/StatCard.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
-import { attachFiles, createBug, fetchBugs } from '@/services/bugService.js'
+import { useLocalBugs } from '@/composables/useLocalBugs.js'
+import { attachFiles, createBug } from '@/services/bugService.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { usePermissions } from '@/composables/usePermissions.js'
@@ -33,6 +39,7 @@ import {
   toBugQuery,
 } from '@/utils/bugList.js'
 import { toBugPayload } from '@/utils/bugValidation.js'
+import { formatRelativeTime } from '@/utils/dates.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -40,6 +47,7 @@ const workspace = useWorkspaceStore()
 const auth = useAuthStore()
 const perms = usePermissions()
 const toast = useToastStore()
+const local = useLocalBugs()
 
 // ---------- Scope and filters (from the URL) ----------
 const state = computed(() => readBugQuery(route.query))
@@ -92,15 +100,34 @@ function changeScope(event) {
 
 // ---------- Data ----------
 const scopeId = computed(() => (isAllProjects.value ? ALL_PROJECTS : (project.value?.id ?? null)))
+// Online and offline lists are different sources (the server, the phone): switching reloads.
 const { data, status, error, reload, refresh, refreshSoon } = useAsyncData(
-  () => (scopeId.value ? JSON.stringify(toBugParams(state.value, scopeId.value)) : null),
-  (params) => fetchBugs(JSON.parse(params)),
+  () =>
+    scopeId.value
+      ? JSON.stringify({ params: toBugParams(state.value, scopeId.value), offline: local.offline.value })
+      : null,
+  () => local.listPage(state.value, scopeId.value),
 )
 const bugs = computed(() => data.value?.items ?? [])
 const counts = computed(() => data.value?.counts ?? null)
 const pageInfo = computed(() => describeBugPage(data.value))
 const isLoading = computed(() => isWorkspaceLoading.value || status.value === 'idle' || status.value === 'loading')
 const activeFilterCount = computed(() => countBugFilters(state.value))
+
+// ---------- On this phone (Android app) ----------
+// Online: the bug reports saved on the phone, not sent yet (offline they are in the list itself).
+const phoneDrafts = computed(() => (local.offline.value || !scopeId.value ? [] : local.draftsIn(scopeId.value)))
+const scopeProjectIds = computed(() => (isAllProjects.value ? bugProjects.value.map((item) => item.id) : [scopeId.value]))
+// When the list shown was last kept whole: the oldest of its projects, or '' if one never was.
+const keptAtText = computed(() => {
+  const times = scopeProjectIds.value.map((id) => local.syncedAt.value[id])
+  if (!times.length || times.some((time) => !time)) return ''
+  return formatRelativeTime(times.reduce((oldest, time) => (time < oldest ? time : oldest)))
+})
+const pendingText = computed(() => {
+  const count = local.pendingCount.value
+  return count === 1 ? '1 change to bugs' : `${count} changes to bugs`
+})
 
 // A page that emptied (its last bugs moved out of the filter) shows the last page that still has some.
 watch(data, (page) => {
@@ -158,6 +185,14 @@ const bugForm = reactive({ open: false })
 
 /** Called by BugFormDialog. Throws on failure so the form can show the error. */
 async function submitBug({ projectId, values, files }) {
+  if (local.offline.value) {
+    // The form keeps files back offline; saved on the phone only.
+    if (files.length) throw new Error('Reconnect to upload attachments.')
+    await local.reportBug(projectId, values)
+    toast.success('Saved your bug report on this phone. It hasn’t been sent to the server yet.')
+    refresh()
+    return
+  }
   const created = await createBug(projectId, toBugPayload(values))
   if (files.length) {
     try {
@@ -231,6 +266,33 @@ async function submitBug({ projectId, values, files }) {
 
       <ReadOnlyNotice v-if="readOnlyReason" :message="readOnlyReason" />
 
+      <p v-if="local.offline.value" class="local-note" role="status">
+        <AppIcon name="wifi-off" :size="14" />
+        <span>
+          Offline mode: you are viewing the issues and bug reports saved on this phone<template v-if="keptAtText">,
+            last updated {{ keptAtText }}</template>. They may be out of date.
+          <template v-if="local.pendingCount.value">
+            {{ pendingText }} saved here {{ local.pendingCount.value === 1 ? 'hasn’t' : 'haven’t' }} been sent to the server yet.
+          </template>
+        </span>
+      </p>
+      <p v-else-if="local.pendingCount.value" class="local-note" role="status">
+        <AppIcon name="clock" :size="14" />
+        <span>
+          {{ pendingText }} made offline {{ local.pendingCount.value === 1 ? 'hasn’t' : 'haven’t' }} been sent to the
+          server yet. Those bugs can’t be changed until they’re sent.
+        </span>
+      </p>
+
+      <BasePanel v-if="phoneDrafts.length" title="Saved on this phone" flush class="issues-page__drafts">
+        <BugList
+          :bugs="phoneDrafts"
+          :users-by-id="workspace.usersById"
+          :projects-by-id="workspace.projectsById"
+          :show-project="isAllProjects"
+        />
+      </BasePanel>
+
       <StateMessage
         v-if="status === 'error'"
         variant="error"
@@ -247,7 +309,20 @@ async function submitBug({ projectId, values, files }) {
         </section>
 
         <StateMessage
-          v-if="!isLoading && counts?.total === 0"
+          v-if="!isLoading && counts?.total === 0 && local.offline.value && !keptAtText"
+          icon="wifi-off"
+          title="No bugs saved on this phone yet"
+          description="Bugs are kept here when you open Issues & Bugs while online. You can still report a bug: it’s saved on this phone."
+          class="issues-page__state"
+        >
+          <button v-if="canReport" type="button" class="btn btn--primary btn--sm" @click="bugForm.open = true">
+            <AppIcon name="plus" :size="14" />
+            Report a bug
+          </button>
+        </StateMessage>
+
+        <StateMessage
+          v-else-if="!isLoading && counts?.total === 0"
           icon="bug"
           title="No bugs reported yet"
           :description="
@@ -326,6 +401,7 @@ async function submitBug({ projectId, values, files }) {
         :default-project-id="project && perms.canIn(PROJECT_PERMISSIONS.CREATE_BUGS, project) ? project.id : null"
         :users-by-id="workspace.usersById"
         :submit="submitBug"
+        :fetch-tasks="local.relatedTasks"
         @close="bugForm.open = false"
       />
     </template>
@@ -348,6 +424,24 @@ async function submitBug({ projectId, values, files }) {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-bg-surface);
+}
+
+.issues-page__drafts {
+  margin-bottom: var(--space-6);
+}
+
+.local-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.local-note :deep(svg) {
+  flex-shrink: 0;
+  margin-top: 3px;
 }
 
 .issues-page__scope .form-control {

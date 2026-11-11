@@ -2,7 +2,8 @@
 /*
  * One page of bugs. Each row opens the bug's page. A row is a card on narrow
  * screens and a table-like line on wide ones (container queries: the page's
- * width, not the window's).
+ * width, not the window's). In the Android app, a bug reported offline shows
+ * "Draft" (it has no key yet), and one with unsent changes "Pending sync".
  */
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
@@ -42,7 +43,15 @@ defineProps({
       <li v-for="bug in bugs" :key="bug.id" class="bug-row">
         <div class="bug-row__main">
           <span class="bug-row__meta">
-            <span class="task-key">{{ bug.key }}</span>
+            <span class="task-key">{{ bug.localDraft ? 'Draft' : bug.key }}</span>
+            <BaseBadge
+              v-if="bug.pendingSync"
+              tone="amber"
+              icon="clock"
+              title="Changes to this bug haven’t been sent to the server yet."
+            >
+              Pending sync
+            </BaseBadge>
             <span v-if="showProject && projectsById[bug.projectId]" class="bug-row__project">
               {{ projectsById[bug.projectId].name }}
             </span>
