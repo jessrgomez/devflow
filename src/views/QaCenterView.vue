@@ -4,6 +4,10 @@
  * Test cases grouped by suite with their latest result, a details panel opened
  * from the URL (?case=TC-311), and forms to write test cases and record results.
  * Filters live in the URL too (?q=&suite=&result=).
+ *
+ * Android app (Step 7, useLocalQa): each project's QA data is kept on the phone when it loads.
+ * Offline, it comes from the phone, and results (with the bug report a failure hands off to) are
+ * saved on the phone only, marked Pending sync; writing test cases waits for a connection.
  */
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -18,6 +22,7 @@ import TestCaseFilters from '@/components/qa/TestCaseFilters.vue'
 import TestCaseFormDialog from '@/components/qa/TestCaseFormDialog.vue'
 import TestCaseTable from '@/components/qa/TestCaseTable.vue'
 import TestResultFormDialog from '@/components/qa/TestResultFormDialog.vue'
+import { useLocalQa } from '@/composables/useLocalQa.js'
 import { useProjectQa } from '@/composables/useProjectQa.js'
 import { useTaskFilters } from '@/composables/useTaskFilters.js'
 import { RESULT_FILTERS, getResultMeta } from '@/constants/qaMeta.js'
@@ -27,6 +32,8 @@ import { usePermissions } from '@/composables/usePermissions.js'
 import { canBeGivenWork } from '@/utils/permissions.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+import { QA_MESSAGES } from '@/offline/qaChanges.js'
+import { formatRelativeTime } from '@/utils/dates.js'
 import { computeQaSummary } from '@/utils/dashboardMetrics.js'
 import {
   buildTestCaseRows,
@@ -42,6 +49,7 @@ const route = useRoute()
 const router = useRouter()
 const workspace = useWorkspaceStore()
 const toast = useToastStore()
+const local = useLocalQa()
 
 // ---------- Project (from the URL) ----------
 const project = computed(() => workspace.findProjectByKey(route.params.projectKey))
@@ -50,10 +58,13 @@ const project = computed(() => workspace.findProjectByKey(route.params.projectKe
 // Writing test cases needs qa.create and recording results qa.execute in the project: QA Engineers,
 // the Team Lead and Tech Lead, members without a project role, managers and admins (the API checks the same).
 const perms = usePermissions(project)
-const canWrite = computed(() => perms.canIn(PROJECT_PERMISSIONS.CREATE_TESTS))
-const canRun = computed(() => perms.canIn(PROJECT_PERMISSIONS.RUN_QA))
+// Offline (Android app): test cases are written online only; results follow the offline rules.
+const canWrite = computed(() => !local.offline.value && perms.canIn(PROJECT_PERMISSIONS.CREATE_TESTS))
+const canRun = computed(() => perms.canIn(PROJECT_PERMISSIONS.RUN_QA) && !local.runDenial(project.value?.id))
 const readOnlyReason = computed(() => {
-  if ((canWrite.value && canRun.value) || !project.value) return ''
+  if (!project.value) return ''
+  if (local.offline.value) return local.runDenial(project.value.id)
+  if (canWrite.value && canRun.value) return ''
   const fallback =
     'Your project role doesn’t include QA: you can follow the tests and results here, and QA Engineers or leads run them.'
   return (
@@ -90,12 +101,29 @@ watch(
 )
 
 // ---------- Data ----------
-const qa = useProjectQa(() => project.value?.id)
+const qa = useProjectQa(() => project.value?.id, { local })
+
+// ---------- On this phone (Android app) ----------
+const pendingResults = computed(() => (project.value ? local.pendingCount(project.value.id) : 0))
+const pendingText = computed(() => (pendingResults.value === 1 ? '1 test result' : `${pendingResults.value} test results`))
+const cachedAt = computed(() => (project.value ? local.cachedAt(project.value.id) : null))
+const cachedAtText = computed(() => (cachedAt.value ? formatRelativeTime(cachedAt.value) : ''))
+// Offline, a failure can also name a bug report saved on the phone (e.g. a retest of its test).
+const resultTasks = computed(() => (local.offline.value ? qa.tasks.value : serverTasks.value))
+// Back online with the result form open on a test case whose results are still on the phone.
+watch(local.offline, async (isOffline) => {
+  if (isOffline || !resultForm.open) return
+  await nextTick()
+  const denial = local.caseDenial(resultForm.caseId)
+  if (denial) toast.error(denial)
+})
 
 const isLoading = computed(
   () => isWorkspaceLoading.value || qa.status.value === 'idle' || qa.status.value === 'loading',
 )
 const tasksById = computed(() => Object.fromEntries(qa.tasks.value.map((task) => [task.id, task])))
+// The tasks the forms can name: the server's (a bug report on the phone only shows as a result's bug).
+const serverTasks = computed(() => qa.tasks.value.filter((task) => !task.localDraft))
 const rows = computed(() => buildTestCaseRows(qa.testCases.value, qa.results.value, tasksById.value))
 const suites = computed(() => listSuites(qa.testCases.value))
 const members = computed(() =>
@@ -239,6 +267,12 @@ const resultForm = reactive({ open: false, caseId: null })
 const resultFormRow = computed(() => rows.value.find((row) => row.id === resultForm.caseId) ?? null)
 
 function openRecordResult(row) {
+  // Online, a case with results still on the phone takes no new one until they're sent (Step 8).
+  const denial = local.caseDenial(row.id)
+  if (denial) {
+    notify('error', denial)
+    return
+  }
   resultForm.caseId = row.id
   resultForm.open = true
 }
@@ -261,7 +295,14 @@ async function submitResult(payload) {
   const row = resultFormRow.value
   const bugId = payload.handoff?.taskId ?? row.bugTask?.id
   const bugStatusBefore = tasksById.value[bugId]?.status
+  const offline = local.offline.value
   const saved = await qa.recordResult(row.id, payload)
+  if (offline) {
+    const status = getResultMeta(saved.result.status).label.toLowerCase()
+    const bug = saved.bugTask ? ' and a bug report' : ''
+    notify('success', `Saved ${row.key} as ${status}${bug} on this phone. It hasn’t been sent to the server yet.`)
+    return
+  }
   notify('success', describeSavedResult(row, payload, saved, bugStatusBefore))
 }
 </script>
@@ -314,6 +355,24 @@ async function submitResult(payload) {
 
       <ReadOnlyNotice v-if="readOnlyReason" :message="readOnlyReason" />
 
+      <p v-if="local.offline.value" class="local-note" role="status">
+        <AppIcon name="wifi-off" :size="14" />
+        <span>
+          Offline mode: you are viewing the QA records saved on this phone<template v-if="cachedAtText">, last updated
+            {{ cachedAtText }}</template>. Some information may be outdated. {{ QA_MESSAGES.writeOffline }}
+          <template v-if="pendingResults">
+            {{ pendingText }} saved here {{ pendingResults === 1 ? 'hasn’t' : 'haven’t' }} been sent to the server yet.
+          </template>
+        </span>
+      </p>
+      <p v-else-if="pendingResults" class="local-note" role="status">
+        <AppIcon name="clock" :size="14" />
+        <span>
+          {{ pendingText }} recorded offline {{ pendingResults === 1 ? 'hasn’t' : 'haven’t' }} been sent to the server
+          yet. Those test cases take no new results until they’re sent.
+        </span>
+      </p>
+
       <StateMessage
         v-if="qa.status.value === 'error'"
         variant="error"
@@ -330,7 +389,15 @@ async function submitResult(payload) {
         </section>
 
         <StateMessage
-          v-if="!isLoading && rows.length === 0"
+          v-if="!isLoading && rows.length === 0 && local.offline.value && !cachedAt"
+          icon="wifi-off"
+          title="No QA records saved on this phone yet"
+          description="A project's test cases and results are kept here when its QA Center is opened while online."
+          class="qa-page__state"
+        />
+
+        <StateMessage
+          v-else-if="!isLoading && rows.length === 0"
           icon="qa"
           title="No test cases yet"
           description="Write the first test case: the steps to run and what should happen. Then record results as you test."
@@ -398,7 +465,7 @@ async function submitResult(payload) {
       <TestCaseFormDialog
         :open="caseForm.open"
         :test-case="caseForm.testCase"
-        :tasks="qa.tasks.value"
+        :tasks="serverTasks"
         :suites="suites"
         :submit="submitTestCase"
         @close="caseForm.open = false"
@@ -408,7 +475,7 @@ async function submitResult(payload) {
         :open="resultForm.open"
         :row="resultFormRow"
         :members="members"
-        :tasks="qa.tasks.value"
+        :tasks="resultTasks"
         :can-report-bugs="perms.canIn(PROJECT_PERMISSIONS.CREATE_BUGS)"
         :sees-bugs="perms.canIn(PROJECT_PERMISSIONS.VIEW_BUGS)"
         :submit="submitResult"
@@ -434,6 +501,20 @@ async function submitResult(payload) {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-bg-surface);
+}
+
+.local-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.local-note :deep(svg) {
+  flex-shrink: 0;
+  margin-top: 3px;
 }
 
 .stat-grid {

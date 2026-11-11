@@ -1,5 +1,8 @@
 <script setup>
-/* Every result recorded for one test case, newest first, with notes, evidence and the linked bug. */
+/*
+ * Every result recorded for one test case, newest first, with notes, evidence and the linked bug.
+ * A result recorded offline in the Android app (Step 7) shows "Pending sync" and its phone time.
+ */
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import TaskKeyLink from '@/components/tasks/TaskKeyLink.vue'
@@ -33,8 +36,18 @@ const exactTimeFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', 
       <div class="history__top">
         <TestResultBadge :status="result.status" />
         <BaseBadge v-if="result.retestOfResultId" tone="violet" icon="refresh">Retest</BaseBadge>
+        <BaseBadge
+          v-if="result.pendingSync"
+          tone="amber"
+          icon="clock"
+          title="This result hasn’t been sent to the server yet."
+        >
+          Pending sync
+        </BaseBadge>
         <span class="history__meta">
           {{ usersById[result.executedById]?.name ?? 'Someone' }} ·
+          <!-- A result recorded offline has the phone's time, not yet the server's. -->
+          <template v-if="result.localRecordedAt">saved on this phone</template>
           <time :datetime="result.executedAt" :title="exactTimeFormat.format(new Date(result.executedAt))">
             {{ formatRelativeTime(result.executedAt) }}
           </time>

@@ -68,10 +68,11 @@ const routes = [
       },
       {
         // /qa opens the selected project (the view adds its key); the view sets the full title.
+        // offline: the Android app keeps each project's QA data on the phone (Step 7).
         path: 'qa/:projectKey?',
         name: 'qa',
         component: () => import('@/views/QaCenterView.vue'),
-        meta: { title: 'QA Center', module: 'qa' },
+        meta: { title: 'QA Center', module: 'qa', offline: true },
       },
       {
         // /releases opens the selected project (the view adds its key); ?release=2.14.0 opens a release.

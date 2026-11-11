@@ -1,4 +1,4 @@
-import { computed, toValue } from 'vue'
+import { computed, toValue, watch } from 'vue'
 import { useAsyncData } from './useAsyncData.js'
 import { useLiveEvents } from './useLiveEvents.js'
 import { createTestCase, fetchProjectQa, recordTestResult, updateTestCase } from '@/services/qaService.js'
@@ -10,15 +10,20 @@ const LIVE_LISTS = { 'testCase.saved': 'testCases', 'testResult.saved': 'results
  * One project's QA data (test cases, results, tasks) plus the actions that change it.
  *
  *   const qa = useProjectQa(() => project.value?.id)
+ *   const qa = useProjectQa(() => project.value?.id, { local: useLocalQa() })  // Android app (Step 7)
  *
  * Actions throw when the save fails, so the caller can show the error.
  * A save that finishes after the user switched projects doesn't touch the new project's data.
  * What others save in this project (cases, results, bug tasks) arrives live.
+ *
+ * With `local`, the data comes from the phone offline, and results recorded offline are saved on
+ * the phone only; going offline or back online loads the data again in the background.
  */
-export function useProjectQa(projectSource) {
+export function useProjectQa(projectSource, { local = null } = {}) {
   const { data, status, error, reload, refresh } = useAsyncData(projectSource, (projectId) =>
-    fetchProjectQa(projectId),
+    local ? local.loadProjectQa(projectId) : fetchProjectQa(projectId),
   )
+  if (local) watch(local.offline, () => refresh())
 
   const testCases = computed(() => data.value?.testCases ?? [])
   const results = computed(() => data.value?.results ?? [])
@@ -60,9 +65,26 @@ export function useProjectQa(projectSource) {
     return saved
   }
 
+  /** The case's newest result (server's or the phone's), or null. */
+  function latestResultOf(testCaseId) {
+    return results.value
+      .filter((result) => result.testCaseId === testCaseId)
+      .reduce((newest, result) => (!newest || result.executedAt > newest.executedAt ? result : newest), null)
+  }
+
   /** Resolves with { result, bugTask } (see qaService.recordTestResult). */
   async function recordResult(testCaseId, input) {
-    const saved = await recordTestResult(testCaseId, input)
+    let saved
+    if (local?.offline.value) {
+      const testCase = testCases.value.find((item) => item.id === testCaseId)
+      if (!testCase) throw new Error('This test case isn’t saved on this phone.')
+      // The project's bugs, and the bug reports saved on the phone (Step 8 sends them first).
+      const bugTaskIds = tasks.value.filter((task) => task.type === 'bug').map((task) => task.id)
+      saved = await local.recordResult(testCase, input, { bugTaskIds })
+    } else {
+      if (local) await local.assertCanRecord(testCaseId, input, latestResultOf(testCaseId)?.bugTaskId ?? null)
+      saved = await recordTestResult(testCaseId, input)
+    }
     update(saved.result.projectId, {
       results: upsert(results.value, saved.result), // the live update may have added it already
       tasks: saved.bugTask ? upsert(tasks.value, saved.bugTask) : tasks.value,
