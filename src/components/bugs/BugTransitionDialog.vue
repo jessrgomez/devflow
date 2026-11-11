@@ -44,6 +44,7 @@ watch(note, () => {
 })
 
 async function handleSubmit() {
+  if (saving.value) return // a second submit while the first is saving would take the step twice
   submitted.value = true
   error.value = validateTransitionNote(props.action, note.value)
   if (error.value) {

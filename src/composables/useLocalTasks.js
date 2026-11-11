@@ -18,9 +18,11 @@
  */
 import { computed, ref, shallowRef } from 'vue'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
+import { BUG_ENTITY, withBugChangesOnTask } from '@/offline/bugChanges.js'
 import {
   OPERATIONS,
   PENDING_MESSAGES,
+  TASK_ENTITY,
   draftTask,
   withChanges,
   withPending,
@@ -68,11 +70,29 @@ export function useLocalTasks() {
 
   const offline = computed(() => enabled && auth.isOffline)
   const operations = shared.operations
+  // The queue as last read online has bug changes too (Step 6): they lock their bug here as well.
+  const taskOperations = computed(() => operations.value.filter((op) => op.entity === TASK_ENTITY))
   const updates = computed(
-    () => new Map(operations.value.filter((op) => op.operation === OPERATIONS.UPDATE).map((op) => [op.entityId, op])),
+    () => new Map(taskOperations.value.filter((op) => op.operation === OPERATIONS.UPDATE).map((op) => [op.entityId, op])),
+  )
+  const bugUpdates = computed(
+    () =>
+      new Map(
+        operations.value
+          .filter((op) => op.entity === BUG_ENTITY && op.operation === OPERATIONS.UPDATE)
+          .map((op) => [op.entityId, op]),
+      ),
   )
   const pendingIds = computed(() => new Set(operations.value.map((op) => op.entityId)))
-  const pendingCount = computed(() => operations.value.length)
+  const pendingCount = computed(() => taskOperations.value.length)
+
+  /** The tasks with the pending changes on top: the tasks' own, and a bug's (Issues & Bugs, Step 6). */
+  function withAllPending(tasks, ops) {
+    const bugOps = new Map(ops.filter((op) => op.entity === BUG_ENTITY && op.operation === OPERATIONS.UPDATE).map((op) => [op.entityId, op]))
+    return withPending(tasks, ops).map((task) =>
+      task.type === 'bug' && bugOps.has(task.id) ? withBugChangesOnTask(task, bugOps.get(task.id)) : task,
+    )
+  }
 
   const signedInAs = (userId) => () => auth.user?.id === userId
   // Offline, only projects of the snapshot; online the server already decided which tasks to send.
@@ -103,7 +123,7 @@ export function useLocalTasks() {
       operations.value = saved.operations
       shared.unreadable.value = false
       cachedAt.value = saved.cachedAt
-      return visible(withPending(saved.tasks, saved.operations))
+      return visible(withAllPending(saved.tasks, saved.operations))
     }
     const tasks = await fetchAssignedTasks(userId)
     try {
@@ -121,7 +141,7 @@ export function useLocalTasks() {
   async function withPendingOnline(tasks, { projectId } = {}) {
     if (!enabled) return tasks
     await refreshPending()
-    const shown = withPending(tasks, operations.value)
+    const shown = withAllPending(tasks, operations.value)
     return shown.filter(
       (task) => !task.localDraft || (projectId ? task.projectId === projectId : Boolean(workspace.projectsById[task.projectId])),
     )
@@ -130,7 +150,9 @@ export function useLocalTasks() {
   /** A task from the server (live update), with its pending change on top. */
   function overlay(task) {
     const op = updates.value.get(task.id)
-    return op ? withChanges(task, op) : task
+    if (op) return withChanges(task, op)
+    const bugOp = task.type === 'bug' ? bugUpdates.value.get(task.id) : null
+    return bugOp ? withBugChangesOnTask(task, bugOp) : task
   }
 
   /** Whether the queue, as last read, has a change of this task (or id). */
@@ -163,7 +185,7 @@ export function useLocalTasks() {
     if (!workspace.projectsById[projectId] || !auth.canIn(projectId, PROJECT_PERMISSIONS.CREATE_TASKS)) {
       throw new Error('You can’t create tasks in this project.')
     }
-    if (input.type === 'bug') throw new Error('Report bugs in Issues & Bugs once you’re back online.')
+    if (input.type === 'bug') throw new Error('Report bugs in Issues & Bugs: it works offline too.')
     if (!NEW_TASK_STATUSES.includes(input.status)) throw new Error('A new task starts in To do or In progress.')
     if (input.assigneeId && input.assigneeId !== userId) throw new Error(PENDING_MESSAGES.assigneeOffline)
     let op

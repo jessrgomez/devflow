@@ -4,6 +4,12 @@
  * attachments and QA evidence, comments, history and QA results, with the
  * workflow steps the signed-in user can take now (the API lists them and checks
  * them again when one is taken). Changes by others arrive live.
+ *
+ * Android app (Step 6, useLocalBugs): each bug opened online is kept on the phone. Offline, it opens
+ * from the phone; edits and the steps allowed offline (triage, start work, send to QA) are saved on
+ * the phone only, marked Pending sync, and the comments, history, QA results and files wait for a
+ * connection. A bug report saved offline (DRAFT-…) opens from the phone too. Online, a bug with
+ * changes not sent yet can't be changed until they're sent (Step 8).
  */
 import { computed, reactive, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -22,6 +28,7 @@ import BugTransitionDialog from '@/components/bugs/BugTransitionDialog.vue'
 import TaskPriority from '@/components/tasks/TaskPriority.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
+import { DRAFT_KEY, useLocalBugs } from '@/composables/useLocalBugs.js'
 import {
   BUG_ACTIONS,
   BUG_STATUSES,
@@ -31,9 +38,9 @@ import {
 } from '@/constants/bugMeta.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { getStatusMeta, getTypeMeta } from '@/constants/taskMeta.js'
+import { BUG_MESSAGES } from '@/offline/bugChanges.js'
 import {
   attachFiles,
-  fetchBug,
   fetchBugHistory,
   fetchBugTestResults,
   transitionBug,
@@ -50,14 +57,26 @@ const route = useRoute()
 const workspace = useWorkspaceStore()
 const auth = useAuthStore()
 const toast = useToastStore()
+const local = useLocalBugs()
 
 const bugKey = computed(() => String(route.params.bugKey ?? '').toUpperCase())
 
 // ---------- Data ----------
-const { data: bug, status, error, reload, refresh, refreshSoon } = useAsyncData(bugKey, fetchBug)
-const history = useAsyncData(bugKey, fetchBugHistory)
+// From the server, or from the phone (offline, or a report saved on it).
+const { data: bug, status, error, reload, refresh, refreshSoon } = useAsyncData(bugKey, (key) => local.loadBug(key))
+// Going offline or back online: loaded again in the background, so the page (and a dialog with
+// what was typed in it) stays open meanwhile.
+watch(local.offline, () => refresh())
+// What only the server has (history, QA results, comments, files): not offline, nor for a report
+// saved on the phone (before it loads: a key like one, in the app).
+const onServer = computed(() => {
+  if (local.offline.value) return false
+  if (bug.value) return !bug.value.localDraft
+  return !(local.enabled && DRAFT_KEY.test(bugKey.value))
+})
+const history = useAsyncData(() => (onServer.value ? bugKey.value : null), fetchBugHistory)
 // The QA Center's runs of this fix: only for those who can see the QA Center in this project.
-const seesQa = computed(() => Boolean(bug.value) && auth.canIn(bug.value.projectId, 'qa.view'))
+const seesQa = computed(() => onServer.value && Boolean(bug.value) && auth.canIn(bug.value.projectId, 'qa.view'))
 const qaRuns = useAsyncData(() => (seesQa.value ? bug.value.id : null), fetchBugTestResults)
 
 const isLoading = computed(() => status.value === 'idle' || status.value === 'loading')
@@ -68,7 +87,7 @@ const project = computed(() => (bug.value ? workspace.projectsById[bug.value.pro
 watch(
   bug,
   (current) => {
-    if (current) document.title = `${current.key} ${current.title} · Issues & Bugs · DevFlow`
+    if (current) document.title = `${current.localDraft ? 'Draft' : current.key} ${current.title} · Issues & Bugs · DevFlow`
   },
   { immediate: true },
 )
@@ -100,18 +119,26 @@ useLiveEvents((event) => {
 // ---------- Permissions (from the API: what this person can do now) ----------
 const perms = usePermissions(project)
 const canWork = perms.canWork
+// Android app: locked online while changes wait to be sent; offline, the offline rules.
+const localDenial = computed(() => local.editDenial(bug.value))
 const readOnlyReason = computed(() => {
   if (!bug.value) return ''
   if (!canWork.value) return perms.readOnlyReason.value
+  if (localDenial.value || local.offline.value) return localDenial.value
   const cantEdit = perms.whyNot(PROJECT_PERMISSIONS.UPDATE_BUGS)
   if (cantEdit) return cantEdit
   if (!bug.value.canEdit) return `${bug.value.key} is closed. Reopen it to change it or add files.`
   return ''
 })
 const canComment = computed(() => perms.canIn(PROJECT_PERMISSIONS.CHAT))
-const availableActions = computed(() =>
-  BUG_ACTIONS.filter((action) => bug.value?.availableActions.includes(action.key)),
-)
+const canEditNow = computed(() => Boolean(bug.value) && !localDenial.value && (local.offline.value || bug.value.canEdit))
+/** The steps offered: the API's list online; offline, the ones the offline rules allow. */
+const actionKeys = computed(() => {
+  if (!bug.value) return []
+  if (local.offline.value) return local.steps(bug.value)
+  return localDenial.value ? [] : bug.value.availableActions
+})
+const availableActions = computed(() => BUG_ACTIONS.filter((action) => actionKeys.value.includes(action.key)))
 
 /** The step that moves a bug forward from each status. */
 const NEXT_STEP = {
@@ -130,17 +157,22 @@ const NEXT_STEP = {
 const waitingFor = computed(() => {
   const current = bug.value
   if (!current || !canWork.value) return ''
+  if (current.localDraft) return BUG_MESSAGES.draftSteps
+  if (!local.offline.value && localDenial.value) return '' // the notice above says why
   const next = NEXT_STEP[current.status]
-  if (next && current.availableActions.includes(next)) return ''
+  if (next && actionKeys.value.includes(next)) return ''
+  if (local.offline.value && ['start_qa', 'pass_qa', 'close'].includes(next)) return BUG_MESSAGES.actionNeedsServer
   const name = (id) => workspace.usersById[id]?.name
   const canAssign = perms.canIn(PROJECT_PERMISSIONS.ASSIGN_BUGS)
   return {
     open: 'Waiting for the Project Manager, Team Lead or Tech Lead to triage it.',
     triaged: current.assigneeId
       ? `Waiting for ${name(current.assigneeId) ?? 'the assignee'} to start work.`
-      : canAssign
-        ? 'Assign someone (Edit) so work can start.'
-        : 'Waiting for the Project Manager or a lead to assign it.',
+      : local.offline.value
+        ? 'Someone has to be assigned before work starts: assigning needs a connection.'
+        : canAssign
+          ? 'Assign someone (Edit) so work can start.'
+          : 'Waiting for the Project Manager or a lead to assign it.',
     in_progress: `Being fixed by ${name(current.assigneeId) ?? 'the assignee'}.`,
     ready_for_qa: 'Waiting for a QA Engineer, Team Lead or Tech Lead who didn’t work on the fix to test it.',
     qa_testing: `Being tested by ${name(current.qaTesterId) ?? 'QA'}. Only a QA Engineer, Team Lead or Tech Lead who didn’t work on the fix can verify it.`,
@@ -158,6 +190,14 @@ function openStep(action) {
 }
 
 async function takeStep(note) {
+  if (local.offline.value) {
+    bug.value = await local.takeStep(bug.value, step.action, note)
+    toast.success(
+      `Saved on this phone: ${bug.value.key} is ${getBugStatusMeta(bug.value.status).label.toLowerCase()} here. It hasn’t been sent to the server yet.`,
+    )
+    return
+  }
+  await local.assertEditable(bug.value)
   try {
     const saved = await transitionBug(bug.value.key, { action: step.action, expectedStatus: bug.value.status, note })
     showSaved(saved)
@@ -173,6 +213,19 @@ async function takeStep(note) {
 const editForm = reactive({ open: false })
 
 async function saveEdit({ values }) {
+  if (local.offline.value) {
+    const saved = await local.editBug(bug.value, values)
+    if (!saved) return
+    bug.value = saved
+    const name = saved.localDraft ? 'your bug report' : saved.key
+    toast.success(
+      saved.revertedLocally
+        ? `${saved.key} is back as it is on the server: nothing to send.`
+        : `Saved the changes to ${name} on this phone. They haven’t been sent to the server yet.`,
+    )
+    return
+  }
+  await local.assertEditable(bug.value)
   const changes = changedBugFields(bug.value, values)
   if (Object.keys(changes).length === 0) return
   const saved = await updateBug(bug.value.key, changes)
@@ -181,6 +234,8 @@ async function saveEdit({ values }) {
 }
 
 async function upload(files) {
+  if (local.offline.value) throw new Error(BUG_MESSAGES.attachmentsOffline)
+  await local.assertEditable(bug.value)
   const saved = await attachFiles(bug.value.key, files)
   showSaved(saved)
   toast.success(files.length === 1 ? `Attached ${files[0].name}.` : `Attached ${files.length} files.`)
@@ -189,6 +244,12 @@ async function upload(files) {
 // ---------- Display ----------
 const statusIndex = computed(() => BUG_STATUSES.findIndex((item) => item.key === bug.value?.status))
 const person = (id) => workspace.usersById[id] ?? null
+// Offline: a bug only listed (never opened online) has no description or steps on the phone.
+const summaryOnly = computed(() => local.offline.value && !local.hasDetails(bug.value))
+const detailsAsOf = computed(() =>
+  local.offline.value && local.detailsOutdated(bug.value) ? formatDateTime(bug.value.detailUpdatedAt) : '',
+)
+const notKept = 'Not saved on this phone. Open this bug once while online to keep its details.'
 const qaEvidence = computed(() =>
   (qaRuns.data.value ?? []).flatMap((run) => run.result.evidence ?? []).filter((item) => item.type === 'file'),
 )
@@ -214,7 +275,11 @@ const qaEvidence = computed(() =>
       v-else-if="isNotFound"
       icon="bug"
       title="Bug not found"
-      :description="`There's no bug with the ID “${bugKey}” in your projects. It may be a task, belong to a project you're not on, or the ID may be mistyped.`"
+      :description="
+        error?.offline
+          ? error.message
+          : `There's no bug with the ID “${bugKey}” in your projects. It may be a task, belong to a project you're not on, or the ID may be mistyped.`
+      "
       class="bug-page__state"
     >
       <RouterLink :to="{ name: 'issues' }" class="btn btn--secondary btn--sm">Back to Issues & Bugs</RouterLink>
@@ -234,7 +299,7 @@ const qaEvidence = computed(() =>
       <header class="bug-header">
         <div class="bug-header__text">
           <p class="bug-header__eyebrow">
-            <span class="task-key">{{ bug.key }}</span>
+            <span class="task-key">{{ bug.localDraft ? 'Draft' : bug.key }}</span>
             <span v-if="project">· {{ project.name }}</span>
           </p>
           <h1 class="bug-header__title">{{ bug.title }}</h1>
@@ -259,12 +324,24 @@ const qaEvidence = computed(() =>
             <AppIcon :name="action.icon" :size="16" />
             {{ action.label }}
           </button>
-          <button v-if="bug.canEdit" type="button" class="btn btn--secondary" @click="editForm.open = true">
+          <button v-if="canEditNow" type="button" class="btn btn--secondary" @click="editForm.open = true">
             <AppIcon name="pencil" :size="16" />
             Edit
           </button>
         </div>
       </header>
+
+      <p v-if="bug.pendingSync" class="form-alert form-alert--info bug-page__pending" role="status">
+        <AppIcon name="clock" :size="16" />
+        <span v-if="bug.localDraft">
+          <strong>Saved on this phone.</strong> This bug report hasn’t been sent to the server yet, so it has no ID.
+        </span>
+        <span v-else><strong>Pending sync.</strong> Changes to this bug haven’t been sent to the server yet.</span>
+      </p>
+      <p v-if="detailsAsOf" class="bug-page__waiting" role="note">
+        <AppIcon name="clock" :size="14" />
+        The description, steps and results are as of {{ detailsAsOf }}; the rest is more recent.
+      </p>
 
       <ReadOnlyNotice v-if="readOnlyReason" :message="readOnlyReason" />
 
@@ -287,11 +364,15 @@ const qaEvidence = computed(() =>
       <div class="bug-layout">
         <div class="bug-layout__main">
           <BasePanel title="Description">
-            <p v-if="bug.description" class="bug-text">{{ bug.description }}</p>
+            <p v-if="summaryOnly" class="bug-text bug-text--empty">{{ notKept }}</p>
+            <p v-else-if="bug.description" class="bug-text">{{ bug.description }}</p>
             <p v-else class="bug-text bug-text--empty">No description.</p>
           </BasePanel>
 
-          <BasePanel title="Steps to reproduce">
+          <BasePanel v-if="summaryOnly" title="Steps to reproduce">
+            <p class="bug-text bug-text--empty">{{ notKept }}</p>
+          </BasePanel>
+          <BasePanel v-else title="Steps to reproduce">
             <p v-if="bug.stepsToReproduce" class="bug-text">{{ bug.stepsToReproduce }}</p>
             <p v-else class="bug-text bug-text--empty">Not written yet.</p>
             <div class="bug-results">
@@ -311,11 +392,18 @@ const qaEvidence = computed(() =>
           </BasePanel>
 
           <BasePanel title="Attachments & evidence">
+            <p v-if="bug.localDraft" class="bug-text bug-text--empty">
+              Files can be added once this report is on the server. {{ BUG_MESSAGES.attachmentsOffline }}
+            </p>
+            <p v-else-if="summaryOnly" class="bug-text bug-text--empty">
+              {{ notKept }} {{ BUG_MESSAGES.attachmentsOffline }}
+            </p>
             <BugAttachments
-              :attachments="bug.attachments"
+              v-else
+              :attachments="bug.attachments ?? []"
               :users-by-id="workspace.usersById"
-              :can-add="bug.canEdit"
-              :read-only-reason="readOnlyReason"
+              :can-add="canEditNow && onServer"
+              :read-only-reason="local.offline.value ? BUG_MESSAGES.attachmentsOffline : readOnlyReason"
               :upload="upload"
             />
             <p v-if="qaEvidence.length" class="bug-page__evidence-note">
@@ -324,7 +412,12 @@ const qaEvidence = computed(() =>
             </p>
           </BasePanel>
 
-          <BasePanel v-if="auth.canIn(bug.projectId, 'chat.view')" title="Comments">
+          <BasePanel v-if="auth.canIn(bug.projectId, 'chat.view') && !onServer" title="Comments">
+            <p class="bug-text bug-text--empty">
+              {{ bug.localDraft ? 'Comments open once this report is on the server.' : 'Comments need a connection.' }}
+            </p>
+          </BasePanel>
+          <BasePanel v-else-if="auth.canIn(bug.projectId, 'chat.view')" title="Comments">
             <BugComments
               :bug="bug"
               :project-key="project?.key ?? ''"
@@ -336,7 +429,12 @@ const qaEvidence = computed(() =>
             />
           </BasePanel>
 
-          <BasePanel title="History">
+          <BasePanel v-if="!onServer" title="History">
+            <p class="bug-text bug-text--empty">
+              {{ bug.localDraft ? 'The history starts once this report is on the server.' : 'The history needs a connection.' }}
+            </p>
+          </BasePanel>
+          <BasePanel v-else title="History">
             <BugHistory
               :events="history.data.value ?? []"
               :users-by-id="workspace.usersById"
@@ -382,8 +480,12 @@ const qaEvidence = computed(() =>
               <div>
                 <dt>Related task</dt>
                 <dd>
+                  <span v-if="bug.relatedTask && (bug.relatedTask.localDraft || !onServer)">
+                    <span class="task-key">{{ bug.relatedTask.localDraft ? 'Draft' : bug.relatedTask.key }}</span>
+                    {{ bug.relatedTask.title }}
+                  </span>
                   <RouterLink
-                    v-if="bug.relatedTask && project"
+                    v-else-if="bug.relatedTask && project"
                     :to="{ name: 'project-board', params: { projectKey: project.key }, query: { task: bug.relatedTask.key } }"
                     class="task-link"
                   >
@@ -392,6 +494,7 @@ const qaEvidence = computed(() =>
                   <span v-if="bug.relatedTask" class="bug-details__sub">
                     {{ getTypeMeta(bug.relatedTask.type).label }} · {{ getStatusMeta(bug.relatedTask.status).label }}
                   </span>
+                  <template v-else-if="summaryOnly">Not saved on this phone</template>
                   <template v-else>None</template>
                 </dd>
               </div>
@@ -399,12 +502,13 @@ const qaEvidence = computed(() =>
                 <dt>On the board</dt>
                 <dd>
                   <RouterLink
-                    v-if="project"
+                    v-if="project && onServer"
                     :to="{ name: 'project-board', params: { projectKey: project.key }, query: { task: bug.key } }"
                     class="task-link"
                   >
                     {{ getStatusMeta(bug.boardStatus).label }}
                   </RouterLink>
+                  <template v-else>{{ getStatusMeta(bug.boardStatus).label }}</template>
                 </dd>
               </div>
               <div>
@@ -412,7 +516,7 @@ const qaEvidence = computed(() =>
                 <dd>{{ formatDateTime(bug.createdAt) }}</dd>
               </div>
               <div>
-                <dt>Last updated</dt>
+                <dt>{{ bug.localDraft ? 'Saved on this phone' : 'Last updated' }}</dt>
                 <dd>{{ formatDateTime(bug.updatedAt) }}</dd>
               </div>
               <div v-if="bug.closedAt">
@@ -449,6 +553,7 @@ const qaEvidence = computed(() =>
         :projects="workspace.projects"
         :users-by-id="workspace.usersById"
         :submit="saveEdit"
+        :fetch-tasks="local.relatedTasks"
         @close="editForm.open = false"
       />
     </template>
@@ -472,6 +577,10 @@ const qaEvidence = computed(() =>
 
 .bug-page__back:hover {
   color: var(--color-link);
+}
+
+.bug-page__pending {
+  margin-bottom: var(--space-4);
 }
 
 .bug-page__skeleton {

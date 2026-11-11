@@ -104,7 +104,7 @@ marked "Pending sync". Other pages say they need a connection. Nothing is sent t
     signing in** removes everyone else's local data and offline access. **The server ending the sign-in** removes offline
     access; local data stays encrypted and unreachable until the same person signs in online again.
   - **Offline, pages need a connection:** each says so instead of asking the server (route meta `offline: true` marks
-    the ones that keep data: My Tasks). Live updates pause until the server is back.
+    the ones that keep data: My Tasks, Issues & Bugs). Live updates pause until the server is back.
 - **Offline My Tasks** (`src/composables/useLocalTasks.js`, rules in `src/offline/taskChanges.js`, phone side in
   `src/platform/offlineTasks.js`):
   - **Kept:** each time My Tasks loads online, the tasks assigned to you (the server's whole list) replace the copy on
@@ -117,7 +117,7 @@ marked "Pending sync". Other pages say they need a connection. Nothing is sent t
     assigned to you, To do or In progress only, never bugs.
   - **What can change offline:** title, description, priority, due date, story points; status: start, send to review,
     move back. **Not offline:** the assignee (the server checks project membership), passing review or QA (the server
-    knows who worked on the task), bugs (Issues & Bugs), the team workload view. Permissions are the snapshot's
+    knows who worked on the task), bugs (they follow their own workflow: Issues & Bugs), the team workload view. Permissions are the snapshot's
     (provisional): the server checks every change again when it's sent.
   - **Back online:** the server's list loads again with the unsent changes still on top. A task with unsent changes
     can't be changed online until they're sent, on any page (My Tasks, the project board, release planning): the
@@ -129,6 +129,40 @@ marked "Pending sync". Other pages say they need a connection. Nothing is sent t
     unsent change on the phone (counted, not deleted) but may not show in the list. "One operation per task" is a rule
     of the code, not a unique index. A change made back to the server's value only stops being a change while the
     server still has that value.
+- **Offline Issues & Bugs** (`src/composables/useLocalBugs.js`, rules in `src/offline/bugChanges.js`, phone side in
+  `src/platform/offlineBugs.js`), built like offline My Tasks, in the same queue (entity `bug`):
+  - **Kept:** every page of the list and every bug opened online, merged into the copy on the phone (a summary from
+    the list keeps the details from the bug's page). At most every 5 minutes per list, the whole list of the projects
+    shown is read too (every page, oldest first, 50 at a time, up to 2,000 bugs), then the full bugs assigned to or
+    reported by you (up to 20 at a time). Bugs are forgotten only after a whole list arrived (never from one page, nor
+    from a list that changed while it was read), never with unsent changes, and when Issues & Bugs is turned off for
+    you in a project (after the next online check).
+  - **Offline:** the list comes from the phone, searched (key, title, description), filtered, sorted and paged as the
+    API does, for the projects whose Issues & Bugs you see in the offline snapshot, with "last updated". A bug opens
+    from the phone; one never opened online has only its summary there (no description or steps, and it can't be
+    edited offline). Comments, history, QA results and files need a connection.
+  - **Bug reports offline** are drafts: id `local-<uuid>`, `DRAFT-XXXXXXXX` instead of a key (never a project's),
+    Open and unassigned. The related task can be a task on the phone (My Tasks, or a task draft: its local id is kept
+    for Step 8). Files can't be attached offline: the form says "Reconnect to upload attachments" and won't drop files
+    chosen before going offline.
+  - **What can change offline:** title, description, steps, expected and actual result, severity, priority,
+    environment, browser/device; and the steps triage, start work and send to QA, with the server's rules for who may
+    take them (BugWorkflow.java), kept in order with their notes. **Not offline:** the assignee, the related task of a
+    bug already on the server, testing, verifying, failing QA, closing and reopening (the server checks who worked on
+    the fix and when the bug was closed), a closed bug, files. Bugs have no version: each change keeps the bug's
+    `updatedAt` and status from when it was first changed, and each field's original value.
+  - **Back online:** as for tasks: the changes stay on top, the bug can't be changed online (Issues & Bugs, the board,
+    My Tasks) until they're sent, and nothing is sent. The reports saved on the phone show above the server's list.
+  - **Kept safely:** an answer that arrives late (a long list read, a slow request) never replaces a newer copy of a
+    bug; a bug kept while the whole list was being read isn't forgotten by it; and bugs of a project whose Issues &
+    Bugs was just turned off for you aren't kept. Going offline or back online with a bug's form open keeps what was
+    typed (the assignee, and a server bug's related task, go back: they can't change offline).
+  - **For Step 8:** each step taken offline has its own id (`transitions[].id`) for its own Idempotency-Key (one
+    operation is several requests: the field changes, then each step with `expectedStatus: from`).
+  - **Limitations until sync:** QA Center results can still move a bug that has unsent changes (Step 7 covers the QA
+    Center offline). The list's counts are the phone's offline. A bug only listed, never opened online or fetched as
+    yours, can't be edited offline. Offline, a bug's steps taken on the phone show on its Issues & Bugs page, and as
+    its column on My Tasks; the board's other pages need a connection anyway.
 - **Live updates:** the app asks for a one-time ticket (30 seconds) with its token, then opens `/api/live?ticket=...`
   (a WebSocket can't send the token). Signing the phone out closes it.
 - **Phone-specific behavior** (`src/platform/nativeApp.js`, nothing in a browser): the hardware back button
@@ -173,11 +207,13 @@ npm run android:open     # open android/ in Android Studio, then Run (or: npx ca
 
 ### Local database (Android app)
 
-The Android app has a local SQLite database: My Tasks is kept there, with the changes made offline, and the cleanup
-on signing in and out uses it. No sync yet. The app opens it at start-up and keeps its schema up to date; if that
+The Android app has a local SQLite database: My Tasks and Issues & Bugs are kept there, with the changes made
+offline, and the cleanup on signing in and out uses it. No sync yet. The app opens it at start-up and keeps its schema up to date; if that
 fails, the app works as before online (My Tasks then has nothing offline).
 
-- **Where:** `src/offline/`, loaded only inside the app (a browser never downloads it).
+- **Where:** `src/offline/`. The database and repository load only inside the app (a browser never downloads
+  them); the pure rule files (`taskChanges.js`, `bugChanges.js`) are small and also part of the browser build, where
+  nothing calls them for data.
   - `database.js`: one connection, reused; statements run one at a time; transactions; migrations.
   - `migrations.js`: the schema, one numbered migration per version.
   - `localRepository.js`: the only way to read or write local data.
@@ -186,8 +222,8 @@ fails, the app works as before online (My Tasks then has nothing offline).
   (when data was last brought up to date); `pending_operations` (offline changes waiting to be sent).
   - **Pending operations:** `changePendingOperation()` reads and rewrites an entity's one operation in a transaction
     (merged in place: same id and place in the queue); `pendingOperations()` lists them in the order first made. Each
-    has a client UUID (the future Idempotency-Key) and `base_version` (the server version it started from). No schema
-    change was needed.
+    has a client UUID (the future Idempotency-Key) and `base_version` (the server version it started from; bugs have
+    none, so theirs keep `baseUpdatedAt` and `baseStatus` in the payload). No schema change was needed (Steps 5 and 6).
   - **Each row** keeps the server's JSON as returned (`payload`), plus the few columns queries filter on.
   - **Times** are UTC ISO strings with milliseconds, as the API sends them.
 - **One user, one server:** every row belongs to a workspace (the server's address) and a user, and the

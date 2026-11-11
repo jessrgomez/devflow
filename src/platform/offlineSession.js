@@ -11,6 +11,8 @@
  *   access is removed; local data stays encrypted and unreachable until this person signs in
  *   online again (another person signing in removes it).
  */
+import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
+import { BUG_LIST_SYNC } from '@/offline/bugChanges.js'
 import { LocalDatabaseError } from '@/offline/database.js'
 import { localDatabase } from '@/offline/localDatabase.js'
 import { clearAllLocalData, createLocalRepository } from '@/offline/localRepository.js'
@@ -107,6 +109,11 @@ export function afterOnlineCheck({ verifiedAt, session, users, projects, permiss
     )
     await attempt('remove data of projects you left', () =>
       repositoryFor(session.user.id).keepOnlyProjects(projects.map((project) => project.id)),
+    )
+    // Bugs only of the projects whose Issues & Bugs the person still sees (Step 6).
+    const seesBugs = projects.filter((project) => permissionsByProject?.[project.id]?.includes(PROJECT_PERMISSIONS.VIEW_BUGS))
+    await attempt('remove bugs you can no longer see', () =>
+      repositoryFor(session.user.id).keepOnlyProjectsOf('bugs', seesBugs.map((project) => project.id), BUG_LIST_SYNC),
     )
   })
 }

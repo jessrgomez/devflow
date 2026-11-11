@@ -16,9 +16,9 @@
  * Payloads are kept as the API returned them, including fields worked out for the person at that
  * moment (a bug's availableActions, canEdit): they describe the past, never decide what is allowed.
  *
- * Used by My Tasks (platform/offlineTasks.js): the tasks assigned to the person, and the changes
- * they made offline (pending_operations), waiting for Step 8 to send them. Nothing here talks to
- * the server.
+ * Used by My Tasks (platform/offlineTasks.js: the tasks assigned to the person) and Issues & Bugs
+ * (platform/offlineBugs.js: the bugs of the projects whose list was opened), and the changes made
+ * offline (pending_operations), waiting for Step 8 to send them. Nothing here talks to the server.
  */
 import { LocalDatabaseError } from './database.js'
 
@@ -65,7 +65,7 @@ const SCOPED_TABLES = [...Object.keys(TABLES), 'sync_state', 'pending_operations
 const SCOPE = 'workspace = ? AND user_id = ?'
 
 /** Columns list() can filter on, besides the project. */
-const FILTERS = { assigneeId: 'assignee_id' }
+const FILTERS = { assigneeId: 'assignee_id', bugKey: 'bug_key' }
 
 const PENDING_COLUMNS = 'id, entity, entity_id AS entityId, operation, payload, base_version AS baseVersion, status,'
   + ' attempts, last_error AS lastError, created_at AS createdAt, updated_at AS updatedAt'
@@ -160,6 +160,78 @@ export function createLocalRepository(db, { workspace, userId } = {}, { now = ()
         await writeSyncState(tx, 'assigned_tasks', { syncedAt: cachedAt })
       })
       return cachedAt
+    },
+
+    /**
+     * Records from the API merged into the ones kept, all or none: merge(existing, incoming) gives
+     * the record to keep (existing is null for a new one). Issues & Bugs: the list sends summaries,
+     * a bug's page the whole bug (offline/bugChanges.js cachedBug).
+     *
+     * `complete`: { projectIds, syncEntity, since }: the records are the whole list of those projects
+     * (every page arrived), so the ones of those projects not among them are forgotten, unless a
+     * change of theirs is still waiting to be sent; and each project's sync state `syncEntity` is
+     * noted. `since` (ISO time, this phone's clock) is when the list was first asked for: a record
+     * written on the phone after that (a bug reported while the list was read) is kept. Without
+     * `complete` (a page, one record) nothing is forgotten. Returns when (ISO time).
+     */
+    async mergeRecords(name, records, merge, { complete = null } = {}) {
+      const spec = table(name)
+      const cachedAt = now()
+      const projectIds = complete ? [...new Set(complete.projectIds.filter(isText))] : []
+      if (complete && (!spec.project || !isText(complete.syncEntity))) {
+        throw new LocalDatabaseError('invalid_filter', `Local "${name}" data can't be replaced per project.`)
+      }
+      await db.transaction(async (tx) => {
+        const rows = []
+        for (const record of records) {
+          if (!record || !isText(record.id)) {
+            throw new LocalDatabaseError('invalid_record', 'A record to keep locally needs its server ID.')
+          }
+          const [row] = await tx.query(`SELECT payload FROM ${name} WHERE ${SCOPE} AND id = ?`, [...scope, record.id])
+          rows.push(rowOf(spec, merge(row ? JSON.parse(row.payload) : null, record), cachedAt))
+        }
+        await upsert(tx, name, rows)
+        if (!projectIds.length) return
+        const list = projectIds.map(() => '?').join(', ')
+        // Every record of the list was just written with cachedAt. A row last written before the
+        // list was asked for isn't in it any more (never later than cachedAt, if the clock went back).
+        const before = isText(complete.since) && complete.since < cachedAt ? complete.since : cachedAt
+        await tx.run(
+          `DELETE FROM ${name} WHERE ${SCOPE} AND project_id IN (${list}) AND cached_at < ?`
+            + ` AND id NOT IN (SELECT entity_id FROM pending_operations WHERE ${SCOPE})`,
+          [...scope, ...projectIds, before, ...scope],
+        )
+        for (const projectId of projectIds) {
+          await writeSyncState(tx, complete.syncEntity, { syncedAt: cachedAt }, projectId)
+        }
+      })
+      return cachedAt
+    },
+
+    /**
+     * Forgets the records of `name` (and its per-project sync state `syncEntity`) outside
+     * `projectIds`, unless a change of theirs is still waiting to be sent: for a module the person
+     * can no longer see in some projects (e.g. Issues & Bugs turned off for them there).
+     */
+    async keepOnlyProjectsOf(name, projectIds, syncEntity) {
+      const spec = table(name)
+      if (!spec.project || !isText(syncEntity)) {
+        throw new LocalDatabaseError('invalid_filter', `Local "${name}" data can't be kept per project.`)
+      }
+      const keep = [...new Set(projectIds.filter(isText))]
+      const outside = (column) => (keep.length ? ` AND ${column} NOT IN (${keep.map(() => '?').join(', ')})` : '')
+      return db.transaction(async (tx) => {
+        let removed = (await tx.run(
+          `DELETE FROM ${name} WHERE ${SCOPE}${outside('project_id')}`
+            + ` AND id NOT IN (SELECT entity_id FROM pending_operations WHERE ${SCOPE})`,
+          [...scope, ...keep, ...scope],
+        )).changes
+        removed += (await tx.run(
+          `DELETE FROM sync_state WHERE ${SCOPE} AND entity = ? AND scope_key <> ''${outside('scope_key')}`,
+          [...scope, syncEntity, ...keep],
+        )).changes
+        return removed
+      })
     },
 
     /** One record as the API returned it, or null. */

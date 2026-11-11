@@ -209,6 +209,23 @@ describe('My Tasks in the app, offline', () => {
     expect(local.editDenial(board.tasks.value[0])).toBe('')
   })
 
+  it('shows a bug in the column of the steps taken on it offline (Issues & Bugs), still read-only here', async () => {
+    signIn({ offline: true })
+    const bugStep = {
+      ...updateOp('t-5', {}), entity: 'bug', baseVersion: null,
+      payload: { changes: { title: 'Renamed bug', severity: 'minor' }, original: {}, transitions: [{ action: 'start', from: 'triaged', to: 'in_progress' }] },
+    }
+    phone.readAssignedTasks.mockResolvedValue({
+      tasks: [task('t-5', { type: 'bug', status: 'todo' })], operations: [bugStep], cachedAt: '2026-11-10T18:00:00.000Z',
+    })
+    const { local, board } = await myTasks()
+    const [shown] = board.tasks.value
+    expect(shown).toMatchObject({ status: 'in_progress', title: 'Renamed bug', pendingSync: true })
+    expect(shown.severity).toBeUndefined()
+    expect(local.pendingCount.value).toBe(0) // tasks' changes only; the bug's are counted in Issues & Bugs
+    expect(local.editDenial(shown)).toMatch(/Bugs follow their own workflow/)
+  })
+
   it('says so when the phone’s tasks can’t be opened', async () => {
     signIn({ offline: true })
     phone.readAssignedTasks.mockRejectedValue(new Error('database locked'))
