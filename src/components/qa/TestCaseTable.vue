@@ -9,6 +9,7 @@ import AppIcon from '@/components/base/AppIcon.vue'
 import TaskKeyLink from '@/components/tasks/TaskKeyLink.vue'
 import TaskPriority from '@/components/tasks/TaskPriority.vue'
 import BugHandoffNote from './BugHandoffNote.vue'
+import BaseBadge from '@/components/base/BaseBadge.vue'
 import TestResultBadge from './TestResultBadge.vue'
 import { formatRelativeTime } from '@/utils/dates.js'
 
@@ -77,6 +78,14 @@ const emit = defineEmits(['run'])
             <td role="cell" class="col-priority"><TaskPriority :priority="row.priority" /></td>
             <td role="cell" class="col-result">
               <TestResultBadge :status="row.status" />
+              <BaseBadge
+                v-if="row.latestResult?.pendingSync"
+                tone="amber"
+                icon="clock"
+                title="This result hasn’t been sent to the server yet."
+              >
+                Pending sync
+              </BaseBadge>
               <BugHandoffNote :row="row" :project-key="projectKey" />
             </td>
             <td role="cell" class="col-run">

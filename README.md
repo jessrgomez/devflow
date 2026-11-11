@@ -104,7 +104,7 @@ marked "Pending sync". Other pages say they need a connection. Nothing is sent t
     signing in** removes everyone else's local data and offline access. **The server ending the sign-in** removes offline
     access; local data stays encrypted and unreachable until the same person signs in online again.
   - **Offline, pages need a connection:** each says so instead of asking the server (route meta `offline: true` marks
-    the ones that keep data: My Tasks, Issues & Bugs). Live updates pause until the server is back.
+    the ones that keep data: My Tasks, Issues & Bugs, QA Center). Live updates pause until the server is back.
 - **Offline My Tasks** (`src/composables/useLocalTasks.js`, rules in `src/offline/taskChanges.js`, phone side in
   `src/platform/offlineTasks.js`):
   - **Kept:** each time My Tasks loads online, the tasks assigned to you (the server's whole list) replace the copy on
@@ -159,10 +159,35 @@ marked "Pending sync". Other pages say they need a connection. Nothing is sent t
     typed (the assignee, and a server bug's related task, go back: they can't change offline).
   - **For Step 8:** each step taken offline has its own id (`transitions[].id`) for its own Idempotency-Key (one
     operation is several requests: the field changes, then each step with `expectedStatus: from`).
-  - **Limitations until sync:** QA Center results can still move a bug that has unsent changes (Step 7 covers the QA
-    Center offline). The list's counts are the phone's offline. A bug only listed, never opened online or fetched as
+  - **Limitations until sync:** the list's counts are the phone's offline. A bug only listed, never opened online or fetched as
     yours, can't be edited offline. Offline, a bug's steps taken on the phone show on its Issues & Bugs page, and as
     its column on My Tasks; the board's other pages need a connection anyway.
+- **Offline QA Center** (`src/composables/useLocalQa.js` with `useProjectQa.js`, rules in `src/offline/qaChanges.js`,
+  phone side in `src/platform/offlineQa.js`), in the same queue (entity `test_result`):
+  - **Kept:** each time a project's QA Center loads online, its test cases, results and tasks (the server's whole
+    lists) replace the project's copy on the phone, all at once, with the time ("last updated"). Nothing is forgotten
+    while a change of it waits (a test case keeps its results recorded offline), and an older answer never replaces
+    newer data. QA data of a project whose QA Center is turned off for you goes after the next online check.
+  - **Offline:** the QA Center reads the phone: test cases, steps and expected results, suites, results history,
+    filters and search work as online. Writing and editing test cases need a connection.
+  - **Recording results offline:** passed, failed or blocked (the statuses the API has), notes (required unless
+    passed), evidence links; with `qa.execute` and work access to the project, as the snapshot says. A result is never
+    changed once recorded, so each one is an operation of its own ('create', id `local-<uuid>`), never merged. It keeps
+    what it was recorded after (the case's newest result and `updatedAt`); its time is the phone's ("saved on this
+    phone"), and the server sets the real one when it's sent. There are no test runs or executions "in progress" in
+    DevFlow, so none offline either.
+  - **A failure handed off as a new bug** becomes a bug report saved on the phone (Issues & Bugs, Step 6), written
+    with the test's steps and actual result like the server does, unassigned; it's saved with the result in one
+    transaction, the report first, and the result links to it by its local id (Step 8 sends the report, then the
+    result with its server id). The report keeps where it came from (`source`: test case, result). A failure can also
+    name an existing bug.
+  - **Not offline:** files (the form says "Reconnect to upload test evidence" and keeps files chosen before the
+    connection went), sending a bug back or verifying its fix (the server checks who worked on the fix), assigning the
+    new bug, writing test cases.
+  - **Back online:** results recorded offline stay on top with "Pending sync". A test case with results on the phone
+    takes no new result online until they're sent, and a bug with changes on the phone isn't sent back or verified
+    from the QA Center (this closes the Step 6 limitation); the queue is read again first, and if it can't be read,
+    nothing is recorded. Nothing is sent automatically.
 - **Live updates:** the app asks for a one-time ticket (30 seconds) with its token, then opens `/api/live?ticket=...`
   (a WebSocket can't send the token). Signing the phone out closes it.
 - **Phone-specific behavior** (`src/platform/nativeApp.js`, nothing in a browser): the hardware back button
@@ -207,12 +232,12 @@ npm run android:open     # open android/ in Android Studio, then Run (or: npx ca
 
 ### Local database (Android app)
 
-The Android app has a local SQLite database: My Tasks and Issues & Bugs are kept there, with the changes made
-offline, and the cleanup on signing in and out uses it. No sync yet. The app opens it at start-up and keeps its schema up to date; if that
+The Android app has a local SQLite database: My Tasks, Issues & Bugs and the QA Center are kept there, with the
+changes made offline, and the cleanup on signing in and out uses it. No sync yet. The app opens it at start-up and keeps its schema up to date; if that
 fails, the app works as before online (My Tasks then has nothing offline).
 
 - **Where:** `src/offline/`. The database and repository load only inside the app (a browser never downloads
-  them); the pure rule files (`taskChanges.js`, `bugChanges.js`) are small and also part of the browser build, where
+  them); the pure rule files (`taskChanges.js`, `bugChanges.js`, `qaChanges.js`) are small and also part of the browser build, where
   nothing calls them for data.
   - `database.js`: one connection, reused; statements run one at a time; transactions; migrations.
   - `migrations.js`: the schema, one numbered migration per version.
@@ -223,7 +248,7 @@ fails, the app works as before online (My Tasks then has nothing offline).
   - **Pending operations:** `changePendingOperation()` reads and rewrites an entity's one operation in a transaction
     (merged in place: same id and place in the queue); `pendingOperations()` lists them in the order first made. Each
     has a client UUID (the future Idempotency-Key) and `base_version` (the server version it started from; bugs have
-    none, so theirs keep `baseUpdatedAt` and `baseStatus` in the payload). No schema change was needed (Steps 5 and 6).
+    none, so theirs keep `baseUpdatedAt` and `baseStatus` in the payload). No schema change was needed (Steps 5 to 7).
   - **Each row** keeps the server's JSON as returned (`payload`), plus the few columns queries filter on.
   - **Times** are UTC ISO strings with milliseconds, as the API sends them.
 - **One user, one server:** every row belongs to a workspace (the server's address) and a user, and the

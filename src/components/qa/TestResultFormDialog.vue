@@ -6,6 +6,10 @@
  *   - failed: hand off to developers by creating a bug task or linking an existing one
  *   - retest (the last result failed): close the bug on a pass, or reopen it on a new failure
  * `submit` is an async function from the parent that saves and throws on failure.
+ *
+ * Android app, offline (Step 7): the parent saves on the phone (useLocalQa). Files wait for a
+ * connection (links don't), a new bug is saved unassigned as a bug report on the phone, and a bug
+ * isn't sent back or verified from here (the server checks who worked on the fix).
  */
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
@@ -14,6 +18,8 @@ import { useDiscardConfirm } from '@/composables/useDiscardConfirm.js'
 import FormField from '@/components/base/FormField.vue'
 import TestResultBadge from './TestResultBadge.vue'
 import { FIX_READY_STATUSES, TEST_RESULT_STATUSES } from '@/constants/qaMeta.js'
+import { QA_MESSAGES } from '@/offline/qaChanges.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { TASK_PRIORITIES, getStatusMeta } from '@/constants/taskMeta.js'
 import { formatRelativeTime } from '@/utils/dates.js'
 import { describeLink, formatFileSize } from '@/utils/evidence.js'
@@ -46,6 +52,9 @@ const props = defineProps({
 
 const emit = defineEmits(['close'])
 
+const auth = useAuthStore()
+const offline = computed(() => auth.isOffline)
+
 // Used to focus the first field with an error after a failed submit (in form order).
 const FIELD_ELEMENT_IDS = {
   status: 'result-status-passed',
@@ -61,11 +70,16 @@ const HANDOFF_OPTIONS = [
   { key: 'link', label: 'Link an existing bug', hint: '' },
   { key: 'none', label: 'Don’t hand off now', hint: 'You can create the bug when you run this test again.' },
 ]
+const OFFLINE_CREATE = {
+  key: 'create',
+  label: 'Create a bug report',
+  hint: 'Saved on this phone in Issues & Bugs, unassigned, with the steps and actual result. It will be sent with this result.',
+}
 // Only the hand-offs the role permissions allow here (the API refuses the others).
 const handoffOptions = computed(() =>
   HANDOFF_OPTIONS.filter(
     (option) => (option.key !== 'create' || props.canReportBugs) && (option.key !== 'link' || props.seesBugs),
-  ),
+  ).map((option) => (offline.value && option.key === 'create' ? OFFLINE_CREATE : option)),
 )
 const defaultHandoff = () => (previousBug.value && props.seesBugs ? 'link' : props.canReportBugs ? 'create' : 'none')
 
@@ -87,6 +101,8 @@ const errors = ref({})
 const submitted = ref(false)
 const saving = ref(false)
 const saveError = ref('')
+/** Offline: the person was told a bug step they ticked is left out (see handleSubmit). */
+const confirmedWithoutStep = ref(false)
 const initialSnapshot = ref('')
 const fileInputRef = ref(null)
 const linkInputRef = ref(null)
@@ -106,13 +122,15 @@ const bugOptions = computed(() => {
     .map((task) => ({ value: task.id, label: `${task.key} · ${task.title} (${getStatusMeta(task.status).label})` }))
 })
 const linkedBug = computed(() => props.tasks.find((task) => task.id === form.bugTaskId) ?? null)
-const canReopenLinkedBug = computed(
+const linkedBugFixReady = computed(
   () => form.handoff === 'link' && Boolean(linkedBug.value) && FIX_READY_STATUSES.includes(linkedBug.value.status),
 )
+const canReopenLinkedBug = computed(() => linkedBugFixReady.value && !offline.value)
 // Only a fix that was sent to QA can be verified (the bug is In QA on the board).
-const canCloseBug = computed(
+const fixToVerify = computed(
   () => form.status === 'passed' && Boolean(previousBug.value) && previousBug.value.status === 'qa',
 )
+const canCloseBug = computed(() => fixToVerify.value && !offline.value)
 
 const notesField = computed(() => {
   if (form.status === 'failed') {
@@ -150,6 +168,7 @@ function resetForm() {
   errors.value = {}
   submitted.value = false
   saveError.value = ''
+  confirmedWithoutStep.value = false
   initialSnapshot.value = JSON.stringify(form)
 }
 
@@ -217,11 +236,12 @@ function addLink() {
 function removeEvidence(uid) {
   evidence.value = evidence.value.filter((item) => item.uid !== uid)
   evidenceError.value = ''
-  attachButtonRef.value?.focus()
+  ;(attachButtonRef.value ?? linkInputRef.value)?.focus() // offline there's no Attach button
 }
 
 // ---------- Submit ----------
 async function handleSubmit() {
+  if (saving.value) return // a second submit while the first is saving would record it twice
   submitted.value = true
   errors.value = validate()
 
@@ -236,15 +256,36 @@ async function handleSubmit() {
     linkInputRef.value?.focus()
     return
   }
+  // Offline, files chosen before the connection went stay in the form, with what to do.
+  if (offline.value && evidence.value.some((item) => item.type === 'file')) {
+    evidenceError.value = `${QA_MESSAGES.filesOffline} Or remove the files to save the result on this phone.`
+    saveError.value = evidenceError.value // at the top too: the evidence may be out of view
+    linkInputRef.value?.focus()
+    return
+  }
+  // Offline, a bug to send back or verify (ticked before the connection went) is left out: once,
+  // the person is told so, and saving again saves without it.
+  const droppedStep = offline.value && ((linkedBugFixReady.value && form.reopenBug) || (fixToVerify.value && form.closeBug))
+  if (droppedStep && !confirmedWithoutStep.value) {
+    confirmedWithoutStep.value = true
+    saveError.value = `${QA_MESSAGES.bugStepsOffline} Save again to save the result without it; do it from here once you’re back online.`
+    return
+  }
 
+  // Offline: no assignee, and no bug sent back or verified (those need the server). Online, a bug
+  // is sent back only when that was offered (it's fix-ready) and ticked.
+  const values = offline.value
+    ? { ...form, bugAssigneeId: '', reopenBug: false, closeBug: false }
+    : { ...form, reopenBug: canReopenLinkedBug.value && form.reopenBug }
   saving.value = true
   saveError.value = ''
   try {
-    await props.submit(toTestResultPayload(form, evidence.value))
+    await props.submit(toTestResultPayload(values, evidence.value))
     initialSnapshot.value = JSON.stringify(form)
     evidence.value = []
     emit('close')
   } catch (err) {
+    errors.value = { ...errors.value, ...(err?.errors ?? {}) }
     saveError.value = err?.message || 'Something went wrong. Please try again.'
   } finally {
     saving.value = false
@@ -295,6 +336,11 @@ async function cancel() {
             </li>
           </ol>
         </details>
+      </div>
+
+      <div v-if="offline" class="form-alert form-alert--info" role="status">
+        <AppIcon name="wifi-off" :size="16" />
+        <span>You’re offline: this result is saved on this phone only, and isn’t sent to the server yet.</span>
       </div>
 
       <div v-if="saveError" class="form-alert" role="alert">
@@ -362,8 +408,10 @@ async function cancel() {
             Up to {{ EVIDENCE_MAX_ITEMS }} items, saved with the result for the whole team.
           </p>
 
+          <p v-if="offline" class="help-text">{{ QA_MESSAGES.filesOffline }}</p>
           <div class="evidence-actions">
             <button
+              v-if="!offline"
               ref="attachButtonRef"
               type="button"
               class="btn btn--secondary btn--sm"
@@ -477,12 +525,18 @@ async function cancel() {
                 </select>
               </template>
             </FormField>
-            <FormField id="result-bug-assignee" label="Assign to" :error="errors.bugAssigneeId">
+            <FormField
+              id="result-bug-assignee"
+              label="Assign to"
+              :hint="offline ? QA_MESSAGES.assigneeOffline : ''"
+              :error="errors.bugAssigneeId"
+            >
               <template #default="{ describedBy, invalid }">
                 <select
                   id="result-bug-assignee"
                   v-model="form.bugAssigneeId"
                   class="form-control"
+                  :disabled="offline"
                   :aria-describedby="describedBy"
                   :aria-invalid="invalid"
                 >
@@ -511,6 +565,7 @@ async function cancel() {
                 </select>
               </template>
             </FormField>
+            <p v-if="linkedBugFixReady && offline" class="help-text">{{ QA_MESSAGES.bugStepsOffline }}</p>
             <label v-if="canReopenLinkedBug" class="choice choice--checkbox">
               <input v-model="form.reopenBug" type="checkbox" />
               <span>
@@ -522,6 +577,9 @@ async function cancel() {
         </fieldset>
 
         <!-- Passed retest: close the bug -->
+        <p v-if="fixToVerify && offline" class="help-text section">
+          Verifying the fix for {{ previousBug.key }} waits until you’re back online. {{ QA_MESSAGES.bugStepsOffline }}
+        </p>
         <label v-if="canCloseBug" class="choice choice--checkbox section close-bug">
           <input v-model="form.closeBug" type="checkbox" />
           <span>
@@ -537,7 +595,7 @@ async function cancel() {
     <template #footer>
       <button type="button" class="btn btn--secondary" :disabled="saving" @click="cancel">Cancel</button>
       <button type="submit" form="test-result-form" class="btn btn--primary" :disabled="saving || !row">
-        {{ saving ? 'Saving…' : 'Save result' }}
+        {{ saving ? 'Saving…' : offline ? 'Save on this phone' : 'Save result' }}
       </button>
     </template>
   </BaseDialog>

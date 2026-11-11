@@ -13,6 +13,7 @@
  */
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { BUG_LIST_SYNC } from '@/offline/bugChanges.js'
+import { QA_SYNC } from '@/offline/qaChanges.js'
 import { LocalDatabaseError } from '@/offline/database.js'
 import { localDatabase } from '@/offline/localDatabase.js'
 import { clearAllLocalData, createLocalRepository } from '@/offline/localRepository.js'
@@ -115,5 +116,12 @@ export function afterOnlineCheck({ verifiedAt, session, users, projects, permiss
     await attempt('remove bugs you can no longer see', () =>
       repositoryFor(session.user.id).keepOnlyProjectsOf('bugs', seesBugs.map((project) => project.id), BUG_LIST_SYNC),
     )
+    // QA data only of the projects whose QA Center the person still sees (Step 7).
+    const seesQa = projects.filter((project) => permissionsByProject?.[project.id]?.includes(PROJECT_PERMISSIONS.VIEW_QA))
+    for (const name of ['test_cases', 'test_results']) {
+      await attempt('remove QA data you can no longer see', () =>
+        repositoryFor(session.user.id).keepOnlyProjectsOf(name, seesQa.map((project) => project.id), QA_SYNC),
+      )
+    }
   })
 }
