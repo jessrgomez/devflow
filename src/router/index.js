@@ -111,14 +111,15 @@ const routes = [
         path: 'forbidden',
         name: 'forbidden',
         component: () => import('@/views/ForbiddenView.vue'),
-        meta: { title: 'No access' },
+        // offline: shown in the Android app's offline mode too (needs no server).
+        meta: { title: 'No access', offline: true },
       },
       ...plannedModuleRoutes,
       {
         path: ':pathMatch(.*)*',
         name: 'not-found',
         component: () => import('@/views/NotFoundView.vue'),
-        meta: { title: 'Page not found' },
+        meta: { title: 'Page not found', offline: true },
       },
     ],
   },

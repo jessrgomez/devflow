@@ -4,7 +4,7 @@
  * over the same origin and never stored by the app; the API answers with a
  * session cookie the app can't read.
  */
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
@@ -12,6 +12,7 @@ import FormField from '@/components/base/FormField.vue'
 import { getRoleMeta } from '@/constants/roles.js'
 import { isNativeApp } from '@/platform/platform.js'
 import { safeRedirect } from '@/router/index.js'
+import { isUnreachable } from '@/services/authService.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { validateSignIn } from '@/utils/accountValidation.js'
 
@@ -27,7 +28,7 @@ const showPassword = ref(false)
 
 // The Android app, when the server couldn't be reached at start-up: it may still have a sign-in kept,
 // so it can try again without the password (a browser reloads the page instead).
-const canRetry = computed(() => isNativeApp() && auth.error?.status === 0)
+const canRetry = computed(() => isNativeApp() && isUnreachable(auth.error))
 const retrying = ref(false)
 async function retry() {
   retrying.value = true
@@ -39,9 +40,51 @@ async function retry() {
   }
 }
 
+// The Android app, server not reached: why offline access didn't open (authStore.offlineProblem).
+const OFFLINE_EXPIRED = 'Offline session expired. Reconnect to the internet and sign in again to continue.'
+const OFFLINE_HELP = {
+  none: { text: 'First sign-in requires internet. Connect to the internet to sign in to DevFlow.' },
+  expired: { text: OFFLINE_EXPIRED },
+  'no-lock': {
+    text: 'To use DevFlow offline, set up a screen lock on this phone (PIN, pattern, password or fingerprint), then sign in while online.',
+  },
+  cancelled: { text: 'Unlock with your phone’s screen lock to use DevFlow offline.', unlock: true },
+  failed: { text: 'Your phone couldn’t confirm it’s you. Unlock again to use DevFlow offline.', unlock: true },
+}
+// No sign-in kept on the phone: the server isn't even asked, so the phone's own network status tells
+// whether signing in can work now.
+const networkDown = ref(typeof navigator !== 'undefined' && navigator.onLine === false)
+const updateNetwork = () => {
+  networkDown.value = navigator.onLine === false
+}
+onMounted(() => {
+  window.addEventListener('online', updateNetwork)
+  window.addEventListener('offline', updateNetwork)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('online', updateNetwork)
+  window.removeEventListener('offline', updateNetwork)
+})
+const offlineHelp = computed(() => {
+  if (!isNativeApp() || route.query.reason === 'offline-expired') return null
+  if (canRetry.value) return OFFLINE_HELP[auth.offlineProblem] ?? null
+  return networkDown.value ? OFFLINE_HELP.none : null
+})
+const unlocking = ref(false)
+async function unlockOffline() {
+  unlocking.value = true
+  try {
+    await auth.openOffline()
+    if (auth.isSignedIn) await router.replace(safeRedirect(route.query.redirect))
+  } finally {
+    unlocking.value = false
+  }
+}
+
 const NOTICES = {
   'signed-out': { tone: 'info', text: 'You signed out.' },
   expired: { tone: 'info', text: 'Your session ended. Sign in again to continue where you left off.' },
+  'offline-expired': { tone: 'info', text: OFFLINE_EXPIRED },
 }
 const notice = computed(() => NOTICES[route.query.reason] ?? null)
 
@@ -91,7 +134,8 @@ async function handleSubmit() {
       errors.value = err.errors
       await focusFirstError()
     } else {
-      formError.value = err.message
+      // The app with no sign-in it could open offline: say why signing in needs the server.
+      formError.value = isNativeApp() && isUnreachable(err) ? OFFLINE_HELP.none.text : err.message
       await nextTick()
       document.getElementById('login-password')?.focus()
     }
@@ -143,10 +187,23 @@ async function handleSubmit() {
             v-if="canRetry"
             type="button"
             class="btn btn--secondary btn--sm form-alert__action"
-            :disabled="retrying"
+            :disabled="retrying || unlocking"
             @click="retry"
           >
             {{ retrying ? 'Trying…' : 'Try again' }}
+          </button>
+        </div>
+        <div v-if="offlineHelp && !formError" class="form-alert form-alert--info" role="status">
+          <AppIcon name="wifi-off" :size="16" />
+          <span>{{ offlineHelp.text }}</span>
+          <button
+            v-if="offlineHelp.unlock"
+            type="button"
+            class="btn btn--secondary btn--sm form-alert__action"
+            :disabled="unlocking || retrying"
+            @click="unlockOffline"
+          >
+            {{ unlocking ? 'Unlocking…' : 'Unlock' }}
           </button>
         </div>
         <div v-if="formError" class="form-alert" role="alert">

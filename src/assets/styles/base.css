@@ -368,6 +368,12 @@ input[type='radio'] {
   font-size: var(--text-sm);
 }
 
+.form-alert--info {
+  border-color: transparent;
+  background: var(--tone-blue-bg);
+  color: var(--tone-blue-fg);
+}
+
 .form-alert__action {
   flex-shrink: 0;
   margin-left: auto;

@@ -15,8 +15,8 @@
 import { ApiError, UNREACHABLE_MESSAGE, api, useTokenAuth } from '@/services/http.js'
 import { useLiveAddress } from '@/services/liveService.js'
 import { apiBaseUrl } from './platform.js'
+import { loadSecureStorage } from './secureStorage.js'
 
-const KEY_PREFIX = 'devflow_'
 const SIGN_IN_KEY = 'signIn'
 /** Renew a little before the access token runs out, not with the request that finds out. */
 const RENEW_EARLY_MS = 30_000
@@ -152,7 +152,7 @@ export function createDeviceSession({ baseUrl, storage, fetch = globalThis.fetch
   async function fetchSession() {
     if (!(await hasSignIn())) return SIGNED_OUT
     try {
-      return await api.get('/auth/session', { quietUnauthorized: true })
+      return await api.get('/auth/session', { quietUnauthorized: true, signal: timeout() })
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         await forget()
@@ -185,12 +185,9 @@ export function createDeviceSession({ baseUrl, storage, fetch = globalThis.fetch
   async function signOut() {
     generation += 1
     const signIn = await readSignIn().catch(() => null)
-    access = null
-    try {
-      if (signIn) await revokeQuietly(signIn.refreshToken) // offline: the server lets the tokens run out
-    } finally {
-      await forget()
-    }
+    // Forgotten here first, then the server is told (offline it can't be: it lets the tokens run out).
+    await forget().catch(() => {})
+    if (signIn) await revokeQuietly(signIn.refreshToken)
   }
 
   /** The live connection's address: a one-time ticket, since a WebSocket can't send the token. */
@@ -202,22 +199,6 @@ export function createDeviceSession({ baseUrl, storage, fetch = globalThis.fetch
   }
 
   return { accessToken, renew, hasSignIn, fetchSession, signIn, signOut, liveAddress }
-}
-
-let secureStorage = null
-function loadSecureStorage() {
-  // Loaded only in the app (a separate chunk the browser never downloads).
-  secureStorage ??= import('@aparajita/capacitor-secure-storage').then(async ({ SecureStorage }) => {
-    await SecureStorage.setKeyPrefix(KEY_PREFIX)
-    // A plain object, never the plugin itself: a Capacitor plugin answers every property, `then` too,
-    // so a promise resolved with it waits forever for a native "then" call.
-    return {
-      getItem: (key) => SecureStorage.getItem(key),
-      setItem: (key, value) => SecureStorage.setItem(key, value),
-      removeItem: (key) => SecureStorage.removeItem(key),
-    }
-  })
-  return secureStorage
 }
 
 export const deviceSession = createDeviceSession({

@@ -27,20 +27,28 @@ app.use(router)
 
 // The session ended (timed out, deactivated, or the password was changed on another
 // device): an API call answered 401, or the live connection found out. Show the
-// sign-in page and come back here afterwards.
-function showSignInAfterSessionEnded() {
+// sign-in page and come back here afterwards. In the Android app also: offline access
+// ran out, or the server ended the sign-in while the app was offline ('offline-expired').
+function showSignInAfterSessionEnded(reason = 'expired') {
   const auth = useAuthStore()
-  auth.markSessionEnded()
+  if (auth.isSignedIn) auth.markSessionEnded()
   useLiveStore().stop()
   const current = router.currentRoute.value
   if (current.meta.public) return
-  router.push({ name: 'login', query: { redirect: current.fullPath, reason: 'expired' } })
+  router.push({ name: 'login', query: { redirect: current.fullPath, reason } })
 }
-onUnauthorized(showSignInAfterSessionEnded)
+onUnauthorized(() => showSignInAfterSessionEnded())
 // The API refused something the screen offered: access was probably revoked or restricted since
 // the permissions were loaded, so load them again (the layout then leaves pages no longer open).
 onForbidden(() => useWorkspaceStore().refreshAccess())
-useLiveStore().onSessionEnded(showSignInAfterSessionEnded)
+useLiveStore().onSessionEnded(() => showSignInAfterSessionEnded())
+useAuthStore().onSessionEnded(showSignInAfterSessionEnded)
+
+// Android app: offline access follows what the server last confirmed (platform/offlineSnapshots.js).
+if (isNativeApp()) {
+  const { keepOfflineAccessUpToDate } = await import('./platform/offlineSnapshots.js')
+  keepOfflineAccessUpToDate(useAuthStore(), useWorkspaceStore())
+}
 
 app.mount('#app')
 

@@ -59,8 +59,8 @@ on every push to `main` and every pull request.
 ## Android app (Capacitor)
 
 DevFlow also runs as an Android app: the same Vue app, in an Android WebView, on the same Spring Boot API.
-**Not offline yet:** the app opens without a network, but it needs the server to sign in and to show data.
-No caching, offline editing or sync yet.
+**Offline so far:** someone who signed in on the phone can open the app without the server (offline access, below),
+but pages don't keep data yet: each says it needs a connection. No caching, offline editing or sync yet.
 
 - **Pages built into the app:** `npm run android:sync` builds the pages (`vite build --mode android`, into
   `dist-android/`) and copies them into the app. The app opens them from `https://localhost` and calls the API at
@@ -78,9 +78,32 @@ No caching, offline editing or sync yet.
     (anywhere: changing it on the phone keeps that phone signed in) or reset, and with **Settings → Password &
     security → Sign out all phones** ("other phones" in the app). A copied refresh token is noticed when any earlier
     refresh token of the phone is used again, and the phone is signed out.
-  - **Server not reachable at start-up:** the sign-in page says so, with "Try again" (no password needed while the
-    phone is still signed in).
+  - **Server not reachable at start-up:** offline access opens if the phone has it (below); otherwise the sign-in page
+    says so, with "Try again" (no password needed while the phone is still signed in).
   - **The same rules:** a request with a token gets the same permission checks as one from a browser.
+- **Offline access** (`src/platform/offlineAccess.js`, `offlineSession.js`; state in `src/stores/authStore.js`):
+  - **When:** the server can't be reached (no network, or the API is down or failing) and this phone signed in online
+    before. The phone's own screen lock is asked for first (fingerprint, face, PIN, pattern or password;
+    `@aparajita/capacitor-biometric-auth`). A phone without a screen lock gets no offline access.
+  - **How long:** 7 days after the server last confirmed the session. Only an online check renews it; a clock set back
+    doesn't. Once it runs out, the sign-in page says "Offline session expired".
+  - **What it uses:** a snapshot of what the server last sent: the session and permissions, the projects (members,
+    roles, restrictions), the people (no emails) and the permissions per project. Kept in the phone's secure storage
+    (Android Keystore), never in the local database; no password, no tokens. Offline, the app never has more access than
+    that snapshot, the same rules decide what shows, and the refresh token is never used.
+  - **Limitation:** it's the last thing the server said. Access removed while the phone is offline (signed out
+    elsewhere, deactivated, taken off a project) applies once the phone reaches the server again, which it tries every
+    minute and whenever the network comes back (or "Reconnect" in the banner). The server decides every request.
+    The 7 days are measured with the phone's clock: setting it back before the last use counts as expired, but someone
+    who sets it back a little before each start could stretch them (a native elapsed-time check would close this). The
+    snapshot's key in the Keystore doesn't itself require the screen lock; the app asks for it before opening it.
+  - **Back online:** the app says what the server says now: signed out if the sign-in ended (offline access removed),
+    or online again with the workspace and permissions loaded again, and local data of projects no longer visible removed.
+  - **Signing out** (online or offline) removes offline access and all local data on the phone. **Another person
+    signing in** removes everyone else's local data and offline access. **The server ending the sign-in** removes offline
+    access; local data stays encrypted and unreachable until the same person signs in online again.
+  - **Offline, pages need a connection:** each says so instead of asking the server (route meta `offline: true` marks
+    the ones that keep data, from Step 5 on). Live updates pause until the server is back.
 - **Live updates:** the app asks for a one-time ticket (30 seconds) with its token, then opens `/api/live?ticket=...`
   (a WebSocket can't send the token). Signing the phone out closes it.
 - **Phone-specific behavior** (`src/platform/nativeApp.js`, nothing in a browser): the hardware back button
@@ -125,8 +148,8 @@ npm run android:open     # open android/ in Android Studio, then Run (or: npx ca
 
 ### Local database (Android app)
 
-The Android app has a local SQLite database for the offline work to come. **Nothing reads or writes it yet**:
-no caching, offline editing or sync. The app opens it at start-up and keeps its schema up to date; if that
+The Android app has a local SQLite database for the offline work to come. **No page reads or writes it yet**:
+no caching, offline editing or sync; only the cleanup on signing in and out uses it. The app opens it at start-up and keeps its schema up to date; if that
 fails, the app works as before.
 
 - **Where:** `src/offline/`, loaded only inside the app (a browser never downloads it).
@@ -142,10 +165,11 @@ fails, the app works as before.
   repository scopes every statement to both. Table and column names come from the code, never from callers; values
   are always bound parameters.
   - **Not a wall:** this is a rule of the code. Everyone who signs in on the same phone shares one encrypted file.
-  - **Cleanup functions** (not called yet; sign-in and sign-out will call them once local data is used):
-    - `forgetOtherUsers()`: removes everyone else's rows.
-    - `keepOnlyProjects()`: forgets projects the person can no longer see.
-    - `clear()`: forgets everything of theirs.
+  - **Cleanup** (`src/platform/offlineSession.js`):
+    - `forgetOtherUsers()`: removes everyone else's rows, when someone signs in.
+    - `keepOnlyProjects()`: forgets projects the person can no longer see, after each online check.
+    - `clearAllLocalData()`: removes everyone's rows, when signing out.
+    - `clear()`: forgets everything of one person's.
   - **Cached permission fields** (a bug's `availableActions`, `canEdit`) only describe the moment they were cached:
     they never decide what is allowed.
 - **Encrypted at rest:** SQLCipher. The passphrase is made on the phone (random, 32 bytes) the first time and kept by
@@ -177,7 +201,8 @@ fails, the app works as before.
   App Bundle only delivers the phone's own.
 - **Extra packages:** the plugin requires `jeep-sqlite` (its browser version, with `sql.js` and Stencil), installed but
   never used or bundled.
-- **Android permissions:** the plugin's biometric library adds two; the app manifest removes them (no biometrics).
+- **Android permissions:** `USE_BIOMETRIC` (and `USE_FINGERPRINT` before Android 9), for unlocking offline access;
+  `ACCESS_NETWORK_STATE`, so the app knows when the network goes and comes back.
 
 ## Android groundwork (backend)
 

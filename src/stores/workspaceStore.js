@@ -75,6 +75,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   /** 'idle' | 'loading' | 'ready' | 'error' */
   const status = ref('idle')
   const error = ref(null)
+  /**
+   * Whose workspace this is (a user id), and when it last came from the server (ms; 0 for the
+   * Android app's offline snapshot): offline access is only renewed with data the server just sent
+   * for the person signed in (platform/offlineSnapshots.js).
+   */
+  const loadedFor = ref(null)
+  const loadedAt = ref(0)
+  // Bumped by reset(): a load that started for the previous session drops its answer.
+  let generation = 0
 
   const currentProject = computed(
     () => projects.value.find((project) => project.id === currentProjectId.value) ?? null,
@@ -116,6 +125,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   async function load() {
     status.value = 'loading'
     error.value = null
+    const started = generation
+    const startedAt = Date.now()
+    const forUser = auth.user?.id ?? null
 
     try {
       const [userList, projectList, permissions] = await Promise.all([
@@ -123,6 +135,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         fetchProjects(),
         fetchProjectPermissions(),
       ])
+      if (started !== generation) return
       users.value = userList
       projects.value = projectList
       permissionsByProject.value = permissions
@@ -133,11 +146,53 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       const savedProjectExists = projectList.some((project) => project.id === savedId)
       currentProjectId.value = savedProjectExists ? savedId : (projectList[0]?.id ?? null)
 
+      loadedFor.value = forUser
+      loadedAt.value = startedAt
       status.value = 'ready'
     } catch (err) {
+      if (started !== generation) return
       error.value = err
       status.value = 'error'
     }
+  }
+
+  /**
+   * Android app, offline: the people, projects and permissions the server last sent
+   * (platform/offlineAccess.js), instead of loading them. Never more than they were then.
+   */
+  function applySnapshot(snapshot) {
+    users.value = snapshot.users
+    projects.value = snapshot.projects
+    permissionsByProject.value = snapshot.permissionsByProject
+    roleGrants.value = null
+    settings.value = snapshot.workspaceName ? { name: snapshot.workspaceName } : null
+    const savedId = readSavedProjectId()
+    currentProjectId.value = snapshot.projects.some((project) => project.id === savedId)
+      ? savedId
+      : (snapshot.projects[0]?.id ?? null)
+    error.value = null
+    loadedFor.value = snapshot.session.user.id
+    loadedAt.value = 0 // not from the server just now
+    status.value = 'ready'
+  }
+
+  /**
+   * Forgets everything: the session ended, or someone else is signing in, without the page
+   * reloading. The next signed-in page loads the workspace again (AppLayout).
+   */
+  function reset() {
+    generation += 1
+    pendingLoad = null
+    users.value = []
+    projects.value = []
+    permissionsByProject.value = {}
+    roleGrants.value = null
+    settings.value = null
+    currentProjectId.value = null
+    error.value = null
+    loadedFor.value = null
+    loadedAt.value = 0
+    status.value = 'idle'
   }
 
   /**
@@ -145,12 +200,16 @@ export const useWorkspaceStore = defineStore('workspace', () => {
    * changed (role, project role, added to or taken off a project).
    */
   async function refreshWorkspace() {
+    const started = generation
+    const startedAt = Date.now()
+    const forUser = auth.user?.id ?? null
     try {
       const [userList, projectList, permissions] = await Promise.all([
         fetchUsers(),
         fetchProjects(),
         fetchProjectPermissions(),
       ])
+      if (started !== generation) return
       users.value = userList
       projects.value = projectList
       permissionsByProject.value = permissions
@@ -158,6 +217,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       if (!projectList.some((project) => project.id === currentProjectId.value)) {
         currentProjectId.value = projectList[0]?.id ?? null
       }
+      loadedFor.value = forUser
+      loadedAt.value = startedAt
     } catch {
       // Keep what we have; the next update or page load tries again.
     }
@@ -335,6 +396,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     error,
     loadWorkspace,
     ensureLoaded,
+    applySnapshot,
+    reset,
+    loadedFor,
+    loadedAt,
     selectProject,
     findProjectByKey,
     createProject,
