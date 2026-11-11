@@ -9,6 +9,7 @@ import com.devflow.common.UnauthorizedException;
 import com.devflow.live.LiveUpdates;
 import com.devflow.user.User;
 import com.devflow.user.UserRepository;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.Objects;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -33,9 +34,12 @@ public class AuthService {
     private final LiveUpdates live;
     private final AuditService audit;
     private final RoleGrantsStore grants;
+    private final DeviceSessions deviceSessions;
 
     public AuthService(UserRepository users, PasswordEncoder passwordEncoder, LoginThrottle throttle,
-            CurrentUser currentUser, TimeSource time, LiveUpdates live, AuditService audit, RoleGrantsStore grants) {
+            CurrentUser currentUser, TimeSource time, LiveUpdates live, AuditService audit, RoleGrantsStore grants,
+            DeviceSessions deviceSessions) {
+        this.deviceSessions = deviceSessions;
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.throttle = throttle;
@@ -83,9 +87,13 @@ public class AuthService {
         return user.getId();
     }
 
-    /** Changes the signed-in user's password. Their other sessions are signed out (see ActiveAccountFilter). */
+    /**
+     * Changes the signed-in user's password. Their other sessions are signed out (see
+     * ActiveAccountFilter), and so are their phones, except the one it was changed on
+     * ({@code onDeviceSessionId}, null from a browser).
+     */
     @Transactional
-    public void changePassword(AuthRequests.PasswordChange request) {
+    public void changePassword(AuthRequests.PasswordChange request, String onDeviceSessionId) {
         User user = users.findById(currentUser.id()).orElseThrow(() -> new UnauthorizedException("Sign in to continue."));
         String current = Objects.requireNonNullElse(request.currentPassword(), "");
         String next = Objects.requireNonNullElse(request.newPassword(), "");
@@ -106,7 +114,9 @@ public class AuthService {
         errors.throwIfAny();
 
         throttle.reset(throttleKey);
-        user.setPassword(passwordEncoder.encode(next), time.now());
+        Instant now = time.now();
+        user.setPassword(passwordEncoder.encode(next), now);
+        deviceSessions.passwordChanged(user.getId(), onDeviceSessionId, now);
         audit.accountEvent("account.password_changed", user.getId(), user.getName() + " changed their password");
         live.accountChanged(user.getId());
     }

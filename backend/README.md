@@ -53,6 +53,7 @@ Set these environment variables to change the defaults:
 | `DEVFLOW_PORT`            | `8080`                  | HTTP port                                         |
 | `DEVFLOW_ADDRESS`         | `127.0.0.1`             | Address to listen on (this computer only, see below) |
 | `DEVFLOW_CORS_ORIGINS`    | `http://localhost:5173` | Browser origins allowed to call the API directly, with cookies (comma-separated) |
+| `DEVFLOW_APP_ORIGINS`     | `https://localhost`     | The Android app's pages: may call the API with the app's tokens, never with cookies (comma-separated; empty: none) |
 | `DEVFLOW_SESSION_TIMEOUT` | `8h`                    | Signed out after this long without a request      |
 | `DEVFLOW_SECURE_COOKIES`  | `false`                 | `true` marks the session and CSRF cookies Secure (HTTPS only). **Set it whenever the API is served over HTTPS.** |
 | `DEVFLOW_ADMIN_EMAIL`     | (none)                  | First admin of an empty database (see below)      |
@@ -120,6 +121,22 @@ How the API protects itself, whatever the client sends:
   health check and the two integration webhooks, which check a token or signature of their own.
   `ActiveAccountFilter` reads the account on every request and ends the session at once when the account is
   deactivated, removed, or its password changed afterwards.
+- **The Android app** signs in with tokens instead of a session (`DeviceSessions`, `DeviceTokenFilter`; table
+  `device_sessions`, `V14__device_sessions.sql`):
+  - **Access token:** `Authorization: Bearer`, 15 minutes. A request with it counts as signed in exactly like
+    one with a session, and passes the same `ActiveAccountFilter` check. It needs no CSRF token: a browser never
+    adds that header by itself. The token is checked before CSRF and sign-out, and one that doesn't work is a 401,
+    never a fallback to a cookie sent along.
+  - **Refresh token:** replaced on every use. The phone is signed out after 7 days without one, and 30 days after
+    signing in. Any earlier refresh token used again is a copy, and signs the phone out (earlier ones are kept as
+    hashes in `device_session_old_tokens`). The exception is the one just replaced, within 60 s: that's a phone
+    retrying after a lost answer. At most 10 signed-in phones per account: the oldest goes.
+  - **Only SHA-256 hashes** of the tokens are stored (256 random bits each).
+  - **Signed out (`revoked_reason`)** by signing out, "sign out other phones", a password change (except the
+    phone it was changed on) or reset, deactivation and removal. A refresh checks the account like a request does.
+  - **CORS:** the app's pages (`DEVFLOW_APP_ORIGINS`) may call the API without credentials, so no cookie is ever
+    accepted from them. The live endpoint takes them with a one-time ticket only.
+  - **Workspace's idle timeout:** browser sessions only. Phones follow the limits above.
 - **Membership and permissions:** every service checks the signed-in user's effective permissions in the
   record's project (`AccessPolicy`, `ProjectPermissions`) before reading or changing it. Records of another
   project answer 403, or 404 for a private channel you're not in. Lists and search leave them out.
@@ -216,7 +233,12 @@ endpoints it maps to.
 | GET    | `/auth/session` | `{ authenticated, user, permissions }`; always 200. Also sets the `XSRF-TOKEN` cookie | `authService.fetchSession` |
 | POST   | `/auth/login` | `{ email, password }`; starts a session, same answer as `/auth/session`. 401 wrong credentials, 429 too many attempts | `authService.signIn` |
 | POST   | `/auth/logout` | Ends the session; **204** | `authService.signOut` |
-| PUT    | `/auth/password` | `{ currentPassword, newPassword }`; **204**, keeps this session, signs out the others | `authService.changePassword` |
+| PUT    | `/auth/password` | `{ currentPassword, newPassword }`; **204**, keeps this session, signs out the others (phones included) | `authService.changePassword` |
+| POST   | `/auth/device/login` | Android app: `{ email, password, deviceName }`; `{ accessToken, refreshToken, expiresIn, session }`. Same checks and limits as `/auth/login`; no cookie | `deviceSession.signIn` |
+| POST   | `/auth/device/refresh` | Android app: `{ refreshToken }`; a new pair of tokens (the old ones stop working). **401**: sign in again | `deviceSession` |
+| POST   | `/auth/device/logout` | Android app: `{ refreshToken }`; both tokens stop working; always **204** | `deviceSession.signOut` |
+| POST   | `/auth/device/sign-out-others` | Signs out your phones: all of them from a browser, the others from the app; `{ signedOut }` | `authService.signOutOtherDevices` |
+| POST   | `/auth/device/live-ticket` | Android app: `{ ticket, expiresIn }`, opens `/api/live?ticket=...` once, within 30 s | `deviceSession.liveAddress` |
 | POST   | `/admin/users` | Admins: creates an account `{ name, email, title, role, password }` | `accountService.createAccount` |
 | PATCH  | `/admin/users/{userId}` | Admins: `{ role?, active? }` | `accountService.updateAccount` |
 | PUT    | `/admin/users/{userId}/password` | Admins: `{ password }`; **204**, signs that person out | `accountService.resetPassword` |
@@ -359,7 +381,9 @@ endpoints it maps to.
 
 `GET /api/live` opens a WebSocket. It needs a signed-in session like any other `/api` call, and only pages from
 the same origin (or `DEVFLOW_CORS_ORIGINS`) may open it, so another website can't read a user's data with their
-cookie. The server only pushes; changes are always made through the REST API.
+cookie. The server only pushes; changes are always made through the REST API. The Android app opens it with a
+one-time ticket instead of a cookie (`POST /api/auth/device/live-ticket`), and its connection closes when the phone
+is signed out.
 
 Each frame is JSON, `{ "type": "task.saved", "projectId": "p-web", "data": { ... } }`, where `data` has the same
 shape the REST API returns for that record. A change is sent **after its transaction commits**, so a client that
@@ -400,7 +424,8 @@ several instances would need a shared message broker, as would the sign-in throt
 ```
 src/main/java/com/devflow/
   DevflowApplication.java
-  auth/          Security setup (sessions, CSRF), sign-in and password change, roles and permissions,
+  auth/          Security setup (sessions, CSRF), sign-in and password change, the Android app's tokens
+                 (DeviceSessions), roles and permissions,
                  who may change what (AccessPolicy), sign-in throttling, the first admin
   common/        Settings, the signed-in user (CurrentUser), time, IDs, error handling, PATCH bodies, text helpers
   user/          Users and accounts (admin account management), /me

@@ -1,6 +1,8 @@
 package com.devflow.live;
 
 import com.devflow.common.DevflowProperties;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
@@ -13,7 +15,8 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
  *
  * Other websites must not open it with the user's cookie and read their data,
  * so only pages from this origin (the Vite dev server passes the browser's
- * Host along) or from devflow.cors-allowed-origins may connect.
+ * Host along) or from devflow.cors-allowed-origins may connect. The Android app
+ * (devflow.app-origins) connects with a one-time ticket instead of a cookie (LiveTickets).
  */
 @Configuration
 @EnableWebSocket
@@ -32,8 +35,10 @@ public class LiveConfig implements WebSocketConfigurer {
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
+        List<String> origins = new ArrayList<>(properties.corsAllowedOrigins());
+        origins.addAll(properties.appOrigins()); // with a ticket only (LiveHandshake)
         registry.addHandler(connections, PATH)
-                .addInterceptors(new LiveHandshake())
-                .setAllowedOrigins(properties.corsAllowedOrigins().toArray(String[]::new));
+                .addInterceptors(new LiveHandshake(properties.appOrigins()))
+                .setAllowedOrigins(origins.toArray(String[]::new));
     }
 }

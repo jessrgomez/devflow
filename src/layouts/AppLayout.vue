@@ -8,6 +8,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppTopbar from '@/components/layout/AppTopbar.vue'
+import AppIcon from '@/components/base/AppIcon.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import ToastRegion from '@/components/base/ToastRegion.vue'
@@ -15,6 +16,7 @@ import { getModule } from '@/constants/modules.js'
 import { MEDIA_QUERIES, useMediaQuery } from '@/composables/useMediaQuery.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useLiveStore } from '@/stores/liveStore.js'
+import { useNotificationStore } from '@/stores/notificationStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { projectKeyOf } from '@/utils/routeProject.js'
@@ -22,6 +24,7 @@ import { projectKeyOf } from '@/utils/routeProject.js'
 const workspace = useWorkspaceStore()
 const auth = useAuthStore()
 const live = useLiveStore()
+const notifications = useNotificationStore()
 const toast = useToastStore()
 const route = useRoute()
 const router = useRouter()
@@ -106,12 +109,37 @@ async function handleVisibility() {
     router.push({ name: 'login', query: { redirect: route.fullPath, reason: 'expired' } })
     return
   }
-  workspace.refreshAccess({ minIntervalMs: 30_000 })
+  if (!auth.isOffline) workspace.refreshAccess({ minIntervalMs: 30_000 })
 }
+
+// ---------- Offline (Android app) ----------
+// Offline, the app runs on what the server last confirmed (authStore). Pages whose data the phone
+// keeps (route meta `offline: true`, from Step 5 on) open; the others say they need a connection
+// instead of asking a server that can't answer. Live updates wait until the server is back.
+const needsConnection = computed(() => auth.isOffline && !route.meta.offline)
+const offlineSince = computed(() => {
+  if (!auth.offlineVerifiedAt) return ''
+  return new Date(auth.offlineVerifiedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+})
+async function reconnect() {
+  await auth.revalidate()
+  if (auth.isOffline) toast.info('DevFlow still can’t reach the server, so you’re still offline.')
+}
+watch(
+  () => auth.isOffline,
+  (offline) => {
+    if (offline) {
+      live.stop()
+    } else if (auth.isSignedIn) {
+      live.start()
+      if (notifications.status === 'error') notifications.load() // tried while offline
+    }
+  },
+)
 
 onMounted(() => {
   if (workspace.status === 'idle') workspace.loadWorkspace()
-  live.start()
+  if (!auth.isOffline) live.start()
   document.addEventListener('keydown', handleKeydown)
   document.addEventListener('visibilitychange', handleVisibility)
 })
@@ -138,8 +166,30 @@ onBeforeUnmount(() => {
       <AppTopbar :nav-open="isNavOpen" @open-nav="openNav" />
 
       <main id="main-content" ref="mainRef" class="app-shell__main" tabindex="-1">
+        <div v-if="auth.isOffline" class="offline-banner" role="status">
+          <AppIcon name="wifi-off" :size="16" />
+          <p class="offline-banner__text">
+            <strong>Offline mode.</strong>
+            You are using previously authorized offline access. Some information may be outdated.
+            <span v-if="offlineSince" class="offline-banner__since">Last confirmed online {{ offlineSince }}.</span>
+          </p>
+          <button
+            type="button"
+            class="btn btn--secondary btn--sm offline-banner__action"
+            :disabled="auth.revalidating"
+            @click="reconnect"
+          >
+            {{ auth.revalidating ? 'Checking…' : 'Reconnect' }}
+          </button>
+        </div>
         <StateMessage
-          v-if="workspace.status === 'error'"
+          v-if="needsConnection"
+          icon="wifi-off"
+          :title="`${route.meta.title ?? 'This page'} needs a connection`"
+          description="This page isn't available offline yet. It opens again once DevFlow can reach the server."
+        />
+        <StateMessage
+          v-else-if="workspace.status === 'error'"
           variant="error"
           title="We couldn't load your workspace"
           :description="workspace.error?.message"
@@ -179,6 +229,38 @@ onBeforeUnmount(() => {
 
 .app-shell__main:focus {
   outline: none;
+}
+
+.offline-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.offline-banner__text {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+
+.offline-banner__text strong {
+  color: var(--color-text);
+}
+
+.offline-banner__since {
+  display: block;
+  font-size: var(--text-xs);
+}
+
+.offline-banner__action {
+  flex-shrink: 0;
 }
 
 .app-shell__overlay {

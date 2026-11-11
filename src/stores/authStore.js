@@ -2,6 +2,19 @@
  * Who is signed in, and what their role lets them do. The session itself lives
  * on the server (an HttpOnly cookie the app can't read); this store only keeps
  * what GET /api/auth/session returned: the user and their permissions.
+ *
+ * Android app only: when the server can't be reached, someone who signed in on the phone before
+ * can open DevFlow offline (platform/offlineAccess.js), after the phone's own lock, for up to 7 days
+ * after the server last confirmed their session. Offline, the user and permissions are the last
+ * ones the server sent (a snapshot, never more); the server is asked again in the background, and
+ * decides once it answers. A browser is always online here.
+ *
+ * authState (Step 4):
+ *   AUTHENTICATION_CHECKING  not checked yet
+ *   ONLINE_AUTHENTICATED     signed in, confirmed by the server
+ *   OFFLINE_AUTHENTICATED    signed in from the phone's offline access (Android app)
+ *   SESSION_EXPIRED          offline access ran out: sign in online again (Android app)
+ *   UNAUTHENTICATED          signed out
  */
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
@@ -17,7 +30,26 @@ import {
   readOnlyReason,
   restrictionsOf,
 } from '@/utils/permissions.js'
+import { isNativeApp } from '@/platform/platform.js'
+import { ApiError, UNREACHABLE_MESSAGE } from '@/services/http.js'
 import { useWorkspaceStore } from './workspaceStore.js'
+
+export const AUTH_STATES = {
+  CHECKING: 'AUTHENTICATION_CHECKING',
+  ONLINE: 'ONLINE_AUTHENTICATED',
+  OFFLINE: 'OFFLINE_AUTHENTICATED',
+  EXPIRED: 'SESSION_EXPIRED',
+  SIGNED_OUT: 'UNAUTHENTICATED',
+}
+
+/** Offline, how often the server is asked again (and the 7 days checked). */
+const OFFLINE_RECHECK_MS = 60_000
+/** setTimeout's longest delay. */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1
+
+/** GET /api/auth/session's answer, and not something else that came back with a 200. */
+const isSessionAnswer = (session) =>
+  session !== null && typeof session === 'object' && typeof session.authenticated === 'boolean'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref(null)
@@ -29,10 +61,35 @@ export const useAuthStore = defineStore('auth', () => {
   let sessionCheck = null
   let lastCheckedAt = 0
 
+  /** 'online' | 'offline' (Android app: signed in from offline access, the server not reached). */
+  const mode = ref('online')
+  /** Android app: why offline access didn't open ('none', 'expired', 'no-lock', 'cancelled', 'failed'), or null. */
+  const offlineProblem = ref(null)
+  /** Offline: when the server last confirmed the session, and when offline access runs out (ms). */
+  const offlineVerifiedAt = ref(null)
+  const offlineExpiresAt = ref(null)
+  /** When the server last confirmed the session (ms), for renewing offline access. */
+  const lastVerifiedAt = ref(0)
+  /** Offline: asking the server again right now. */
+  const revalidating = ref(false)
+  /** Signing out: nothing may renew offline access any more. */
+  const signingOut = ref(false)
+  let offlineTimer = null
+  let expiryTimer = null
+  let revalidation = null
+  let sessionEndedHandler = null
+
   const isSignedIn = computed(() => status.value === 'signed-in')
+  const isOffline = computed(() => isSignedIn.value && mode.value === 'offline')
   const isAdmin = computed(() => hasPermission(permissions.value, PERMISSIONS.MANAGE_USERS))
+  const authState = computed(() => {
+    if (status.value === 'unknown') return AUTH_STATES.CHECKING
+    if (status.value === 'signed-in') return mode.value === 'offline' ? AUTH_STATES.OFFLINE : AUTH_STATES.ONLINE
+    return offlineProblem.value === 'expired' ? AUTH_STATES.EXPIRED : AUTH_STATES.SIGNED_OUT
+  })
 
   function applySession(session) {
+    const before = user.value?.id ?? null
     if (session?.authenticated) {
       user.value = session.user
       permissions.value = session.permissions
@@ -42,6 +99,8 @@ export const useAuthStore = defineStore('auth', () => {
       permissions.value = []
       status.value = 'signed-out'
     }
+    // Signed out, or someone else now: nothing of the previous person's workspace stays in memory.
+    if (before && before !== (user.value?.id ?? null)) useWorkspaceStore().reset()
   }
 
   /**
@@ -53,6 +112,12 @@ export const useAuthStore = defineStore('auth', () => {
    * `maxAgeMs: 0` always asks the server.
    */
   function ensureSessionChecked({ maxAgeMs = Infinity } = {}) {
+    if (isOffline.value) {
+      // Offline: never hold a page up waiting for the server; ask it again in the background.
+      if (offlineRanOut()) endSession('offline-expired')
+      else if (Date.now() - lastCheckedAt >= Math.min(maxAgeMs, OFFLINE_RECHECK_MS)) revalidate()
+      return Promise.resolve()
+    }
     const isFresh = status.value !== 'unknown' && Date.now() - lastCheckedAt < maxAgeMs
     if (isFresh) return Promise.resolve()
     if (!sessionCheck) {
@@ -60,13 +125,22 @@ export const useAuthStore = defineStore('auth', () => {
       sessionCheck = authService
         .fetchSession()
         .then((session) => {
+          // The app: an answer that isn't a session (a captive portal's page) is no answer.
+          if (isNativeApp() && !isSessionAnswer(session)) throw new ApiError(UNREACHABLE_MESSAGE, { status: 0 })
           error.value = null
           applySession(session)
+          if (session?.authenticated) verified()
+          // The server says signed out: offline access goes too (Android app).
+          else authService.forgetOffline().catch(() => {})
         })
         .catch((err) => {
+          error.value = err
+          // Android app, server not reached: offline access, if this phone has it.
+          if (isNativeApp() && authService.isUnreachable(err)) {
+            return status.value === 'signed-in' ? continueOffline() : openOffline()
+          }
           // First check: treat as signed out; the sign-in page explains the server can't be reached.
           // A later re-check that fails (e.g. the network blipped) keeps the session as it was.
-          error.value = err
           if (isFirstCheck) applySession(null)
         })
         .finally(() => {
@@ -77,25 +151,165 @@ export const useAuthStore = defineStore('auth', () => {
     return sessionCheck
   }
 
+  function verified() {
+    lastVerifiedAt.value = Date.now()
+  }
+
+  // ---------- Offline (Android app) ----------
+
+  /**
+   * Opens offline access at start-up (or from the sign-in page): asks for the phone's lock, then
+   * signs in with the last snapshot. Otherwise stays signed out, with the reason in offlineProblem.
+   */
+  async function openOffline() {
+    try {
+      const { snapshot, verifiedAt, expiresAt } = await authService.unlockOffline()
+      applySession(snapshot.session)
+      useWorkspaceStore().applySnapshot(snapshot)
+      offlineProblem.value = null
+      error.value = null
+      enterOffline(verifiedAt, expiresAt)
+    } catch (err) {
+      applySession(null)
+      offlineProblem.value = err?.problem ?? 'failed'
+    }
+  }
+
+  /**
+   * Signed in already, and the server stopped answering: carry on offline if this phone may (no
+   * new lock prompt: the same person is still in the app). Offline access that ran out ends the
+   * session here too; without any (no screen lock), the app stays as it was, as before Step 4.
+   */
+  async function continueOffline() {
+    const access = await authService.offlineStatus().catch(() => null)
+    if (status.value !== 'signed-in' || isOffline.value) return
+    if (access?.state === 'available' && access.userId === user.value?.id) enterOffline(access.verifiedAt, access.expiresAt)
+    else if (access?.state === 'expired') endSession('offline-expired')
+  }
+
+  function offlineRanOut() {
+    return isOffline.value && offlineExpiresAt.value !== null && Date.now() >= offlineExpiresAt.value
+  }
+
+  function enterOffline(verifiedAt, expiresAt) {
+    mode.value = 'offline'
+    offlineVerifiedAt.value = verifiedAt
+    offlineExpiresAt.value = expiresAt
+    lastCheckedAt = Date.now()
+    stopOfflineChecks()
+    offlineTimer = setInterval(revalidate, OFFLINE_RECHECK_MS)
+    // Ends right when the 7 days do (the minute's checks also catch a clock moved forward).
+    expiryTimer = setTimeout(() => {
+      if (offlineRanOut()) endSession('offline-expired')
+    }, Math.min(Math.max(expiresAt - Date.now(), 0) + 1000, MAX_TIMEOUT_MS))
+    window.addEventListener('online', revalidate)
+  }
+
+  /** No more background checks (signing out keeps the offline mode until the page reloads). */
+  function stopOfflineChecks() {
+    clearInterval(offlineTimer)
+    clearTimeout(expiryTimer)
+    offlineTimer = null
+    expiryTimer = null
+    window.removeEventListener?.('online', revalidate)
+  }
+
+  function leaveOffline() {
+    stopOfflineChecks()
+    mode.value = 'online'
+    offlineVerifiedAt.value = null
+    offlineExpiresAt.value = null
+  }
+
+  /**
+   * Offline: asks the server again. It answers: back online, with what it says now (the workspace
+   * is loaded again: permissions, projects). It ended the sign-in: signed out. No answer: still
+   * offline, unless the 7 days ran out.
+   */
+  function revalidate() {
+    if (!isOffline.value || signingOut.value) return Promise.resolve()
+    if (offlineRanOut()) {
+      endSession('offline-expired')
+      return Promise.resolve()
+    }
+    revalidation ??= (async () => {
+      revalidating.value = true
+      try {
+        let session
+        try {
+          session = await authService.fetchSession()
+          if (!isSessionAnswer(session)) throw new ApiError(UNREACHABLE_MESSAGE, { status: 0 })
+        } catch (err) {
+          if (!isOffline.value || signingOut.value) return
+          if (!(await authService.offlineStillValid().catch(() => false))) {
+            if (isOffline.value && !signingOut.value) endSession('offline-expired')
+          } else if (!authService.isUnreachable(err)) {
+            error.value = err
+          }
+          return
+        }
+        if (!isOffline.value || signingOut.value) return // signed out meanwhile
+        error.value = null
+        if (!session.authenticated || session.user?.id !== user.value?.id) {
+          endSession('expired')
+          authService.forgetOffline().catch(() => {})
+          return
+        }
+        leaveOffline()
+        applySession(session)
+        verified()
+        // What the server says now; offline access is renewed once this arrives (offlineSnapshots.js).
+        const workspace = useWorkspaceStore()
+        workspace.refreshWorkspace()
+        workspace.loadSettings()
+      } finally {
+        lastCheckedAt = Date.now()
+        revalidating.value = false
+        revalidation = null
+      }
+    })()
+    return revalidation
+  }
+
+  /** Signed out while the app is open: 'expired' (the server ended it) or 'offline-expired'. */
+  function endSession(reason) {
+    leaveOffline()
+    applySession(null)
+    offlineProblem.value = reason === 'offline-expired' ? 'expired' : null
+    sessionEndedHandler?.(reason)
+  }
+
+  /** What to do when the session ends while a page is open (main.js shows the sign-in page). */
+  function onSessionEnded(handler) {
+    sessionEndedHandler = handler
+  }
+
   /** Re-reads the session, e.g. after an admin changed their own role. */
   async function refreshSession() {
     applySession(await authService.fetchSession())
     lastCheckedAt = Date.now()
+    if (isSignedIn.value) verified()
   }
 
   /** Throws an ApiError (wrong password, too many attempts...) for the form to show. */
   async function signIn(email, password) {
     const session = await authService.signIn(email.trim(), password)
     error.value = null
+    offlineProblem.value = null
+    leaveOffline()
     applySession(session)
     lastCheckedAt = Date.now()
+    verified()
   }
 
   /**
    * Ends the session on the server, then reloads the app on the sign-in page so
    * nothing from this person's session stays in memory (stores, live connection).
+   * In the Android app, offline access and the phone's local data go too, even offline.
    */
   async function signOut() {
+    signingOut.value = true
+    stopOfflineChecks()
     await authService.signOut()
     window.location.assign('/login?reason=signed-out')
   }
@@ -106,7 +320,9 @@ export const useAuthStore = defineStore('auth', () => {
 
   /** The API answered 401: the session ended (timed out, deactivated, password changed elsewhere). */
   function markSessionEnded() {
+    leaveOffline()
     applySession(null)
+    authService.forgetOffline().catch(() => {})
   }
 
   function can(permission) {
@@ -183,9 +399,21 @@ export const useAuthStore = defineStore('auth', () => {
     permissions,
     status,
     error,
+    mode,
+    offlineProblem,
+    offlineVerifiedAt,
+    offlineExpiresAt,
+    lastVerifiedAt,
+    revalidating,
+    signingOut,
+    authState,
     isSignedIn,
+    isOffline,
     isAdmin,
     ensureSessionChecked,
+    openOffline,
+    revalidate,
+    onSessionEnded,
     refreshSession,
     signIn,
     signOut,

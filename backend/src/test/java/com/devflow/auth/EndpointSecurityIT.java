@@ -79,7 +79,9 @@ class EndpointSecurityIT extends ApiIntegrationTest {
 
     /** Open without a session (each checks a token or signature of its own where it changes something). */
     private static final Set<String> PUBLIC = Set.of("GET /api/auth/session", "POST /api/auth/login",
-            "GET /api/health", "POST /api/integrations/deployments", "POST /api/integrations/github");
+            "GET /api/health", "POST /api/integrations/deployments", "POST /api/integrations/github",
+            // The Android app: a password or refresh token in the body (DeviceAuthIT).
+            "POST /api/auth/device/login", "POST /api/auth/device/refresh", "POST /api/auth/device/logout");
 
     /** Every protected endpoint, with a sample request on Customer Portal (WEB) records. */
     private static final List<Endpoint> PROTECTED = List.of(
@@ -87,6 +89,8 @@ class EndpointSecurityIT extends ApiIntegrationTest {
             e("GET", "/api/admin/audit-log", "/api/admin/audit-log", null, Scope.ADMIN),
             e("PUT", "/api/auth/password", "/api/auth/password",
                     "{\"currentPassword\": \"wrong\", \"newPassword\": \"Another-pass-2026\"}", Scope.PERSONAL),
+            e("POST", "/api/auth/device/sign-out-others", "/api/auth/device/sign-out-others", null, Scope.PERSONAL),
+            e("POST", "/api/auth/device/live-ticket", "/api/auth/device/live-ticket", null, Scope.PERSONAL),
             e("GET", "/api/bugs", "/api/bugs?projectId=all", null, Scope.PERSONAL),
             e("POST", "/api/projects/{projectId}/bugs", "/api/projects/p-web/bugs", "{\"title\": \"Sneaky bug\"}",
                     Scope.PROJECT_WRITE),

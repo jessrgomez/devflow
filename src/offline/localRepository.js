@@ -2,14 +2,15 @@
  * Reading and writing the local database (database.js) for one signed-in user of one DevFlow
  * server. The only way the rest of the app will touch local data: no SQL outside this file.
  *
- *   const local = createLocalRepository(localDatabase, { workspace: location.origin, userId })
+ *   const local = createLocalRepository(localDatabase, { workspace: apiBaseUrl() || location.origin, userId })
  *   await local.put('tasks', tasksFromTheApi)      // insert or replace, as the API returned them
  *   await local.list('tasks', { projectId })       // the API's objects again
  *
  * Every statement here is limited to this workspace and user, so the repository never returns or
  * changes another person's rows. That is a rule of this code, not a wall: the rows of everyone who
- * signed in on this phone share one encrypted file until forgetOtherUsers() or clear() removes them
- * (to be called at sign-in and sign-out once local data is used). Table and column names come from
+ * signed in on this phone share one encrypted file until it is cleaned up: forgetOtherUsers() when
+ * someone signs in, clearAllLocalData() when they sign out, keepOnlyProjects() after each online
+ * check (platform/offlineSession.js). Table and column names come from
  * the list below, never from the caller; values are always bound parameters.
  *
  * Payloads are kept as the API returned them, including fields worked out for the person at that
@@ -202,6 +203,18 @@ export function createLocalRepository(db, { workspace, userId } = {}, { now = ()
       )
     },
   }
+}
+
+/**
+ * Deletes everyone's local data on this phone (cache, sync state, pending changes), all or none:
+ * for signing out (Step 4 policy). The schema stays; returns how many rows went.
+ */
+export async function clearAllLocalData(db) {
+  return db.transaction(async (tx) => {
+    let removed = 0
+    for (const name of SCOPED_TABLES) removed += (await tx.run(`DELETE FROM ${name}`)).changes
+    return removed
+  })
 }
 
 function isText(value) {

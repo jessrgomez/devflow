@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createLocalDatabase } from './database.js'
-import { createLocalRepository } from './localRepository.js'
+import { clearAllLocalData, createLocalRepository } from './localRepository.js'
 import { nodeSqliteAvailable, openNodeSqlite } from './nodeSqliteDriver.js'
 
 const sqlite = await nodeSqliteAvailable()
@@ -147,6 +147,21 @@ describe.skipIf(!sqlite)('local repository: one user, one server', () => {
     expect(await as('u-1').forgetOtherUsers()).toBe(3)
     expect(await db.query('SELECT workspace, user_id FROM tasks')).toEqual([{ workspace: 'https://devflow.acme.com', user_id: 'u-1' }])
     expect(await db.query('SELECT COUNT(*) AS n FROM sync_state')).toEqual([{ n: 0 }])
+  })
+
+  it('clears everyone’s data on the phone when signing out, keeping the schema', async () => {
+    const { db, as } = setUp()
+    await as('u-1').put('tasks', [task('t-1')])
+    await as('u-1').put('projects', [project('p-web')])
+    await as('u-4', 'https://other.example.com').put('tasks', [task('t-2')])
+    await as('u-1').setSyncState('tasks', { cursor: '3' })
+    await db.run("INSERT INTO pending_operations (id, workspace, user_id, entity, entity_id, operation, payload, created_at, updated_at) VALUES ('op-1', 'https://devflow.acme.com', 'u-1', 'task', 't-1', 'update', '{}', 'now', 'now')")
+    expect(await clearAllLocalData(db)).toBe(5) // 2 tasks, 1 project, 1 sync state, 1 pending change
+    for (const name of ['projects', 'tasks', 'bugs', 'test_cases', 'test_results', 'sync_state', 'pending_operations']) {
+      expect(await db.query(`SELECT COUNT(*) AS n FROM ${name}`)).toEqual([{ n: 0 }])
+    }
+    expect(await db.schemaVersion()).toBe(1)
+    expect(await as('u-1').put('tasks', [task('t-1')])).toBe(1) // still usable
   })
 
   it('updates a cached record in place', async () => {

@@ -11,6 +11,13 @@ describe('Android app: which links it keeps out of its only window', () => {
     expect(isApiLink(inLink('http://10.0.2.2:5173/api/bug-attachments/ba-1/content'), page)).toBe(true)
   })
 
+  it('with the pages built into the app: also files on the API’s address', () => {
+    const builtIn = new URL('https://localhost/qa/WEB')
+    expect(isApiLink(inLink('http://10.0.2.2:8080/api/evidence/ev-1/content'), builtIn, 'http://10.0.2.2:8080')).toBe(true)
+    expect(isApiLink(inLink('http://10.0.2.2:8080/issues/WEB-145'), builtIn, 'http://10.0.2.2:8080')).toBe(false)
+    expect(isApiLink(inLink('https://evil.example/api/evidence/ev-1/content'), builtIn, 'http://10.0.2.2:8080')).toBe(false)
+  })
+
   it('leaves pages of the app, other sites and non-links alone', () => {
     expect(isApiLink(inLink('/issues/WEB-145'), page)).toBe(false)
     expect(isApiLink(inLink('https://github.com/acme/portal/pull/1'), page)).toBe(false)

@@ -64,13 +64,19 @@ public class AuthController {
         return auth.sessionFor(userId);
     }
 
-    /** Changes your password and keeps this session signed in; every other session is signed out. */
+    /**
+     * Changes your password and keeps this session signed in; every other session is signed out.
+     * From the Android app, "this session" is the phone's sign-in (no browser session is started).
+     */
     @PutMapping("/password")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void changePassword(@RequestBody AuthRequests.PasswordChange request, HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
-        auth.changePassword(request);
-        startSession(currentUser.id(), httpRequest, httpResponse);
+        String deviceSessionId = DeviceSessions.sessionIdOf(httpRequest);
+        auth.changePassword(request, deviceSessionId);
+        if (deviceSessionId == null) {
+            startSession(currentUser.id(), httpRequest, httpResponse);
+        }
     }
 
     private void startSession(String userId, HttpServletRequest request, HttpServletResponse response) {

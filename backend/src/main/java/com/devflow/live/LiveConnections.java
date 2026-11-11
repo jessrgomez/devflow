@@ -12,6 +12,7 @@ import com.devflow.project.ProjectRole;
 import java.util.Arrays;
 import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
+import com.devflow.auth.DeviceSessions;
 import com.devflow.auth.SessionCheck;
 import com.devflow.project.ProjectRepository;
 import com.devflow.user.User;
@@ -49,8 +50,9 @@ import tools.jackson.databind.json.JsonMapper;
  * - Each connection has its own outbox (one virtual thread), so events arrive in
  *   order and a slow browser can't hold up the others. A browser that falls too
  *   far behind is disconnected; it reconnects and reloads what it shows.
- * - A connection belongs to one signed-in session. It is closed with code 4401
- *   when that session ends: sign-out, timeout, deactivation, or a password change.
+ * - A connection belongs to one signed-in session: a browser's, or a phone's
+ *   (DeviceSessions). It is closed with code 4401 when that session ends:
+ *   sign-out, timeout, deactivation, or a password change.
  * - A "ping" every 25 seconds keeps proxies from closing a quiet connection and
  *   lets the browser notice a connection that silently died.
  */
@@ -75,6 +77,8 @@ public class LiveConnections extends TextWebSocketHandler implements HttpSession
         final String userId;
         final Authentication session;
         final String httpSessionId;
+        /** The phone's sign-in (DeviceSessions), for connections from the Android app; else null. */
+        final String deviceSessionId;
         final ExecutorService outbox =
                 Executors.newSingleThreadExecutor(Thread.ofVirtual().name("live-send").factory());
         final AtomicInteger queued = new AtomicInteger();
@@ -84,6 +88,7 @@ public class LiveConnections extends TextWebSocketHandler implements HttpSession
             this.userId = (String) socket.getAttributes().get(LiveHandshake.USER_ID);
             this.session = (Authentication) socket.getAttributes().get(LiveHandshake.AUTHENTICATION);
             this.httpSessionId = (String) socket.getAttributes().get(LiveHandshake.HTTP_SESSION_ID);
+            this.deviceSessionId = (String) socket.getAttributes().get(LiveHandshake.DEVICE_SESSION_ID);
         }
     }
 
@@ -95,8 +100,11 @@ public class LiveConnections extends TextWebSocketHandler implements HttpSession
     private final RoleGrantsStore grants;
     private final JdbcTemplate jdbc;
 
+    private final DeviceSessions deviceSessions;
+
     public LiveConnections(UserRepository users, ProjectRepository projects, JsonMapper json, RoleGrantsStore grants,
-            JdbcTemplate jdbc) {
+            JdbcTemplate jdbc, DeviceSessions deviceSessions) {
+        this.deviceSessions = deviceSessions;
         this.users = users;
         this.projects = projects;
         this.json = json;
@@ -249,6 +257,32 @@ public class LiveConnections extends TextWebSocketHandler implements HttpSession
         String sessionId = event.getSession().getId();
         connections.values().stream()
                 .filter(connection -> Objects.equals(connection.httpSessionId, sessionId))
+                .forEach(connection -> close(connection, SESSION_ENDED));
+    }
+
+    /** Phones signed out (sign-out, other devices signed out, password changed...): their connections close. */
+    @TransactionalEventListener(fallbackExecution = true)
+    void deviceSessionsEnded(LiveEvent.DeviceSessionsEnded event) {
+        connections.values().stream()
+                .filter(connection -> connection.deviceSessionId != null
+                        && event.sessionIds().contains(connection.deviceSessionId))
+                .forEach(connection -> close(connection, SESSION_ENDED));
+    }
+
+    /**
+     * A phone's sign-in can also simply run out (unused for 7 days, or 30 days old) while its
+     * connection stays open: checked every few minutes, like a browser session's timeout.
+     */
+    @Scheduled(fixedRate = 5, initialDelay = 5, timeUnit = TimeUnit.MINUTES)
+    void closeEndedDeviceSessions() {
+        List<String> open = connections.values().stream().map(connection -> connection.deviceSessionId)
+                .filter(Objects::nonNull).distinct().toList();
+        if (open.isEmpty()) {
+            return;
+        }
+        List<String> ended = deviceSessions.endedAmong(open);
+        connections.values().stream()
+                .filter(connection -> connection.deviceSessionId != null && ended.contains(connection.deviceSessionId))
                 .forEach(connection -> close(connection, SESSION_ENDED));
     }
 

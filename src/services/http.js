@@ -9,11 +9,16 @@
  * - A body is sent as JSON, or as multipart when it is a FormData (file uploads).
  * - Error responses (RFC 9457 problem details) become an ApiError with the
  *   server's user-facing message and field errors.
+ *
+ * The Android app signs in with tokens instead (platform/deviceSession.js calls
+ * useTokenAuth): requests go to the API's address with "Authorization: Bearer",
+ * no cookies and no CSRF token, and an expired access token is renewed once and
+ * the request sent again. Browsers never use this.
  */
 
 const CSRF_COOKIE = 'XSRF-TOKEN'
 const CSRF_HEADER = 'X-XSRF-TOKEN'
-const UNREACHABLE_MESSAGE =
+export const UNREACHABLE_MESSAGE =
   "The DevFlow server didn't answer. Make sure the backend is running, then try again."
 
 /*
@@ -56,6 +61,23 @@ export class ApiError extends Error {
 
 let unauthorizedHandler = null
 let forbiddenHandler = null
+/** The Android app's token sign-in, or null (browsers: the session cookie). */
+let tokenAuth = null
+
+/**
+ * Android app only: send requests with the app's tokens instead of the session cookie.
+ * @param {Object} auth
+ * @param {string} auth.baseUrl  The API's address ('' for this origin).
+ * @param {() => Promise<string|null>} auth.accessToken  The current access token (renewed when it ran out), or null.
+ * @param {(refusedToken: string) => Promise<boolean>} auth.renew  Gets a new access token after a 401 (unless the
+ *   refused one was already replaced meanwhile); false when the app must sign in again.
+ */
+export function useTokenAuth(auth) {
+  tokenAuth = auth ?? null
+}
+
+/** Requests that carry a password or refresh token themselves: no access token is added, and a 401 isn't retried. */
+const TOKEN_REQUESTS = new Set(['/auth/device/login', '/auth/device/refresh', '/auth/device/logout'])
 
 /** Called whenever the API answers 401 (the session ended), e.g. to show the sign-in page. */
 export function onUnauthorized(handler) {
@@ -94,7 +116,8 @@ async function readJson(response) {
  * @param {boolean} [options.simulatable]  Page data that the dev-only ?simulate= switch applies to.
  * @param {AbortSignal} [options.signal]  Cancels the request (it then rejects with an AbortError, not an ApiError).
  */
-export async function apiRequest(method, path, { body, quietUnauthorized = false, simulatable = false, signal } = {}) {
+export async function apiRequest(method, path, options = {}) {
+  const { body, quietUnauthorized = false, simulatable = false, signal } = options
   const simulated = simulatedFailure(method, path, simulatable)
   if (simulated) return simulated
 
@@ -102,23 +125,33 @@ export async function apiRequest(method, path, { body, quietUnauthorized = false
   const headers = { Accept: 'application/json' }
   // The browser sets the multipart Content-Type itself (it includes the boundary).
   if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json'
-  if (method !== 'GET') {
+  const withToken = tokenAuth && !TOKEN_REQUESTS.has(path)
+  if (withToken) {
+    const accessToken = await tokenAuth.accessToken()
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`
+  } else if (method !== 'GET' && !tokenAuth) {
     const token = readCookie(CSRF_COOKIE)
     if (token) headers[CSRF_HEADER] = token
   }
 
   let response
   try {
-    response = await fetch(`/api${path}`, {
+    response = await fetch(`${tokenAuth?.baseUrl ?? ''}/api${path}`, {
       method,
       headers,
       body: body === undefined || isForm ? body : JSON.stringify(body),
-      credentials: 'same-origin',
+      credentials: tokenAuth ? 'omit' : 'same-origin',
       signal,
     })
   } catch (err) {
     if (err?.name === 'AbortError') throw err // cancelled on purpose, e.g. a newer search started
     throw new ApiError(UNREACHABLE_MESSAGE, { status: 0 })
+  }
+
+  // The access token ran out (or was replaced): renew it once and send the request again.
+  const sentToken = headers.Authorization?.slice('Bearer '.length)
+  if (response.status === 401 && withToken && sentToken && !options.retried && (await tokenAuth.renew(sentToken))) {
+    return apiRequest(method, path, { ...options, retried: true })
   }
 
   if (response.status === 204) return null

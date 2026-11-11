@@ -2,6 +2,7 @@ package com.devflow.user;
 
 import com.devflow.audit.AuditService;
 import com.devflow.auth.AccessPolicy;
+import com.devflow.auth.DeviceSessions;
 import com.devflow.auth.PasswordRules;
 import com.devflow.auth.Permission;
 import com.devflow.auth.Role;
@@ -65,9 +66,12 @@ public class AccountService {
     private final TimeSource time;
     private final LiveUpdates live;
     private final AuditService audit;
+    private final DeviceSessions deviceSessions;
 
     public AccountService(UserRepository users, AccessPolicy access, CurrentUser currentUser,
-            PasswordEncoder passwordEncoder, TimeSource time, LiveUpdates live, AuditService audit) {
+            PasswordEncoder passwordEncoder, TimeSource time, LiveUpdates live, AuditService audit,
+            DeviceSessions deviceSessions) {
+        this.deviceSessions = deviceSessions;
         this.users = users;
         this.access = access;
         this.currentUser = currentUser;
@@ -201,6 +205,9 @@ public class AccountService {
             audit.accountEvent(active ? "account.reactivated" : "account.deactivated", user.getId(),
                     (active ? "Reactivated " : "Deactivated ") + user.getName());
         }
+        if (activeBefore && !active) {
+            deviceSessions.revokeAll(user.getId(), null, DeviceSessions.DEACTIVATED);
+        }
         AccountResponse saved = announce(user); // user.saved first, then the account's sessions are checked
         live.accountChanged(user.getId());
         return saved;
@@ -242,6 +249,7 @@ public class AccountService {
         PasswordRules.check(errors, "password", password, user.getEmail());
         errors.throwIfAny();
         user.setPassword(passwordEncoder.encode(password), time.now());
+        deviceSessions.revokeAll(user.getId(), null, DeviceSessions.PASSWORD_RESET);
         audit.accountEvent("account.password_reset", user.getId(), "Reset " + user.getName() + "'s password");
         live.accountChanged(user.getId());
     }
@@ -275,6 +283,7 @@ public class AccountService {
         // so removal can't take away the last admin either.
 
         user.markRemoved(now);
+        deviceSessions.revokeAll(user.getId(), null, DeviceSessions.REMOVED);
         audit.accountEvent("account.removed", user.getId(), "Removed " + user.getName());
         AccountResponse saved = announce(user); // user.saved first, then the account's sessions are checked
         live.accountChanged(user.getId());
