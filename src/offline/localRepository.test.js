@@ -182,3 +182,155 @@ describe.skipIf(!sqlite)('local repository: one user, one server', () => {
     expect(await as('u-4').getSyncState('tasks')).toBeNull()
   })
 })
+
+describe.skipIf(!sqlite)('local repository: My Tasks and the pending-operations queue (Step 5)', () => {
+  // A clock that moves on: each write gets its own time, as on a phone.
+  function setUpTimed() {
+    const db = createLocalDatabase(() => openNodeSqlite())
+    let tick = 0
+    const now = () => new Date(Date.UTC(2026, 10, 11, 9, 0, tick++)).toISOString()
+    const ids = ['op-a', 'op-b', 'op-c', 'op-d']
+    const as = (userId, workspace = 'https://devflow.acme.com') => createLocalRepository(db, { workspace, userId }, { now })
+    return { db, as, newId: () => ids.shift() }
+  }
+  const update = (changes) => () => ({ operation: 'update', payload: { changes }, baseVersion: 4 })
+
+  it('filters on the assignee, and refuses filters it doesn’t know', async () => {
+    const { as } = setUp()
+    const alex = as('u-1')
+    await alex.put('tasks', [task('t-1'), task('t-2', 'p-web', { assigneeId: 'u-2' })])
+    expect((await alex.list('tasks', { assigneeId: 'u-1' })).map((t) => t.id)).toEqual(['t-1'])
+    expect((await alex.list('tasks', { projectId: 'p-web', assigneeId: 'u-2' })).map((t) => t.id)).toEqual(['t-2'])
+    await expect(alex.list('tasks', { title: 'x' })).rejects.toMatchObject({ code: 'invalid_filter' })
+    await expect(alex.list('projects', { assigneeId: 'u-1' })).rejects.toMatchObject({ code: 'invalid_filter' })
+  })
+
+  it('replaces My Tasks with the server’s list, keeping tasks with unsent changes', async () => {
+    const { db, as, newId } = setUpTimed()
+    const alex = as('u-1')
+    await alex.replaceAssignedTasks([task('t-1'), task('t-2'), task('t-3')])
+    await alex.changePendingOperation('task', 't-3', update({ title: 'Mine' }), { newId })
+    // Someone else's task in the same table (not part of My Tasks) is left alone.
+    await alex.put('tasks', [task('t-9', 'p-web', { assigneeId: 'u-2' })])
+
+    const syncedAt = await alex.replaceAssignedTasks([task('t-1', 'p-web', { status: 'qa', version: 5 })])
+    expect((await alex.list('tasks')).map((t) => t.id).sort()).toEqual(['t-1', 't-3', 't-9'])
+    expect(await alex.get('tasks', 't-1')).toMatchObject({ status: 'qa', version: 5 })
+    expect(await alex.getSyncState('assigned_tasks')).toEqual({ cursor: null, syncedAt })
+    expect(await db.query('SELECT COUNT(*) AS n FROM pending_operations')).toEqual([{ n: 1 }])
+
+    // An empty list (nothing assigned any more) is a complete answer too.
+    await alex.replaceAssignedTasks([])
+    expect((await alex.list('tasks')).map((t) => t.id).sort()).toEqual(['t-3', 't-9'])
+  })
+
+  it('writes nothing of a list it can’t keep whole', async () => {
+    const { as } = setUpTimed()
+    const alex = as('u-1')
+    await alex.replaceAssignedTasks([task('t-1')])
+    await expect(alex.replaceAssignedTasks([task('t-2'), { id: 't-3' }])).rejects.toMatchObject({ code: 'invalid_record' })
+    expect((await alex.list('tasks')).map((t) => t.id)).toEqual(['t-1'])
+  })
+
+  it('keeps one operation per entity: merged in place, same id and place in the queue', async () => {
+    const { as, newId } = setUpTimed()
+    const alex = as('u-1')
+    const first = await alex.changePendingOperation('task', 't-1', update({ title: 'A' }), { newId })
+    await alex.changePendingOperation('task', 't-2', update({ title: 'B' }), { newId })
+    const merged = await alex.changePendingOperation(
+      'task',
+      't-1',
+      (existing) => ({ ...existing, payload: { changes: { ...existing.payload.changes, status: 'in_progress' } } }),
+      { newId },
+    )
+    expect(merged).toMatchObject({ id: 'op-a', createdAt: first.createdAt, baseVersion: 4 })
+    expect(merged.updatedAt > first.updatedAt).toBe(true)
+
+    // A restart: a new repository on the same database reads the queue back, in order.
+    const again = as('u-1')
+    const queue = await again.pendingOperations({ entity: 'task' })
+    expect(queue.map((op) => [op.id, op.entityId, op.payload.changes])).toEqual([
+      ['op-a', 't-1', { title: 'A', status: 'in_progress' }],
+      ['op-b', 't-2', { title: 'B' }],
+    ])
+    expect(queue[0]).toMatchObject({ entity: 'task', operation: 'update', status: 'pending', attempts: 0, lastError: null })
+    expect(await again.pendingOperations({ entity: 'bug' })).toEqual([])
+  })
+
+  it('removes the operation when nothing is left to send', async () => {
+    const { as, newId } = setUpTimed()
+    const alex = as('u-1')
+    await alex.changePendingOperation('task', 't-1', update({ title: 'A' }), { newId })
+    expect(await alex.changePendingOperation('task', 't-1', () => null)).toBeNull()
+    expect(await alex.pendingOperations()).toEqual([])
+    expect(await alex.changePendingOperation('task', 't-2', () => null)).toBeNull()
+  })
+
+  it('changes nothing when deciding fails, and never an operation being sent', async () => {
+    const { db, as, newId } = setUpTimed()
+    const alex = as('u-1')
+    await alex.changePendingOperation('task', 't-1', update({ title: 'A' }), { newId })
+    await expect(
+      alex.changePendingOperation('task', 't-1', () => {
+        throw new Error('refused')
+      }),
+    ).rejects.toThrow('refused')
+    await expect(alex.changePendingOperation('task', 't-1', () => ({ operation: '', payload: {} }))).rejects.toMatchObject({
+      code: 'invalid_record',
+    })
+    expect((await alex.pendingOperations()).map((op) => op.payload.changes)).toEqual([{ title: 'A' }])
+
+    await db.run("UPDATE pending_operations SET status = 'sending'")
+    await expect(alex.changePendingOperation('task', 't-1', update({ title: 'B' }))).rejects.toMatchObject({
+      code: 'operation_sending',
+    })
+  })
+
+  it('never merges into or removes an operation that sending has started on', async () => {
+    const { db, as, newId } = setUpTimed()
+    const alex = as('u-1')
+    await alex.changePendingOperation('task', 't-1', update({ title: 'A' }), { newId })
+    await db.run("UPDATE pending_operations SET status = 'failed', attempts = 1")
+    await expect(alex.changePendingOperation('task', 't-1', update({ title: 'B' }))).rejects.toMatchObject({
+      code: 'operation_sending',
+    })
+    await expect(alex.changePendingOperation('task', 't-1', () => null)).rejects.toMatchObject({ code: 'operation_sending' })
+    await db.run("UPDATE pending_operations SET status = 'pending', attempts = 2")
+    await expect(alex.changePendingOperation('task', 't-1', () => null)).rejects.toMatchObject({ code: 'operation_sending' })
+    expect(await alex.pendingOperations()).toHaveLength(1)
+  })
+
+  it('keeps the queue in the order changes were made, even with the phone’s clock set back', async () => {
+    const times = ['2026-11-11T10:00:00.000Z', '2026-11-11T09:00:00.000Z', '2026-11-11T08:00:00.000Z']
+    const ids = ['op-1', 'op-2', 'op-3']
+    const db = createLocalDatabase(() => openNodeSqlite())
+    const alex = createLocalRepository(db, { workspace: 'https://devflow.acme.com', userId: 'u-1' }, { now: () => times.shift() ?? 'x' })
+    for (const id of ['t-1', 't-2', 't-3']) await alex.changePendingOperation('task', id, update({ title: id }), { newId: () => ids.shift() })
+    expect((await alex.pendingOperations()).map((op) => op.id)).toEqual(['op-1', 'op-2', 'op-3'])
+  })
+
+  it('keeps a task with an unsent change when its project is no longer visible', async () => {
+    const { as, newId } = setUpTimed()
+    const alex = as('u-1')
+    await alex.put('tasks', [task('t-1', 'p-pay'), task('t-2', 'p-pay')])
+    await alex.changePendingOperation('task', 't-1', update({ title: 'Mine' }), { newId })
+    await alex.keepOnlyProjects(['p-web'])
+    expect((await alex.list('tasks')).map((t) => t.id)).toEqual(['t-1'])
+    expect(await alex.pendingOperations()).toHaveLength(1)
+  })
+
+  it('keeps each person’s queue to themselves, and clears it with their data', async () => {
+    const { as, newId } = setUpTimed()
+    await as('u-1').changePendingOperation('task', 't-1', update({ title: 'A' }), { newId })
+    await as('u-2').changePendingOperation('task', 't-1', update({ title: 'B' }), { newId })
+    await as('u-1', 'https://other.example.com').changePendingOperation('task', 't-1', update({ title: 'C' }), { newId })
+    expect((await as('u-1').pendingOperations()).map((op) => op.payload.changes.title)).toEqual(['A'])
+    expect((await as('u-2').pendingOperations()).map((op) => op.payload.changes.title)).toEqual(['B'])
+
+    await as('u-2').forgetOtherUsers()
+    expect(await as('u-1').pendingOperations()).toEqual([])
+    expect(await as('u-2').pendingOperations()).toHaveLength(1)
+    await as('u-2').clear()
+    expect(await as('u-2').pendingOperations()).toEqual([])
+  })
+})

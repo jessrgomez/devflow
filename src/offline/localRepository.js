@@ -16,7 +16,9 @@
  * Payloads are kept as the API returned them, including fields worked out for the person at that
  * moment (a bug's availableActions, canEdit): they describe the past, never decide what is allowed.
  *
- * Not used by any page yet: no caching, offline editing or sync in this step.
+ * Used by My Tasks (platform/offlineTasks.js): the tasks assigned to the person, and the changes
+ * they made offline (pending_operations), waiting for Step 8 to send them. Nothing here talks to
+ * the server.
  */
 import { LocalDatabaseError } from './database.js'
 
@@ -62,6 +64,13 @@ const SCOPED_TABLES = [...Object.keys(TABLES), 'sync_state', 'pending_operations
 
 const SCOPE = 'workspace = ? AND user_id = ?'
 
+/** Columns list() can filter on, besides the project. */
+const FILTERS = { assigneeId: 'assignee_id' }
+
+const PENDING_COLUMNS = 'id, entity, entity_id AS entityId, operation, payload, base_version AS baseVersion, status,'
+  + ' attempts, last_error AS lastError, created_at AS createdAt, updated_at AS updatedAt'
+const pendingOf = (row) => ({ ...row, payload: JSON.parse(row.payload) })
+
 /**
  * @param {ReturnType<import('./database.js').createLocalDatabase>} db
  * @param {{ workspace: string, userId: string }} scope  the server's address and the signed-in user
@@ -95,6 +104,27 @@ export function createLocalRepository(db, { workspace, userId } = {}, { now = ()
     return values
   }
 
+  /**
+   * Inserts rows or updates them in place (not delete + insert, as INSERT OR REPLACE does), so rows
+   * that will refer to them keep their link.
+   */
+  async function upsert(tx, name, rows) {
+    if (!rows.length) return
+    const columns = ['workspace', 'user_id', ...Object.keys(rows[0])]
+    const updates = columns.slice(3).map((column) => `${column} = excluded.${column}`).join(', ')
+    const sql = `INSERT INTO ${name} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`
+      + ` ON CONFLICT (workspace, user_id, id) DO UPDATE SET ${updates}`
+    for (const row of rows) await tx.run(sql, [...scope, ...Object.values(row)])
+  }
+
+  async function writeSyncState(tx, entity, { cursor = null, syncedAt = now() } = {}, scopeKey = '') {
+    await tx.run(
+      'INSERT INTO sync_state (workspace, user_id, entity, scope_key, cursor, synced_at) VALUES (?, ?, ?, ?, ?, ?)'
+        + ' ON CONFLICT (workspace, user_id, entity, scope_key) DO UPDATE SET cursor = excluded.cursor, synced_at = excluded.synced_at',
+      [...scope, entity, scopeKey, cursor, syncedAt],
+    )
+  }
+
   return {
     workspace,
     userId,
@@ -105,16 +135,31 @@ export function createLocalRepository(db, { workspace, userId } = {}, { now = ()
       const cachedAt = now()
       const rows = records.map((record) => rowOf(spec, record, cachedAt))
       if (!rows.length) return 0
-      const columns = ['workspace', 'user_id', ...Object.keys(rows[0])]
-      // An update in place (not delete + insert, as INSERT OR REPLACE does), so rows that will refer to
-      // this one keep their link.
-      const updates = columns.slice(3).map((column) => `${column} = excluded.${column}`).join(', ')
-      const sql = `INSERT INTO ${name} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`
-        + ` ON CONFLICT (workspace, user_id, id) DO UPDATE SET ${updates}`
-      await db.transaction(async (tx) => {
-        for (const row of rows) await tx.run(sql, [...scope, ...Object.values(row)])
-      })
+      await db.transaction((tx) => upsert(tx, name, rows))
       return rows.length
+    },
+
+    /**
+     * My Tasks as the server just listed it (GET /api/tasks?assigneeId=: the whole list, not a
+     * page), all or none: the tasks are kept; the ones no longer assigned to this user are
+     * forgotten, unless a change of theirs is still waiting to be sent; and the time is noted
+     * (sync state 'assigned_tasks'). Returns that time.
+     */
+    async replaceAssignedTasks(tasks) {
+      const spec = table('tasks')
+      const cachedAt = now()
+      const rows = tasks.map((task) => rowOf(spec, task, cachedAt))
+      await db.transaction(async (tx) => {
+        await upsert(tx, 'tasks', rows)
+        // Every task of this list was just written with cachedAt: an older row isn't in it any more.
+        await tx.run(
+          `DELETE FROM tasks WHERE ${SCOPE} AND assignee_id = ? AND cached_at <> ?`
+            + ` AND id NOT IN (SELECT entity_id FROM pending_operations WHERE ${SCOPE} AND entity = 'task')`,
+          [...scope, userId, cachedAt, ...scope],
+        )
+        await writeSyncState(tx, 'assigned_tasks', { syncedAt: cachedAt })
+      })
+      return cachedAt
     },
 
     /** One record as the API returned it, or null. */
@@ -124,17 +169,27 @@ export function createLocalRepository(db, { workspace, userId } = {}, { now = ()
       return row ? JSON.parse(row.payload) : null
     },
 
-    /** Records, optionally of one project, oldest cached first. */
-    async list(name, { projectId } = {}) {
+    /** Records, optionally of one project or one assignee (tasks, bugs), oldest cached first. */
+    async list(name, { projectId, ...filters } = {}) {
       const spec = table(name)
       if (projectId !== undefined && !spec.project) {
         throw new LocalDatabaseError('invalid_filter', `Local "${name}" data has no project to filter on.`)
       }
-      const byProject = projectId !== undefined
-      const rows = await db.query(
-        `SELECT payload FROM ${name} WHERE ${SCOPE}${byProject ? ' AND project_id = ?' : ''} ORDER BY cached_at, id`,
-        byProject ? [...scope, projectId] : scope,
-      )
+      const where = [SCOPE]
+      const params = [...scope]
+      if (projectId !== undefined) {
+        where.push('project_id = ?')
+        params.push(projectId)
+      }
+      for (const [filter, value] of Object.entries(filters)) {
+        const column = Object.hasOwn(FILTERS, filter) ? FILTERS[filter] : null
+        if (!column || !Object.hasOwn(spec.columns, column)) {
+          throw new LocalDatabaseError('invalid_filter', `Local "${name}" data can't be filtered on "${filter}".`)
+        }
+        where.push(`${column} = ?`)
+        params.push(value)
+      }
+      const rows = await db.query(`SELECT payload FROM ${name} WHERE ${where.join(' AND ')} ORDER BY cached_at, id`, params)
       return rows.map((row) => JSON.parse(row.payload))
     },
 
@@ -152,11 +207,14 @@ export function createLocalRepository(db, { workspace, userId } = {}, { now = ()
     async keepOnlyProjects(projectIds) {
       const keep = [...new Set(projectIds.filter(isText))]
       const outside = (column) => (keep.length ? ` AND ${column} NOT IN (${keep.map(() => '?').join(', ')})` : '')
+      // A record with a change still waiting to be sent stays (the server decides on it when it's sent).
+      const unsent = ` AND id NOT IN (SELECT entity_id FROM pending_operations WHERE ${SCOPE})`
       return db.transaction(async (tx) => {
         let removed = 0
         for (const [name, spec] of Object.entries(TABLES)) {
           const column = spec.project ? 'project_id' : 'id'
-          removed += (await tx.run(`DELETE FROM ${name} WHERE ${SCOPE}${outside(column)}`, [...scope, ...keep])).changes
+          removed += (await tx.run(`DELETE FROM ${name} WHERE ${SCOPE}${outside(column)}${unsent}`,
+            [...scope, ...keep, ...scope])).changes
         }
         // Per-project sync state of those projects too ('' is the overall one).
         removed += (await tx.run(`DELETE FROM sync_state WHERE ${SCOPE} AND scope_key <> ''${outside('scope_key')}`,
@@ -195,12 +253,75 @@ export function createLocalRepository(db, { workspace, userId } = {}, { now = ()
       return row ?? null
     },
 
-    async setSyncState(entity, { cursor = null, syncedAt = now() } = {}, scopeKey = '') {
-      await db.run(
-        'INSERT INTO sync_state (workspace, user_id, entity, scope_key, cursor, synced_at) VALUES (?, ?, ?, ?, ?, ?)'
-          + ' ON CONFLICT (workspace, user_id, entity, scope_key) DO UPDATE SET cursor = excluded.cursor, synced_at = excluded.synced_at',
-        [...scope, entity, scopeKey, cursor, syncedAt],
+    async setSyncState(entity, state = {}, scopeKey = '') {
+      await db.transaction((tx) => writeSyncState(tx, entity, state, scopeKey))
+    },
+
+    // ---------- Pending operations: changes made offline, waiting to be sent (Step 8) ----------
+
+    /**
+     * This user's pending operations (optionally of one kind of entity), in the order they were
+     * first made: insertion order (rowid; a merge keeps the row), not the phone's clock.
+     */
+    async pendingOperations({ entity } = {}) {
+      const rows = await db.query(
+        `SELECT ${PENDING_COLUMNS} FROM pending_operations WHERE ${SCOPE}${entity ? ' AND entity = ?' : ''}`
+          + ' ORDER BY rowid',
+        entity ? [...scope, entity] : scope,
       )
+      return rows.map(pendingOf)
+    },
+
+    /**
+     * Changes the one pending operation of an entity, all or none. decide(existing) gets the current
+     * operation (or null) and returns { operation, payload, baseVersion } to keep, or null to remove
+     * it. A merged operation keeps its id and its place in the queue. Returns the operation as
+     * kept, or null. An operation that sending has started on (Step 8: sending, failed, or tried
+     * at least once) never changes: its id is the Idempotency-Key, and the server may have it.
+     */
+    async changePendingOperation(entity, entityId, decide, { newId = () => globalThis.crypto.randomUUID() } = {}) {
+      if (!isText(entity) || !isText(entityId)) {
+        throw new LocalDatabaseError('invalid_record', 'A pending change needs what it is about.')
+      }
+      return db.transaction(async (tx) => {
+        const [row] = await tx.query(
+          `SELECT ${PENDING_COLUMNS} FROM pending_operations WHERE ${SCOPE} AND entity = ? AND entity_id = ?`
+            + ' ORDER BY rowid LIMIT 1',
+          [...scope, entity, entityId],
+        )
+        const existing = row ? pendingOf(row) : null
+        if (existing && (existing.status !== 'pending' || existing.attempts > 0)) {
+          throw new LocalDatabaseError('operation_sending', 'This change has already been sent, or is being sent, to the server.')
+        }
+        const next = decide(existing)
+        if (!next) {
+          if (existing) await tx.run(`DELETE FROM pending_operations WHERE ${SCOPE} AND id = ?`, [...scope, existing.id])
+          return null
+        }
+        if (!isText(next.operation) || next.payload === null || typeof next.payload !== 'object') {
+          throw new LocalDatabaseError('invalid_record', 'A pending change needs an operation and its data.')
+        }
+        const time = now()
+        const payload = JSON.stringify(next.payload)
+        const baseVersion = Number.isInteger(next.baseVersion) ? next.baseVersion : null
+        if (existing) {
+          await tx.run(
+            `UPDATE pending_operations SET operation = ?, payload = ?, base_version = ?, updated_at = ? WHERE ${SCOPE} AND id = ?`,
+            [next.operation, payload, baseVersion, time, ...scope, existing.id],
+          )
+          return { ...existing, operation: next.operation, payload: next.payload, baseVersion, updatedAt: time }
+        }
+        const id = newId()
+        await tx.run(
+          'INSERT INTO pending_operations (id, workspace, user_id, entity, entity_id, operation, payload, base_version,'
+            + ' created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [id, ...scope, entity, entityId, next.operation, payload, baseVersion, time, time],
+        )
+        return {
+          id, entity, entityId, operation: next.operation, payload: next.payload, baseVersion,
+          status: 'pending', attempts: 0, lastError: null, createdAt: time, updatedAt: time,
+        }
+      })
     },
   }
 }

@@ -16,6 +16,7 @@
  *   perms.moveDenial(task, 'qa')                   // '' or why the task can't move there (TaskWorkflow)
  */
 import { computed, unref } from 'vue'
+import { offlineMoveDenial } from '@/offline/taskChanges.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { restrictionsOf } from '@/utils/permissions.js'
@@ -37,10 +38,15 @@ export function usePermissions(project = null) {
     canOpenModule: (module) => auth.canOpenModule(module),
     canWork,
     readOnlyReason: computed(() => (!target.value || canWork.value ? '' : auth.whyReadOnly())),
-    /** Why the task can't move to this status now ('' if it can), in its project; bugs have their own flow. */
+    /**
+     * Why the task can't move to this status now ('' if it can), in its project; bugs have their
+     * own flow. Offline (Android app), also the offline rules (offline/taskChanges.js).
+     */
     moveDenial: (task, status, other = null) => {
       const inProject = other ?? workspace.projectsById[task?.projectId] ?? target.value
       if (!task || !inProject || task.type === 'bug') return ''
+      const offline = auth.isOffline ? offlineMoveDenial(task, status) : ''
+      if (offline) return offline
       const userId = auth.user?.id
       return taskMoveDenial(task, status, {
         userId,

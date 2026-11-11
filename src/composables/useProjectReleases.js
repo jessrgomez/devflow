@@ -1,6 +1,7 @@
 import { computed, toValue } from 'vue'
 import { useAsyncData } from './useAsyncData.js'
 import { useLiveEvents } from './useLiveEvents.js'
+import { useLocalTasks } from './useLocalTasks.js'
 import { createRelease, fetchProjectReleases, recordDeployment, updateRelease } from '@/services/releaseService.js'
 import { updateTask } from '@/services/taskService.js'
 
@@ -24,6 +25,7 @@ const LIVE_LISTS = {
  * Actions throw when the save fails, so the caller can show the error.
  */
 export function useProjectReleases(projectSource) {
+  const local = useLocalTasks()
   const { data, status, error, reload, refresh } = useAsyncData(projectSource, (projectId) =>
     fetchProjectReleases(projectId),
   )
@@ -73,8 +75,12 @@ export function useProjectReleases(projectSource) {
     return saved
   }
 
-  /** Plans a task into a release, or takes it out (releaseId null). */
+  /**
+   * Plans a task into a release, or takes it out (releaseId null). Android app: not a task with
+   * changes saved on the phone and not sent yet (useLocalTasks).
+   */
   async function setTaskRelease(taskId, releaseId) {
+    await local.assertEditable(taskId)
     const saved = await updateTask(taskId, { releaseId })
     put('tasks', saved)
     return saved

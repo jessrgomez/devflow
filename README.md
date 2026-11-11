@@ -60,7 +60,8 @@ on every push to `main` and every pull request.
 
 DevFlow also runs as an Android app: the same Vue app, in an Android WebView, on the same Spring Boot API.
 **Offline so far:** someone who signed in on the phone can open the app without the server (offline access, below),
-but pages don't keep data yet: each says it needs a connection. No caching, offline editing or sync yet.
+and **My Tasks** works offline (offline My Tasks, below): read, create, edit and move tasks, saved on the phone and
+marked "Pending sync". Other pages say they need a connection. Nothing is sent to the server yet (sync is a later step).
 
 - **Pages built into the app:** `npm run android:sync` builds the pages (`vite build --mode android`, into
   `dist-android/`) and copies them into the app. The app opens them from `https://localhost` and calls the API at
@@ -103,7 +104,31 @@ but pages don't keep data yet: each says it needs a connection. No caching, offl
     signing in** removes everyone else's local data and offline access. **The server ending the sign-in** removes offline
     access; local data stays encrypted and unreachable until the same person signs in online again.
   - **Offline, pages need a connection:** each says so instead of asking the server (route meta `offline: true` marks
-    the ones that keep data, from Step 5 on). Live updates pause until the server is back.
+    the ones that keep data: My Tasks). Live updates pause until the server is back.
+- **Offline My Tasks** (`src/composables/useLocalTasks.js`, rules in `src/offline/taskChanges.js`, phone side in
+  `src/platform/offlineTasks.js`):
+  - **Kept:** each time My Tasks loads online, the tasks assigned to you (the server's whole list) replace the copy on
+    the phone, with the time ("last updated"). Offline, that copy shows, filtered to the projects of the offline
+    snapshot. Nothing is kept until My Tasks has been opened online once.
+  - **Offline changes** live only in the pending-operations queue, never in the server's copy, and show on top of it
+    with a "Pending sync" badge; a refresh from the server never overwrites them. One operation per task: later edits
+    merge into it, keeping the server version the first edit started from; a field changed back is no longer a change.
+  - **New tasks offline** are drafts: id `local-<uuid>`, no task key (the server makes it; the board shows "Draft"),
+    assigned to you, To do or In progress only, never bugs.
+  - **What can change offline:** title, description, priority, due date, story points; status: start, send to review,
+    move back. **Not offline:** the assignee (the server checks project membership), passing review or QA (the server
+    knows who worked on the task), bugs (Issues & Bugs), the team workload view. Permissions are the snapshot's
+    (provisional): the server checks every change again when it's sent.
+  - **Back online:** the server's list loads again with the unsent changes still on top. A task with unsent changes
+    can't be changed online until they're sent, on any page (My Tasks, the project board, release planning): the
+    phone's queue is read again before each online change, and if it can't be read, nothing is changed. Nothing is
+    sent automatically (sync is a later step).
+  - **Signing out** with unsent changes asks first ("Sign out and delete N changes?"): signing out deletes them. When
+    the phone can't count them, it asks anyway.
+  - **Limitations until sync:** a task reassigned to someone else, or in a project you no longer see, keeps its
+    unsent change on the phone (counted, not deleted) but may not show in the list. "One operation per task" is a rule
+    of the code, not a unique index. A change made back to the server's value only stops being a change while the
+    server still has that value.
 - **Live updates:** the app asks for a one-time ticket (30 seconds) with its token, then opens `/api/live?ticket=...`
   (a WebSocket can't send the token). Signing the phone out closes it.
 - **Phone-specific behavior** (`src/platform/nativeApp.js`, nothing in a browser): the hardware back button
@@ -148,9 +173,9 @@ npm run android:open     # open android/ in Android Studio, then Run (or: npx ca
 
 ### Local database (Android app)
 
-The Android app has a local SQLite database for the offline work to come. **No page reads or writes it yet**:
-no caching, offline editing or sync; only the cleanup on signing in and out uses it. The app opens it at start-up and keeps its schema up to date; if that
-fails, the app works as before.
+The Android app has a local SQLite database: My Tasks is kept there, with the changes made offline, and the cleanup
+on signing in and out uses it. No sync yet. The app opens it at start-up and keeps its schema up to date; if that
+fails, the app works as before online (My Tasks then has nothing offline).
 
 - **Where:** `src/offline/`, loaded only inside the app (a browser never downloads it).
   - `database.js`: one connection, reused; statements run one at a time; transactions; migrations.
@@ -158,7 +183,11 @@ fails, the app works as before.
   - `localRepository.js`: the only way to read or write local data.
   - `nativeSqlite.js`: `@capacitor-community/sqlite` with SQLCipher.
 - **Tables:** cached `projects`, `tasks` (bugs included), `bugs`, `test_cases` and `test_results`; `sync_state`
-  (when data was last brought up to date); `pending_operations` (offline changes waiting to be sent; empty for now).
+  (when data was last brought up to date); `pending_operations` (offline changes waiting to be sent).
+  - **Pending operations:** `changePendingOperation()` reads and rewrites an entity's one operation in a transaction
+    (merged in place: same id and place in the queue); `pendingOperations()` lists them in the order first made. Each
+    has a client UUID (the future Idempotency-Key) and `base_version` (the server version it started from). No schema
+    change was needed.
   - **Each row** keeps the server's JSON as returned (`payload`), plus the few columns queries filter on.
   - **Times** are UTC ISO strings with milliseconds, as the API sends them.
 - **One user, one server:** every row belongs to a workspace (the server's address) and a user, and the
