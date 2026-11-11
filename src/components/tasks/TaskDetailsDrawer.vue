@@ -62,6 +62,10 @@ const waitingReason = computed(() => {
   return next ? props.statusDenial(next.key) : ''
 })
 
+// Android app: commits, the discussion and the project board need the server, and a task saved only
+// on this phone (a draft) has none of them yet.
+const serverOnly = computed(() => !auth.isOffline && !props.task?.localDraft)
+
 // Bugs move through the bug workflow (Issues & Bugs), not the status menu.
 const isBug = computed(() => props.task?.type === 'bug')
 const bugLink = computed(() => (isBug.value ? { name: 'bug', params: { bugKey: props.task.key } } : null))
@@ -82,12 +86,22 @@ const projectBoardLink = computed(() =>
     <template v-if="task" #eyebrow>
       <p class="details__eyebrow">
         <TaskTypeIcon :type="task.type" :size="14" />
-        <span class="task-key">{{ task.key }}</span>
+        <span class="task-key">{{ task.localDraft ? 'Draft' : task.key }}</span>
         <template v-if="project">· {{ project.name }}</template>
       </p>
     </template>
 
     <template v-if="task">
+      <p v-if="task.pendingSync" class="form-alert form-alert--info details__pending" role="status">
+        <AppIcon name="clock" :size="16" />
+        <span v-if="task.localDraft">
+          <strong>Saved on this phone.</strong> This task hasn’t been sent to the server yet, so it has no key.
+        </span>
+        <span v-else>
+          <strong>Pending sync.</strong> Changes to this task haven’t been sent to the server yet.
+        </span>
+      </p>
+
       <div class="details__status">
         <label for="task-details-status" class="field-legend">Status</label>
         <select
@@ -176,14 +190,14 @@ const projectBoardLink = computed(() =>
       </section>
 
       <TaskDevelopment
-        v-if="project && auth.canIn(task.projectId, 'releases.view')"
+        v-if="serverOnly && project && auth.canIn(task.projectId, 'releases.view')"
         :task="task"
         :project-key="project.key"
         class="details__section"
       />
 
       <section
-        v-if="auth.canIn(task.projectId, 'chat.view')"
+        v-if="serverOnly && auth.canIn(task.projectId, 'chat.view')"
         class="details__section"
         aria-labelledby="task-details-discussion"
       >
@@ -212,7 +226,11 @@ const projectBoardLink = computed(() =>
     />
 
     <template v-if="task" #footer>
-      <RouterLink v-if="showProjectLink && projectBoardLink" :to="projectBoardLink" class="btn btn--secondary">
+      <RouterLink
+        v-if="serverOnly && showProjectLink && projectBoardLink"
+        :to="projectBoardLink"
+        class="btn btn--secondary"
+      >
         <AppIcon name="external-link" :size="14" />
         Open in project
       </RouterLink>
@@ -236,6 +254,10 @@ const projectBoardLink = computed(() =>
 
 .details__status {
   max-width: 260px;
+}
+
+.details__pending {
+  margin-bottom: var(--space-4);
 }
 
 .details__feedback {

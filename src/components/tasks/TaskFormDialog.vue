@@ -13,6 +13,7 @@ import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '@/constants/taskMeta.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { usePermissions } from '@/composables/usePermissions.js'
+import { PENDING_MESSAGES } from '@/offline/taskChanges.js'
 import { NEW_TASK_STATUSES } from '@/utils/taskWorkflow.js'
 import { allowedAssignees, canBeGivenWork, isAssigneeLocked } from '@/utils/permissions.js'
 import {
@@ -97,7 +98,16 @@ const assignRule = computed(() => ({
   userId: auth.user?.id,
   currentAssigneeId: props.task?.assigneeId ?? null,
 }))
-const assigneeLocked = computed(() => isAssigneeLocked(assignRule.value))
+// Android app, offline: saved on the phone only (useLocalTasks). The assignee stays as it is (the
+// server checks project membership), and bugs are reported online.
+const offline = computed(() => auth.isOffline)
+const assigneeLocked = computed(() => offline.value || isAssigneeLocked(assignRule.value))
+const assigneeHint = computed(() => {
+  if (offline.value) return PENDING_MESSAGES.assigneeOffline
+  return assignRule.value.canAssignOthers || !form.projectId
+    ? ''
+    : 'Only the project’s Project Manager, Team Lead or Tech Lead can assign work to someone else.'
+})
 
 // Members of the chosen project, plus the current assignee if they've since left it.
 // Removed accounts can't be picked (the API refuses them), except as the task's current assignee.
@@ -179,7 +189,7 @@ watch(
 )
 
 // A new bug needs bugs.create in the chosen project (the role permissions may not give it there).
-const canReportBugs = computed(() => perms.canIn(PROJECT_PERMISSIONS.CREATE_BUGS))
+const canReportBugs = computed(() => !offline.value && perms.canIn(PROJECT_PERMISSIONS.CREATE_BUGS))
 watch(canReportBugs, (allowed) => {
   if (!allowed && !isEdit.value && form.type === 'bug') form.type = 'task'
 })
@@ -208,6 +218,7 @@ watch(
 )
 
 async function handleSubmit() {
+  if (saving.value) return // a second submit while the first is saving would save twice
   submitted.value = true
   errors.value = validate()
 
@@ -246,13 +257,18 @@ async function cancel() {
 <template>
   <BaseDialog
     :open="open"
-    :title="isEdit ? `Edit ${task.key}` : 'New task'"
+    :title="isEdit ? (task.localDraft ? 'Edit draft' : `Edit ${task.key}`) : 'New task'"
     size="lg"
     :before-close="confirmClose"
     @close="emit('close')"
   >
     <form id="task-form" novalidate @submit.prevent="handleSubmit">
       <p class="form-required-note">Fields marked <span aria-hidden="true">*</span> are required.</p>
+
+      <div v-if="offline" class="form-alert form-alert--info" role="status">
+        <AppIcon name="wifi-off" :size="16" />
+        <span>You’re offline: this is saved on this phone only, and isn’t sent to the server yet.</span>
+      </div>
 
       <div v-if="saveError" class="form-alert" role="alert">
         <AppIcon name="alert" :size="16" />
@@ -387,7 +403,7 @@ async function cancel() {
           <FormField
             id="task-assignee"
             label="Assignee"
-            :hint="assignRule.canAssignOthers || !form.projectId ? '' : 'Only the project’s Project Manager, Team Lead or Tech Lead can assign work to someone else.'"
+            :hint="assigneeHint"
             :error="errors.assigneeId"
           >
             <template #default="{ describedBy, invalid }">
@@ -463,7 +479,7 @@ async function cancel() {
     <template #footer>
       <button type="button" class="btn btn--secondary" :disabled="saving" @click="cancel">Cancel</button>
       <button type="submit" form="task-form" class="btn btn--primary" :disabled="saving">
-        {{ saving ? 'Saving…' : isEdit ? 'Save changes' : 'Create task' }}
+        {{ saving ? 'Saving…' : offline ? 'Save on this phone' : isEdit ? 'Save changes' : 'Create task' }}
       </button>
     </template>
   </BaseDialog>

@@ -11,6 +11,7 @@
  *   access is removed; local data stays encrypted and unreachable until this person signs in
  *   online again (another person signing in removes it).
  */
+import { LocalDatabaseError } from '@/offline/database.js'
 import { localDatabase } from '@/offline/localDatabase.js'
 import { clearAllLocalData, createLocalRepository } from '@/offline/localRepository.js'
 import { deviceLock } from './deviceLock.js'
@@ -48,6 +49,20 @@ function inOrder(task) {
   const run = queue.then(task)
   queue = run.catch(() => {})
   return run
+}
+
+/**
+ * Reads or writes `userId`'s local data (My Tasks: offlineTasks.js), in order with the steps here:
+ * never after signing out or the server ending the sign-in (until someone signs in online again),
+ * and never once `isCurrent()` says that person isn't the one signed in any more.
+ */
+export function withLocalData(userId, work, isCurrent = () => true) {
+  return inOrder(async () => {
+    if (ended || !isCurrent()) {
+      throw new LocalDatabaseError('signed_out', 'You’re no longer signed in, so nothing was read or saved on this phone.')
+    }
+    return work(repositoryFor(userId))
+  })
 }
 
 /** After an online sign-in as `userId`: nothing of anyone else stays on the phone. */

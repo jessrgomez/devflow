@@ -35,7 +35,8 @@ const routes = [
         path: 'my-tasks',
         name: 'my-tasks',
         component: () => import('@/views/MyTasksView.vue'),
-        meta: { title: 'My Tasks', module: 'my-tasks' },
+        // offline: the Android app keeps My Tasks on the phone (Step 5).
+        meta: { title: 'My Tasks', module: 'my-tasks', offline: true },
       },
       {
         path: 'projects',

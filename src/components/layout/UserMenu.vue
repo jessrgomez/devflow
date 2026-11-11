@@ -5,8 +5,10 @@ import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import ChangePasswordDialog from './ChangePasswordDialog.vue'
 import { useDismissable } from '@/composables/useDismissable.js'
+import { countPendingChanges } from '@/composables/useLocalTasks.js'
 import { getRoleMeta } from '@/constants/roles.js'
 import { useAuthStore } from '@/stores/authStore.js'
+import { useConfirmStore } from '@/stores/confirmStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 
 const auth = useAuthStore()
@@ -31,7 +33,36 @@ function openPasswordDialog() {
   passwordDialogOpen.value = true
 }
 
+// Android app: signing out deletes everything kept on the phone, changes not sent yet included.
+const confirm = useConfirmStore()
+async function confirmLosingChanges() {
+  const count = await countPendingChanges(auth.user?.id)
+  if (count === 0) return true
+  if (count === null) {
+    // The phone couldn't tell: there may be changes, and signing out would delete them.
+    return confirm.ask({
+      title: 'Sign out and delete what’s on this phone?',
+      message: 'DevFlow couldn’t check for changes saved on this phone that haven’t been sent yet. Signing out deletes them.',
+      confirmLabel: 'Sign out and delete',
+      cancelLabel: 'Stay signed in',
+      tone: 'danger',
+    })
+  }
+  const changes = count === 1 ? '1 change' : `${count} changes`
+  return confirm.ask({
+    title: `Sign out and delete ${changes}?`,
+    message:
+      count === 1
+        ? 'You have 1 change saved on this phone that hasn’t been sent to the server yet. Signing out deletes it.'
+        : `You have ${changes} saved on this phone that haven’t been sent to the server yet. Signing out deletes them.`,
+    confirmLabel: 'Sign out and delete',
+    cancelLabel: 'Stay signed in',
+    tone: 'danger',
+  })
+}
+
 async function signOut() {
+  if (!(await confirmLosingChanges())) return
   signingOut.value = true
   try {
     await auth.signOut() // reloads the app on the sign-in page

@@ -5,6 +5,7 @@
  * change status from the task details panel instead.
  */
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
+import BaseBadge from '@/components/base/BaseBadge.vue'
 import TaskDueDate from './TaskDueDate.vue'
 import TaskPriority from './TaskPriority.vue'
 import TaskTypeIcon from './TaskTypeIcon.vue'
@@ -40,7 +41,10 @@ function handleDragStart(event) {
   >
     <div class="task-card__top">
       <TaskTypeIcon :type="task.type" :size="14" />
-      <span class="task-key">{{ task.key }}</span>
+      <span class="task-key">{{ task.localDraft ? 'Draft' : task.key }}</span>
+      <BaseBadge v-if="task.pendingSync" tone="amber" icon="clock" title="Changes to this task haven’t been sent to the server yet.">
+        Pending sync
+      </BaseBadge>
       <span v-if="project" class="task-card__project">
         <span class="task-card__project-dot" :style="{ backgroundColor: project.color }" aria-hidden="true" />
         {{ project.name }}

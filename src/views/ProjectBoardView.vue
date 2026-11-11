@@ -15,6 +15,7 @@ import KanbanBoard from '@/components/tasks/KanbanBoard.vue'
 import TaskDetailsDrawer from '@/components/tasks/TaskDetailsDrawer.vue'
 import TaskFilters from '@/components/tasks/TaskFilters.vue'
 import TaskFormDialog from '@/components/tasks/TaskFormDialog.vue'
+import { useLocalTasks } from '@/composables/useLocalTasks.js'
 import { useTaskBoardActions } from '@/composables/useTaskBoardActions.js'
 import { useTaskFilters } from '@/composables/useTaskFilters.js'
 import { useTaskList } from '@/composables/useTaskList.js'
@@ -45,10 +46,13 @@ watch(
   { immediate: true },
 )
 
+// Android app: tasks with changes saved on the phone and not sent yet show them, and can't change
+// here until they're sent (useLocalTasks). A browser loads the board as before.
+const local = useLocalTasks()
 const board = useTaskList(
   () => project.value?.id,
-  (projectId) => fetchProjectTasks(projectId),
-  { belongs: (task) => task.projectId === project.value?.id },
+  async (projectId) => local.withPendingOnline(await fetchProjectTasks(projectId), { projectId }),
+  { belongs: (task) => task.projectId === project.value?.id, local },
 )
 
 const actions = useTaskBoardActions(board, {
@@ -88,11 +92,11 @@ const canCreateTasks = computed(() => perms.canIn(PROJECT_PERMISSIONS.CREATE_TAS
 const canUpdateTasks = computed(() => perms.canIn(PROJECT_PERMISSIONS.UPDATE_TASKS))
 const readOnlyReason = perms.readOnlyReason
 // The task drawer: editing needs tasks.update (restrictions can take it away).
-const taskReadOnlyReason = computed(() =>
-  perms.whyNot(PROJECT_PERMISSIONS.UPDATE_TASKS),
+const taskReadOnlyReason = computed(
+  () => local.editDenial(actions.openTask.value) || perms.whyNot(PROJECT_PERMISSIONS.UPDATE_TASKS),
 )
 // Bugs move through the bug workflow (Issues & Bugs), so they can't be dragged to another column.
-const canMoveTask = (task) => canUpdateTasks.value && task.type !== 'bug'
+const canMoveTask = (task) => canUpdateTasks.value && task.type !== 'bug' && !local.editDenial(task)
 
 // ---------- Edit project (name, color, members) ----------
 const projectDialog = reactive({ open: false })

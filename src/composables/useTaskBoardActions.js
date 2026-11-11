@@ -1,7 +1,13 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getStatusMeta } from '@/constants/taskMeta.js'
+import { taskLabel } from '@/offline/taskChanges.js'
 import { useToastStore } from '@/stores/toastStore.js'
+
+/** After a change saved only on the phone (Android app, offline). */
+const SAVED_ON_PHONE = 'It hasn’t been sent to the server yet.'
+/** After changing a task back offline: nothing of it is waiting to be sent any more. */
+const UNDONE_ON_PHONE = 'the changes saved on this phone were undone.'
 
 /**
  * Everything a board page does besides showing the board, shared by the
@@ -72,18 +78,20 @@ export function useTaskBoardActions(board, { removedMessage, moveDenial = () => 
 
   async function changeStatus({ task, status }) {
     const newLabel = getStatusMeta(status).label
+    const label = taskLabel(task)
     const denial = moveDenial(task, status)
     if (denial) {
-      notify('error', `${task.key} stays in ${getStatusMeta(task.status).label}. ${denial}`)
+      notify('error', `${label} stays in ${getStatusMeta(task.status).label}. ${denial}`)
       return
     }
     savingStatusTaskId.value = task.id
     try {
-      await board.moveTask(task.id, status)
-      notify('success', `${task.key} moved to ${newLabel}.`)
+      const saved = await board.moveTask(task.id, status)
+      if (saved?.revertedLocally) notify('success', `${label} is back in ${newLabel}, as on the server: ${UNDONE_ON_PHONE}`)
+      else notify('success', `${label} moved to ${newLabel}.${saved?.pendingSync ? ` ${SAVED_ON_PHONE}` : ''}`)
     } catch (err) {
       const oldLabel = getStatusMeta(task.status).label
-      notify('error', `Couldn't move ${task.key}, so it stays in ${oldLabel}. ${err.message}`)
+      notify('error', `Couldn't move ${label}, so it stays in ${oldLabel}. ${err.message}`)
     } finally {
       savingStatusTaskId.value = null
     }
@@ -114,6 +122,10 @@ export function useTaskBoardActions(board, { removedMessage, moveDenial = () => 
       if (!stillOnBoard) {
         closeTaskDetails()
         toast.info(removedMessage(saved))
+      } else if (saved.revertedLocally) {
+        notify('success', `${taskLabel(saved)} matches the server again: ${UNDONE_ON_PHONE}`)
+      } else if (saved.pendingSync) {
+        notify('success', `Saved your changes to ${taskLabel(saved)} on this phone. ${SAVED_ON_PHONE}`)
       } else {
         notify('success', `Saved changes to ${saved.key}.`)
       }
@@ -121,6 +133,11 @@ export function useTaskBoardActions(board, { removedMessage, moveDenial = () => 
     }
 
     const created = await board.addTask(projectId, fields)
+    if (created.localDraft) {
+      // Not created on the server: no key yet, and nothing is claimed.
+      toast.success(`Saved “${created.title}” on this phone. ${SAVED_ON_PHONE}`)
+      return created
+    }
     const onBoard = board.tasks.value.some((task) => task.id === created.id)
     toast.success(onBoard ? `Created ${created.key}.` : `Created ${created.key}. ${removedMessage(created)}`)
     return created
