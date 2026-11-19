@@ -2,6 +2,7 @@ package com.devflow.common;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import org.springframework.http.HttpStatus;
 
 /**
@@ -18,9 +19,16 @@ public final class ProblemWriter {
         response.setStatus(status.value());
         response.setContentType("application/problem+json");
         response.setCharacterEncoding("UTF-8");
-        response.getWriter().write("{\"type\":\"about:blank\",\"title\":\"" + json(status.getReasonPhrase())
+        String body = "{\"type\":\"about:blank\",\"title\":\"" + json(status.getReasonPhrase())
                 + "\",\"status\":" + status.value() + ",\"detail\":\"" + json(detail) + "\",\"code\":\""
-                + json(code) + "\"}");
+                + json(code) + "\"}";
+        try {
+            response.getWriter().write(body);
+        } catch (IllegalStateException streamInUse) {
+            // The response was already being written as bytes (IdempotencyFilter replacing an answer
+            // it couldn't keep): the same problem, through that stream.
+            response.getOutputStream().write(body.getBytes(StandardCharsets.UTF_8));
+        }
     }
 
     private static String json(String text) {

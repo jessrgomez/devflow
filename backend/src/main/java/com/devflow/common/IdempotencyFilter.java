@@ -297,6 +297,8 @@ public class IdempotencyFilter extends OncePerRequestFilter {
      * cached) and this error goes out instead, worded like ApiExceptionHandler's.
      */
     private static void notSaved(HttpServletResponse response, RuntimeException error) throws IOException {
+        // Nothing of the answer that was undone goes out (it was kept aside, never sent).
+        if (!response.isCommitted()) response.resetBuffer();
         if (error instanceof OptimisticLockingFailureException) {
             ProblemWriter.write(response, HttpStatus.CONFLICT, ErrorCodes.VERSION_CONFLICT,
                     "Someone else changed this at the same time, so your change wasn't saved. Reload and try again.");
