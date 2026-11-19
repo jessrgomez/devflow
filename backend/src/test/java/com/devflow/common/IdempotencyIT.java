@@ -1,6 +1,10 @@
 package com.devflow.common;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -11,15 +15,32 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.devflow.ApiIntegrationTest;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Idempotency-Key (Android groundwork): a change sent again with the same key is applied once. */
 class IdempotencyIT extends ApiIntegrationTest {
@@ -27,8 +48,15 @@ class IdempotencyIT extends ApiIntegrationTest {
     private static final String TASKS = "/api/projects/p-web/tasks";
     private static final String KEY = "6f1c2e0a-8a51-4d0e-9a57-0b6a3a0d7e11";
 
-    @Autowired
+    /** The real store; a test can make one of its steps fail. */
+    @MockitoSpyBean
     private IdempotencyStore store;
+
+    @Autowired
+    private DataSource dataSource;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     private static String task(String title) {
         return """
@@ -106,6 +134,136 @@ class IdempotencyIT extends ApiIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(header().doesNotExist(IdempotencyFilter.REPLAYED_HEADER));
         assertThat(tasksTitled("Offline sync")).isEqualTo(1);
+    }
+
+    @Test
+    void theSameKeyWithAnotherIfMatchIsRefused() throws Exception {
+        String json = "{\"priority\": \"low\"}";
+        patchWithKey("\"0\"", json).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));
+        patchWithKey("\"0\"", json)
+                .andExpect(status().isOk())
+                .andExpect(header().string(IdempotencyFilter.REPLAYED_HEADER, "true"));
+        patchWithKey("\"1\"", json)
+                .andExpect(status().is(422))
+                .andExpect(jsonPath("$.code").value("idempotency_key_reused"));
+        patchWithKey(null, json).andExpect(status().is(422));
+        assertThat(count("select version from tasks where id = 't-142'")).isEqualTo(1);
+    }
+
+    private ResultActions patchWithKey(String ifMatch, String json) throws Exception {
+        var request = patch("/api/tasks/t-142").with(signedIn()).with(csrf()).header(IdempotencyFilter.HEADER, KEY)
+                .contentType(MediaType.APPLICATION_JSON).content(json);
+        if (ifMatch != null) {
+            request.header("If-Match", ifMatch);
+        }
+        return mvc.perform(request);
+    }
+
+    @Test
+    void theChangeAndItsKeptAnswerAreSavedTogether() throws Exception {
+        // The answer can't be kept (say the connection drops): the task isn't kept either.
+        doThrow(new DataAccessResourceFailureException("Connection lost")).when(store)
+                .finish(any(), any(), anyInt(), any(), any());
+        postWithKey(TASKS, KEY, task("Offline sync"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("server_error"));
+        assertThat(tasksTitled("Offline sync")).isZero();
+        assertThat(count("select count(*) from activity where target = 'WEB-153'")).isZero();
+        assertThat(count("select count(*) from notifications where target = 'WEB-153'")).isZero();
+        assertThat(count("select count(*) from idempotency_keys")).isZero();
+
+        // So the device's retry runs it, once.
+        reset(store);
+        postWithKey(TASKS, KEY, task("Offline sync"))
+                .andExpect(status().isCreated())
+                .andExpect(header().doesNotExist(IdempotencyFilter.REPLAYED_HEADER))
+                .andExpect(jsonPath("$.key").value("WEB-153"));
+        postWithKey(TASKS, KEY, task("Offline sync"))
+                .andExpect(header().string(IdempotencyFilter.REPLAYED_HEADER, "true"));
+        assertThat(tasksTitled("Offline sync")).isEqualTo(1);
+        assertThat(count("select count(*) from activity where target = 'WEB-153'")).isEqualTo(1);
+    }
+
+    @Test
+    void aRetrySentWhileTheFirstRequestRunsGetsItsAnswer() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<MockHttpServletResponse>> sent = new ArrayList<>();
+            for (int i = 0; i < 3; i++) {
+                Callable<MockHttpServletResponse> send = () -> {
+                    start.await();
+                    return postWithKey(TASKS, KEY, task("Offline sync")).andReturn().getResponse();
+                };
+                sent.add(pool.submit(send));
+            }
+            start.countDown();
+            List<String> bodies = new ArrayList<>();
+            int replayed = 0;
+            for (Future<MockHttpServletResponse> future : sent) {
+                MockHttpServletResponse response = future.get(60, TimeUnit.SECONDS);
+                assertThat(response.getStatus()).isEqualTo(201);
+                bodies.add(response.getContentAsString(StandardCharsets.UTF_8));
+                if ("true".equals(response.getHeader(IdempotencyFilter.REPLAYED_HEADER))) {
+                    replayed++;
+                }
+            }
+            assertThat(replayed).isEqualTo(2);
+            assertThat(bodies).containsOnly(bodies.get(0));
+            assertThat(tasksTitled("Offline sync")).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void aRetryThatWaitedTooLongForTheFirstRequestIsAskedToTryAgain() throws Exception {
+        doThrow(new CannotAcquireLockException("Lock wait timeout exceeded")).when(store)
+                .start(any(), any(), any(), any());
+        postWithKey(TASKS, KEY, task("Offline sync"))
+                .andExpect(status().isConflict())
+                .andExpect(header().string("Retry-After", "2"))
+                .andExpect(jsonPath("$.code").value("idempotency_in_progress"));
+        assertThat(tasksTitled("Offline sync")).isZero();
+    }
+
+    @Test
+    void aRetryWaitsForTheFirstRequestOnlyAFewSeconds() throws Exception {
+        // Another request holds the key: its row is written but not committed.
+        try (Connection first = dataSource.getConnection()) {
+            first.setAutoCommit(false);
+            try (PreparedStatement insert = first.prepareStatement("insert into idempotency_keys (user_id,"
+                    + " idempotency_key, request_hash, state, created_at) values (?, ?, 'x', 'in_progress', ?)")) {
+                insert.setString(1, MEMBER);
+                insert.setString(2, KEY);
+                insert.setTimestamp(3, Timestamp.from(Instant.now()));
+                insert.executeUpdate();
+            }
+            long started = System.nanoTime();
+            postWithKey(TASKS, KEY, task("Offline sync"))
+                    .andExpect(status().isConflict())
+                    .andExpect(header().string("Retry-After", "2"))
+                    .andExpect(jsonPath("$.code").value("idempotency_in_progress"));
+            assertThat(Duration.ofNanos(System.nanoTime() - started))
+                    .isGreaterThanOrEqualTo(Duration.ofSeconds(IdempotencyStore.CLAIM_LOCK_WAIT_SECONDS - 1))
+                    .isLessThan(Duration.ofSeconds(20));
+            first.rollback(); // that request failed
+        }
+        postWithKey(TASKS, KEY, task("Offline sync")).andExpect(status().isCreated());
+        assertThat(tasksTitled("Offline sync")).isEqualTo(1);
+    }
+
+    @Test
+    void theShortLockWaitIsOnlyForTheClaim() {
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            Integer before = jdbc.queryForObject("select @@session.innodb_lock_wait_timeout", Integer.class);
+            Integer during = store.withShortLockWait(
+                    () -> jdbc.queryForObject("select @@session.innodb_lock_wait_timeout", Integer.class));
+            assertThat(during).isEqualTo(IdempotencyStore.CLAIM_LOCK_WAIT_SECONDS);
+            // The same connection, back in the pool afterwards, has its own value again.
+            assertThat(jdbc.queryForObject("select @@session.innodb_lock_wait_timeout", Integer.class))
+                    .isEqualTo(before);
+        });
     }
 
     @Test

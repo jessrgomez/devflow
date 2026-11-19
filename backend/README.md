@@ -135,7 +135,9 @@ How the API protects itself, whatever the client sends:
   - **Signed out (`revoked_reason`)** by signing out, "sign out other phones", a password change (except the
     phone it was changed on) or reset, deactivation and removal. A refresh checks the account like a request does.
   - **CORS:** the app's pages (`DEVFLOW_APP_ORIGINS`) may call the API without credentials, so no cookie is ever
-    accepted from them. The live endpoint takes them with a one-time ticket only.
+    accepted from them. They may send `Authorization`, `Content-Type`, `Accept`, `Idempotency-Key`, `If-Match` and
+    `Recorded-At`, and read `Idempotent-Replayed` and `Retry-After`. The live endpoint takes them with a one-time
+    ticket only.
   - **Workspace's idle timeout:** browser sessions only. Phones follow the limits above.
 - **Membership and permissions:** every service checks the signed-in user's effective permissions in the
   record's project (`AccessPolicy`, `ProjectPermissions`) before reading or changing it. Records of another
@@ -265,7 +267,8 @@ endpoints it maps to.
 | GET    | `/projects/{projectId}/members` | The project's members, in order | dashboard |
 | GET    | `/projects/{projectId}/tasks` | The project's tasks | `taskService.fetchProjectTasks`, dashboard |
 | GET    | `/tasks?assigneeId={userId}` | Tasks assigned to someone, in every project | `taskService.fetchAssignedTasks` |
-| POST   | `/projects/{projectId}/tasks` | Creates a task with the next key (WEB-153) | `taskService.createTask` |
+| GET    | `/tasks/{taskId}` | One task, where you can see it in its project's list (a bug also needs `bugs.view`); **404** otherwise, as if it didn't exist | `taskService` |
+| POST   | `/projects/{projectId}/tasks` | Creates a task with the next key (WEB-153). Optional `Recorded-At` (see Concurrency and retries) | `taskService.createTask` |
 | PATCH  | `/tasks/{taskId}` | Changes any task form field. Optional `If-Match: "<version>"`: **409** `version_conflict` with the latest task in `current` when it was saved since (see Concurrency and retries) | `taskService.updateTask` |
 | GET    | `/projects/{projectId}/sprints/current` | The sprint running today, or **204** if none | dashboard |
 | GET    | `/projects/{projectId}/activity?limit=20` | Activity feed, newest first (limit 1–100) | dashboard |
@@ -274,7 +277,7 @@ endpoints it maps to.
 | GET    | `/projects/{projectId}/test-results` | Results with evidence, oldest first | `qaService.fetchProjectQa` |
 | POST   | `/projects/{projectId}/test-cases` | Creates a test case with the next key (TC-343) | `qaService.createTestCase` |
 | PATCH  | `/test-cases/{testCaseId}` | Changes any test case form field | `qaService.updateTestCase` |
-| POST   | `/test-cases/{testCaseId}/results` | Records a result and does the bug handoff; returns `{ result, bugTask }` | `qaService.recordTestResult` |
+| POST   | `/test-cases/{testCaseId}/results` | Records a result and does the bug handoff; returns `{ result, bugTask }`. Optional `expectedTestCaseUpdatedAt`: **409** `version_conflict` with the test case in `current` when it was changed since | `qaService.recordTestResult` |
 | GET    | `/evidence/{evidenceId}/content` | Downloads an evidence file | evidence links |
 | GET    | `/projects/{projectId}/channels` | Channels you can see (public ones, and private ones you're in) with `isPrivate`, `isProjectGroup` (the project's own group, made with the project), `memberIds` and your `messageCount`, `lastMessageAt`, `unreadCount`, `unreadMentionCount` | `chatService.fetchProjectChat` |
 | POST   | `/projects/{projectId}/channels` | Creates a channel (`{ name, description, isPrivate, memberIds }`; a private one starts with you and `memberIds`, who must be on the project) | `chatService.createChannel` |
@@ -295,9 +298,9 @@ endpoints it maps to.
 | GET    | `/projects/{projectId}/git-links`, `/tasks/{taskId}/git-links` | Commits and pull requests linked to tasks | `releaseService` |
 | GET    | `/bugs?projectId=&q=&status=&severity=&priority=&assigneeId=&sort=&page=&size=` | One page of bugs in a project (or `projectId=all`), with `counts` (total, open, inProgress, resolved). `sort`: newest, oldest, severity, updated; `assigneeId` can be `unassigned`; size 1–50 | `bugService.fetchBugs` |
 | POST   | `/projects/{projectId}/bugs` | Reports a bug: `{ title, description, stepsToReproduce, expectedResult, actualResult, severity, priority, environment, browserDevice, assigneeId, relatedTaskId }`. The key and reporter are set by the server | `bugService.createBug` |
-| GET    | `/bugs/{key}` | The bug with its attachments, `availableActions` (the steps you can take now) and `canEdit` | `bugService.fetchBug` |
-| PATCH  | `/bugs/{key}` | Changes any form field; **409** when closed | `bugService.updateBug` |
-| POST   | `/bugs/{key}/transitions` | `{ action, expectedStatus, note }`: triage, start, submit_for_qa, start_qa, pass_qa, fail_qa, close, reopen. **403** not yours to take, **409** not at that step (or moved meanwhile), **400** missing note or assignee | `bugService.transitionBug` |
+| GET    | `/bugs/{key}` | The bug with its attachments, `availableActions` (the steps you can take now), `canEdit` and `version` (its task's; list rows have it too) | `bugService.fetchBug` |
+| PATCH  | `/bugs/{key}` | Changes any form field; **409** when closed. Optional `If-Match: "<version>"`: **409** `version_conflict` with the latest bug in `current` when it was saved since | `bugService.updateBug` |
+| POST   | `/bugs/{key}/transitions` | `{ action, expectedStatus, note }`: triage, start, submit_for_qa, start_qa, pass_qa, fail_qa, close, reopen. **403** not yours to take, **409** not at that step, **400** missing note or assignee. Moved since `expectedStatus`, or saved since an optional `If-Match`: **409** `version_conflict` with the latest bug in `current` | `bugService.transitionBug` |
 | GET    | `/bugs/{key}/history` | The bug's history, oldest first | `bugService.fetchBugHistory` |
 | POST   | `/bugs/{key}/attachments` | Multipart, one `files` part per file (same types and limits as evidence; up to 20 per bug) | `bugService.attachFiles` |
 | GET    | `/bug-attachments/{id}/content` | Downloads an attachment (sandboxed, nosniff) | attachment links |
@@ -348,18 +351,34 @@ endpoints it maps to.
     `PATCH /tasks/{taskId}`: if the task was saved since, nothing changes and the answer is **409**
     `version_conflict` with the latest task in `current`. Without If-Match (or with `*`) the change applies to
     the latest task. Either way, edits of the same task made at the same moment apply one after the other.
+  - Bugs have their task's `version` (it also goes up when files are attached), taken the same way by
+    `PATCH /bugs/{key}` and `POST /bugs/{key}/transitions`; `current` is then the bug as `GET /bugs/{key}` shows
+    it. A step whose `expectedStatus` isn't the bug's status any more gets the same **409** `version_conflict`.
+    Permissions are checked first: someone who can't make the change gets their 403, without `current`.
+  - A test result can carry `expectedTestCaseUpdatedAt` (the case's `updatedAt` as you got it): when the case
+    has been changed since, the result isn't recorded and the answer is **409** `version_conflict` with the case
+    in `current` (as the test case list shows it). Compared to the millisecond; unreadable: **400**.
+  - `Recorded-At: 2026-11-18T09:30:00Z` (when a change made offline was made) on `POST /projects/{id}/tasks`:
+    the "due date not before yesterday (UTC)" check counts from that day instead of today, when it is at most
+    7 days old and at most 5 minutes ahead of the server's clock. Otherwise (or unreadable) it is ignored, never
+    an error, and it isn't stored. (`PATCH /tasks/{taskId}` doesn't check past due dates, so it needs none.)
   - `Idempotency-Key: <a new random UUID per change>` on any POST, PUT, PATCH or DELETE under `/api`
     (not `/api/auth`) makes a retry safe: a successful answer is kept for 30 days per user and key, and the
-    same request sent again gets it back, marked `Idempotent-Replayed: true`, without running again. Error
-    answers aren't kept, so a retry after an error runs again. The same key with another method, path or body
-    is **422** `idempotency_key_reused` (uploads compare method and path only); while the first request still
-    runs, a retry gets **409** `idempotency_in_progress` with `Retry-After`.
+    same request sent again gets it back, marked `Idempotent-Replayed: true`, without running again. The key,
+    the change and the kept answer are saved in one transaction: if the answer can't be kept, the change is
+    undone too and the answer is an error (**500** `server_error`, or **409** when the database refused the
+    change), so a retry never applies a change twice. That includes a successful answer over 4 MB, which is
+    too large to keep: the change is rolled back and answered **500** (no endpoint answers anywhere near that).
+    Error answers aren't kept, so a retry after an error runs again. The same key with another method, path,
+    `If-Match` or body is **422** `idempotency_key_reused` (uploads don't compare the body; they are received
+    before the transaction starts). A retry sent while the first request still runs waits for it, up to about
+    5 seconds, and gets its answer; after that it gets **409** `idempotency_in_progress` with `Retry-After`.
 - **Signing in** (for scripts and tools; the app does this for you): `GET /api/auth/session` to get the
   `XSRF-TOKEN` cookie, then `POST /api/auth/login` with `{ email, password }` and the cookie's value in an
   `X-XSRF-TOKEN` header. Keep the cookies it returns (`JSESSIONID`, a new `XSRF-TOKEN`) and send the newest
   `XSRF-TOKEN` value as `X-XSRF-TOKEN` with every POST, PUT, PATCH and DELETE.
 - **Recording a result** is `multipart/form-data` with a `result` part (JSON, `Content-Type: application/json`)
-  holding `{ status, notes, links: [{ url, name }], handoff, closeBug }`, and one `files` part per evidence
+  holding `{ status, notes, links: [{ url, name }], handoff, closeBug, expectedTestCaseUpdatedAt }`, and one `files` part per evidence
   file. Without files it can also be sent as plain JSON. The file type comes from the extension (not what the
   browser says). Images, videos, PDFs and text logs up to 10 MB are accepted, with up to 6 items per result.
 - **Evidence downloads** are sent with `X-Content-Type-Options: nosniff` and a sandboxing
@@ -371,7 +390,8 @@ endpoints it maps to.
 - A file's evidence `url` is an absolute download URL on the address the request came to. Behind a proxy it
   uses the proxy's address when the proxy sends `X-Forwarded-*` headers (for the Vite dev proxy: `xfwd: true`).
 - New tasks are validated with the due date "not before yesterday (UTC)", because the server doesn't know the
-  user's time zone. The form already enforces "not before today" in the user's own time.
+  user's time zone. The form already enforces "not before today" in the user's own time. A task made offline
+  counts from when it was made (`Recorded-At`).
 - @mention detection follows the chat UI's highlighting: the longest name wins ("@Alex Rivera" doesn't also
   mention a user called "Alex"), and an `@` right after a letter or digit (`mail@Hana Kim`) is not a mention.
 - A case's results never share an `executedAt`. A new result is always at least 1 ms after the previous one,
@@ -479,6 +499,7 @@ Schema changes go in a new migration (`V2__....sql`); never edit one that has al
 checks that the entities match the tables (`ddl-auto: validate`) and never changes the schema itself.
 
 Not yet: "forgot password" emails, two-factor sign-in, per-project roles, deleting anything, sprint planning,
-Issues & Bugs (Phase 3), detecting edit conflicts (the last save wins), and Git providers other than GitHub. The sign-in throttle, sessions and
+Issues & Bugs (Phase 3), detecting edit conflicts outside tasks, bugs and test results (elsewhere the last save
+wins), and Git providers other than GitHub. The sign-in throttle, sessions and
 live connections are kept in memory, so they reset on restart (everyone signs in again) and aren't shared between
 several API instances.

@@ -19,8 +19,9 @@
  * Used by My Tasks (platform/offlineTasks.js: the tasks assigned to the person), Issues & Bugs
  * (platform/offlineBugs.js: the bugs of the projects whose list was opened) and the QA Center
  * (platform/offlineQa.js: the test cases, results and tasks of the projects opened there), and the
- * changes made offline (pending_operations), waiting for Step 8 to send them. Nothing here talks
- * to the server.
+ * changes made offline (pending_operations), which platform/offlineSync.js sends (Step 8): their
+ * progress, the server's answers and the drafts' server ids (id_map) are written here, each
+ * answer in one transaction with what it changes. Nothing here talks to the server.
  */
 import { LocalDatabaseError } from './database.js'
 
@@ -62,7 +63,19 @@ const TABLES = {
 }
 
 /** Every table holding this user's data (cleared together). */
-const SCOPED_TABLES = [...Object.keys(TABLES), 'sync_state', 'pending_operations']
+const SCOPED_TABLES = [...Object.keys(TABLES), 'sync_state', 'pending_operations', 'id_map', 'discarded_operations']
+
+/** What sending a pending operation keeps about it (Step 8), column -> its name in JS. */
+const SYNC_FIELDS = {
+  status: 'status',
+  attempts: 'attempts',
+  next_attempt_at: 'nextAttemptAt',
+  progress: 'progress',
+  conflict: 'conflict',
+  last_error: 'lastError',
+  last_error_code: 'lastErrorCode',
+}
+const JSON_SYNC_COLUMNS = new Set(['progress', 'conflict'])
 
 const SCOPE = 'workspace = ? AND user_id = ?'
 
@@ -77,9 +90,19 @@ const UNSENT = ` AND id NOT IN (SELECT entity_id FROM pending_operations WHERE $
 /** Columns list() can filter on, besides the project. */
 const FILTERS = { assigneeId: 'assignee_id', bugKey: 'bug_key', testCaseId: 'test_case_id' }
 
-const PENDING_COLUMNS = 'id, entity, entity_id AS entityId, operation, payload, base_version AS baseVersion, status,'
-  + ' attempts, last_error AS lastError, created_at AS createdAt, updated_at AS updatedAt'
-const pendingOf = (row) => ({ ...row, payload: JSON.parse(row.payload) })
+const PENDING_COLUMNS = 'id, entity, entity_id AS entityId, project_id AS projectId, operation, payload,'
+  + ' base_version AS baseVersion, status, attempts, next_attempt_at AS nextAttemptAt, progress, conflict,'
+  + ' last_error AS lastError, last_error_code AS lastErrorCode, created_at AS createdAt, updated_at AS updatedAt'
+const pendingOf = (row) => ({
+  ...row,
+  payload: JSON.parse(row.payload),
+  progress: JSON.parse(row.progress ?? '{}'),
+  conflict: row.conflict ? JSON.parse(row.conflict) : null,
+})
+
+/** Whether sending has started on an operation (Step 8): it then never changes (see changePendingOperation). */
+export const sendingStarted = (op) =>
+  op.status !== 'pending' || op.attempts > 0 || (op.progress?.steps?.length ?? 0) > 0
 
 /**
  * @param {ReturnType<import('./database.js').createLocalDatabase>} db
@@ -146,8 +169,11 @@ export function createLocalRepository(db, { workspace, userId } = {}, { now = ()
       [...scope, entity, entityId],
     )
     const existing = row ? pendingOf(row) : null
-    if (existing && (existing.status !== 'pending' || existing.attempts > 0)) {
-      throw new LocalDatabaseError('operation_sending', 'This change has already been sent, or is being sent, to the server.')
+    if (existing && sendingStarted(existing)) {
+      throw new LocalDatabaseError(
+        'operation_sending',
+        'This record has a change that is being sent to the server, or that needs your attention under Sync. Finish that first.',
+      )
     }
     const next = decide(existing)
     if (!next) {
@@ -168,15 +194,48 @@ export function createLocalRepository(db, { workspace, userId } = {}, { now = ()
       return { ...existing, operation: next.operation, payload: next.payload, baseVersion, updatedAt: time }
     }
     const id = newId()
+    // The project: the payload's (a create, a test result), or the kept task's or bug's (an update).
+    const projectId = isText(next.payload.projectId) ? next.payload.projectId : await keptProjectOf(tx, entityId)
     await tx.run(
-      'INSERT INTO pending_operations (id, workspace, user_id, entity, entity_id, operation, payload, base_version,'
-        + ' created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [id, ...scope, entity, entityId, next.operation, payload, baseVersion, time, time],
+      'INSERT INTO pending_operations (id, workspace, user_id, entity, entity_id, project_id, operation, payload,'
+        + ' base_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [id, ...scope, entity, entityId, projectId, next.operation, payload, baseVersion, time, time],
     )
     return {
-      id, entity, entityId, operation: next.operation, payload: next.payload, baseVersion,
-      status: 'pending', attempts: 0, lastError: null, createdAt: time, updatedAt: time,
+      id, entity, entityId, projectId, operation: next.operation, payload: next.payload, baseVersion,
+      status: 'pending', attempts: 0, nextAttemptAt: null, progress: {}, conflict: null,
+      lastError: null, lastErrorCode: null, createdAt: time, updatedAt: time,
     }
+  }
+
+  async function keptProjectOf(tx, id) {
+    for (const name of ['tasks', 'bugs']) {
+      const [row] = await tx.query(`SELECT project_id FROM ${name} WHERE ${SCOPE} AND id = ?`, [...scope, id])
+      if (row) return row.project_id
+    }
+    return null
+  }
+
+  /** A record from the server kept as it is, unless the one kept is newer (a late answer). */
+  async function keepRecord(tx, { name, record, merge = null }, cachedAt) {
+    const spec = table(name)
+    const [row] = await tx.query(`SELECT payload FROM ${name} WHERE ${SCOPE} AND id = ?`, [...scope, record.id])
+    const existing = row ? JSON.parse(row.payload) : null
+    const kept = merge ? merge(existing, record) : newer(existing, record)
+    await upsert(tx, name, [rowOf(spec, kept, cachedAt)])
+  }
+
+  async function writeSync(tx, id, fields) {
+    const sets = []
+    const params = []
+    for (const [column, key] of Object.entries(SYNC_FIELDS)) {
+      if (!Object.hasOwn(fields, key)) continue
+      sets.push(`${column} = ?`)
+      const value = fields[key]
+      params.push(JSON_SYNC_COLUMNS.has(column) ? (value === null ? (column === 'progress' ? '{}' : null) : JSON.stringify(value)) : value)
+    }
+    if (!sets.length) return 0
+    return (await tx.run(`UPDATE pending_operations SET ${sets.join(', ')} WHERE ${SCOPE} AND id = ?`, [...params, ...scope, id])).changes
   }
 
   return {
@@ -208,7 +267,7 @@ export function createLocalRepository(db, { workspace, userId } = {}, { now = ()
         // Every task of this list was just written with cachedAt: an older row isn't in it any more.
         await tx.run(
           `DELETE FROM tasks WHERE ${SCOPE} AND assignee_id = ? AND cached_at <> ?`
-            + ` AND id NOT IN (SELECT entity_id FROM pending_operations WHERE ${SCOPE} AND entity = 'task')`,
+            + ` AND id NOT IN (SELECT entity_id FROM pending_operations WHERE ${SCOPE})`, // a task's or a bug's
           [...scope, userId, cachedAt, ...scope],
         )
         await writeSyncState(tx, 'assigned_tasks', { syncedAt: cachedAt })
@@ -431,7 +490,173 @@ export function createLocalRepository(db, { workspace, userId } = {}, { now = ()
         return kept
       })
     },
+
+    // ---------- Sending pending operations (Step 8: platform/offlineSync.js) ----------
+
+    /** One pending operation by its id, or null. */
+    async pendingOperation(id) {
+      const [row] = await db.query(`SELECT ${PENDING_COLUMNS} FROM pending_operations WHERE ${SCOPE} AND id = ?`, [...scope, id])
+      return row ? pendingOf(row) : null
+    },
+
+    /**
+     * Operations left 'syncing' when the app stopped (closed, killed, the phone restarted) go back
+     * to 'pending'. Safe: what they sent, or will send, keeps its Idempotency-Key (progress).
+     */
+    async resetInterrupted() {
+      return (await db.run(`UPDATE pending_operations SET status = 'pending' WHERE ${SCOPE} AND status = 'syncing'`, scope)).changes
+    },
+
+    /**
+     * Writes what sending an operation found (any of status, attempts, nextAttemptAt, progress,
+     * conflict, lastError, lastErrorCode). The change itself (payload) never changes here.
+     * Returns whether the operation was there.
+     */
+    async updateSync(id, fields) {
+      return (await db.transaction((tx) => writeSync(tx, id, fields))) > 0
+    },
+
+    /**
+     * A request of an operation answered, all or none: the server's records kept (each
+     * { name, record, merge? }; a newer one kept on the phone stays), the progress written, and
+     * when `done`, the operation deleted. `mapping` ({ localId, entity, serverId, serverKey }): a
+     * draft the server now has; it's noted (id_map) and `rewrite(op)` gets each other operation
+     * that may refer to it, returning its new payload (or null to leave it).
+     */
+    async recordStep(id, { progress, records = [], done = false, mapping = null, rewrite = null }) {
+      const cachedAt = now()
+      return db.transaction(async (tx) => {
+        for (const entry of records) await keepRecord(tx, entry, cachedAt)
+        if (mapping) {
+          await tx.run(
+            'INSERT INTO id_map (workspace, user_id, local_id, entity, server_id, server_key, mapped_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+              + ' ON CONFLICT (workspace, user_id, local_id) DO UPDATE SET server_id = excluded.server_id,'
+              + ' server_key = excluded.server_key, mapped_at = excluded.mapped_at',
+            [...scope, mapping.localId, mapping.entity, mapping.serverId, mapping.serverKey ?? null, cachedAt],
+          )
+          if (rewrite) {
+            const others = await tx.query(
+              `SELECT ${PENDING_COLUMNS} FROM pending_operations WHERE ${SCOPE} AND id <> ? AND instr(payload, ?) > 0`,
+              [...scope, id, mapping.localId],
+            )
+            for (const other of others.map(pendingOf)) {
+              const payload = rewrite(other)
+              if (payload) {
+                await tx.run(`UPDATE pending_operations SET payload = ? WHERE ${SCOPE} AND id = ?`,
+                  [JSON.stringify(payload), ...scope, other.id])
+              }
+            }
+          }
+        }
+        if (done) {
+          const { changes } = await tx.run(`DELETE FROM pending_operations WHERE ${SCOPE} AND id = ?`, [...scope, id])
+          if (!changes) throw new LocalDatabaseError('not_found', 'This change isn’t on this phone any more.')
+        } else if (!(await writeSync(tx, id, { progress }))) {
+          throw new LocalDatabaseError('not_found', 'This change isn’t on this phone any more.')
+        }
+      })
+    },
+
+    /** The server's id and key of a draft it has (local-…), or null. */
+    async serverIdOf(localId) {
+      const [row] = await db.query(
+        `SELECT entity, server_id AS serverId, server_key AS serverKey FROM id_map WHERE ${SCOPE} AND local_id = ?`,
+        [...scope, localId],
+      )
+      return row ?? null
+    },
+
+    /** Every draft the server now has: [{ localId, entity, serverId, serverKey }]. */
+    async idMappings() {
+      return db.query(
+        `SELECT local_id AS localId, entity, server_id AS serverId, server_key AS serverKey FROM id_map WHERE ${SCOPE} ORDER BY mapped_at`,
+        scope,
+      )
+    },
+
+    /**
+     * The person chose to drop a change (keep the server's version, or a change the server can't
+     * take): it moves to discarded_operations (kept 30 days, see pruneDiscarded), all or none.
+     * Returns the operation as it was, or null if it wasn't there.
+     */
+    async discardOperation(id, reason) {
+      return db.transaction(async (tx) => {
+        const [row] = await tx.query(`SELECT ${PENDING_COLUMNS} FROM pending_operations WHERE ${SCOPE} AND id = ?`, [...scope, id])
+        if (!row) return null
+        const op = pendingOf(row)
+        await tx.run(
+          'INSERT INTO discarded_operations (id, workspace, user_id, entity, entity_id, project_id, operation, payload, reason,'
+            + ' created_at, discarded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            + ' ON CONFLICT (id) DO UPDATE SET reason = excluded.reason, discarded_at = excluded.discarded_at',
+          [op.id, ...scope, op.entity, op.entityId, op.projectId, op.operation, row.payload, reason, op.createdAt, now()],
+        )
+        await tx.run(`DELETE FROM pending_operations WHERE ${SCOPE} AND id = ?`, [...scope, id])
+        return op
+      })
+    },
+
+    /**
+     * The person resolved a conflict: the operation becomes `payload` (made against the server's
+     * record as it is now, `baseVersion`) and waits to be sent again, with `progress` (a new round,
+     * so new Idempotency-Keys). The change as it was before is kept in discarded_operations, all or
+     * none. `payload` null keeps the change as it is (e.g. a result sent anyway).
+     */
+    async resolveOperation(id, { payload = null, baseVersion = null, progress }) {
+      return db.transaction(async (tx) => {
+        const [row] = await tx.query(`SELECT ${PENDING_COLUMNS} FROM pending_operations WHERE ${SCOPE} AND id = ?`, [...scope, id])
+        if (!row) throw new LocalDatabaseError('not_found', 'This change isn’t on this phone any more.')
+        const op = pendingOf(row)
+        if (op.status !== 'conflict') {
+          throw new LocalDatabaseError('not_conflict', 'This change has no conflict to resolve any more.')
+        }
+        if (payload) {
+          await tx.run(
+            'INSERT INTO discarded_operations (id, workspace, user_id, entity, entity_id, project_id, operation, payload, reason,'
+              + ' created_at, discarded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING',
+            [`${op.id}:r${progress?.round ?? 0}`, ...scope, op.entity, op.entityId, op.projectId, op.operation, row.payload,
+              'conflict_resolution', op.createdAt, now()],
+          )
+          await tx.run(`UPDATE pending_operations SET payload = ?, base_version = ? WHERE ${SCOPE} AND id = ?`,
+            [JSON.stringify(payload), Number.isInteger(baseVersion) ? baseVersion : null, ...scope, id])
+        }
+        await writeSync(tx, id, {
+          status: 'pending', attempts: 0, nextAttemptAt: null, progress, conflict: null, lastError: null, lastErrorCode: null,
+        })
+      })
+    },
+
+    /** The person asked to try a change again: back to pending, with what it already prepared (same keys). */
+    async retryOperation(id) {
+      return this.updateSync(id, { status: 'pending', attempts: 0, nextAttemptAt: null, lastError: null, lastErrorCode: null })
+    },
+
+    /** Discarded changes of this person, newest first. */
+    async discardedOperations() {
+      const rows = await db.query(
+        'SELECT id, entity, entity_id AS entityId, project_id AS projectId, operation, payload, reason,'
+          + ` created_at AS createdAt, discarded_at AS discardedAt FROM discarded_operations WHERE ${SCOPE} ORDER BY discarded_at DESC`,
+        scope,
+      )
+      return rows.map((row) => ({ ...row, payload: JSON.parse(row.payload) }))
+    },
+
+    /** Forgets discarded changes older than `before` (ISO time). Returns how many. */
+    async pruneDiscarded(before) {
+      return (await db.run(`DELETE FROM discarded_operations WHERE ${SCOPE} AND discarded_at < ?`, [...scope, before])).changes
+    },
+
+    /** How many changes of other people (or other servers) wait on this phone: signing in as this user deletes them. */
+    async othersPendingCount() {
+      const [row] = await db.query(`SELECT COUNT(*) AS n FROM pending_operations WHERE NOT (${SCOPE})`, scope)
+      return row?.n ?? 0
+    },
   }
+}
+
+/** The newer of two copies of a record (by updatedAt; the API's times compare as text). */
+function newer(existing, incoming) {
+  if (existing?.updatedAt && incoming.updatedAt && incoming.updatedAt < existing.updatedAt) return existing
+  return incoming
 }
 
 /**

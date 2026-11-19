@@ -65,7 +65,7 @@ public class WebConfig {
         CorsConfiguration web = new CorsConfiguration();
         web.setAllowedOrigins(properties.corsAllowedOrigins());
         web.setAllowedMethods(METHODS);
-        web.addAllowedHeader("*"); // If-Match and Idempotency-Key included
+        web.addAllowedHeader("*"); // If-Match, Idempotency-Key and Recorded-At included
         web.setExposedHeaders(EXPOSED_HEADERS);
         web.setAllowCredentials(true);
         web.setMaxAge(1800L);
@@ -73,7 +73,8 @@ public class WebConfig {
         CorsConfiguration app = new CorsConfiguration();
         app.setAllowedOrigins(properties.appOrigins());
         app.setAllowedMethods(METHODS);
-        app.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", IdempotencyFilter.HEADER, "If-Match"));
+        app.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", IdempotencyFilter.HEADER, "If-Match",
+                "Recorded-At"));
         app.setExposedHeaders(EXPOSED_HEADERS);
         app.setAllowCredentials(false);
         app.setMaxAge(1800L);

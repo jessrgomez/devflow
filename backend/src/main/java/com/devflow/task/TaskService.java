@@ -22,6 +22,8 @@ import com.devflow.release.Release;
 import com.devflow.release.ReleaseRepository;
 import com.devflow.user.User;
 import com.devflow.user.UserRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -58,6 +60,7 @@ public class TaskService {
     private final LiveUpdates live;
     private final ReleaseRepository releases;
     private final ApplicationEventPublisher events;
+    private final EntityManager entityManager;
 
     /** Published in the creating transaction, so the bug tracker can add a new bug's details. */
     public record TaskCreated(Task task) {
@@ -65,7 +68,8 @@ public class TaskService {
 
     public TaskService(TaskRepository tasks, ProjectService projects, UserRepository users, ActivityService activity,
             NotificationService notifications, CurrentUser currentUser, TimeSource time, AccessPolicy access,
-            LiveUpdates live, ReleaseRepository releases, ApplicationEventPublisher events) {
+            LiveUpdates live, ReleaseRepository releases, ApplicationEventPublisher events,
+            EntityManager entityManager) {
         this.tasks = tasks;
         this.projects = projects;
         this.users = users;
@@ -77,6 +81,7 @@ public class TaskService {
         this.live = live;
         this.releases = releases;
         this.events = events;
+        this.entityManager = entityManager;
     }
 
     /** The task, or a 404. */
@@ -120,14 +125,34 @@ public class TaskService {
                 .toList();
     }
 
+    /**
+     * One task, if the signed-in user can see it as in the project's list (a bug also needs
+     * bugs.view). Otherwise 404, as for a task that doesn't exist.
+     */
+    @Transactional(readOnly = true)
+    public TaskResponse get(String taskId) {
+        Task task = require(taskId);
+        Project project = projects.require(task.getProjectId());
+        if (!access.canView(project)
+                || (TaskMeta.BUG.equals(task.getType()) && !access.has(project, ProjectPermission.VIEW_BUGS))) {
+            throw new NotFoundException("This task no longer exists.");
+        }
+        return TaskResponse.from(task);
+    }
+
+    /** {@code recordedAt}: the Recorded-At header, for the due date check (see TaskValidator.earliestDueDate). */
     @Transactional
-    public TaskResponse create(String projectId, TaskRequest request) {
-        return TaskResponse.from(createTask(projectId, request));
+    public TaskResponse create(String projectId, TaskRequest request, String recordedAt) {
+        return TaskResponse.from(createTask(projectId, request, recordedAt));
     }
 
     /** Creates a task (new tasks start in the backlog, with no sprint) and returns the saved entity. */
     @Transactional
     public Task createTask(String projectId, TaskRequest request) {
+        return createTask(projectId, request, null);
+    }
+
+    private Task createTask(String projectId, TaskRequest request, String recordedAt) {
         Project project = projects.requireForUpdate(projectId);
         access.requireWorkIn(project);
         TaskValidator.Values values = TaskValidator.Values.of(request);
@@ -136,7 +161,7 @@ public class TaskService {
         } else {
             access.require(project, ProjectPermission.CREATE_TASKS, "You can’t create tasks in this project.");
         }
-        TaskValidator.validate(values, true, earliestDueDate(), project.getMemberIds(), null).throwIfAny();
+        TaskValidator.validate(values, true, earliestDueDate(recordedAt), project.getMemberIds(), null).throwIfAny();
         if (TaskMeta.BUG.equals(values.type()) && !TaskMeta.TODO.equals(values.status())) {
             throw ValidationException.of("status", "New bugs start in To do (Open) and move through the bug workflow.");
         }
@@ -226,9 +251,29 @@ public class TaskService {
         return task;
     }
 
+    /**
+     * Locks the task until the transaction ends and reads it again as last saved, in place of what
+     * this transaction read before (BugService reads a bug before taking its lock), so its version
+     * can be compared under the lock.
+     */
+    @Transactional
+    public Task lockLatest(Task task) {
+        entityManager.refresh(task, LockModeType.PESSIMISTIC_WRITE);
+        return task;
+    }
+
+    /** Gives the task a new version without changing its fields (e.g. files attached to its bug). */
+    @Transactional
+    public Task touch(Task task) {
+        task.touch(time.now());
+        tasks.flush(); // the new version, for the answer and the live update
+        live.taskSaved(TaskResponse.from(task));
+        return task;
+    }
+
     private Task save(Task task, TaskValidator.Values values) {
         Project project = projects.require(task.getProjectId());
-        TaskValidator.validate(values, false, earliestDueDate(), project.getMemberIds(), task.getAssigneeId())
+        TaskValidator.validate(values, false, earliestDueDate(null), project.getMemberIds(), task.getAssigneeId())
                 .throwIfAny();
         checkAssignee(values.assigneeId(), task.getAssigneeId());
         checkAssignment(project, values.type(), values.assigneeId(), task.getAssigneeId());
@@ -397,10 +442,11 @@ public class TaskService {
     /*
      * The form stops new tasks being due before the user's own today. The server
      * can't know the user's time zone, and a calendar date somewhere on Earth can
-     * be a day behind UTC, so it only rejects dates before yesterday (UTC).
+     * be a day behind UTC, so it only rejects dates before yesterday (UTC). A change made
+     * offline counts from when it was made (Recorded-At), within limits.
      */
-    private LocalDate earliestDueDate() {
-        return time.todayUtc().minusDays(1);
+    private LocalDate earliestDueDate(String recordedAt) {
+        return TaskValidator.earliestDueDate(time.now(), recordedAt);
     }
 
     private static TaskValidator.Values withStatus(TaskValidator.Values values, String status) {

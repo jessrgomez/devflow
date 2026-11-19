@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
@@ -11,6 +12,8 @@ import static org.hamcrest.Matchers.notNullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -19,6 +22,7 @@ import com.devflow.ApiIntegrationTest;
 import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -270,7 +274,11 @@ class BugsIT extends ApiIntegrationTest {
     void aStepIsRefusedWhenTheBugMovedInTheMeantime() throws Exception {
         actAs(MANAGER);
         postJson("/api/bugs/WEB-145/transitions", "{\"action\": \"triage\", \"expectedStatus\": \"triaged\"}")
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("version_conflict"))
+                .andExpect(jsonPath("$.current.key").value("WEB-145"))
+                .andExpect(jsonPath("$.current.status").value("open"))
+                .andExpect(jsonPath("$.current.version").value(0));
         postJson("/api/bugs/WEB-145/transitions", "{\"action\": \"fly\"}").andExpect(status().isBadRequest());
         postJson("/api/bugs/WEB-145/transitions", "{\"action\": \"triage\", \"expectedStatus\": \"open\"}")
                 .andExpect(status().isOk());
@@ -299,6 +307,106 @@ class BugsIT extends ApiIntegrationTest {
                 .andExpect(jsonPath(readyForQa + ".excerpt", contains("Fixed the handler.")))
                 .andExpect(jsonPath(readyForQa + ".subject.type", contains("bug")))
                 .andExpect(jsonPath("$[?(@.message == 'started work on')].target", contains(key)));
+    }
+
+    // ---------- Versions (Android: If-Match on changes made offline) ----------
+
+    private ResultActions patchIfMatch(String key, String ifMatch, String json) throws Exception {
+        return mvc.perform(patch("/api/bugs/" + key).with(signedIn()).with(csrf()).header("If-Match", ifMatch)
+                .contentType(MediaType.APPLICATION_JSON).content(json));
+    }
+
+    private ResultActions moveIfMatch(String key, String ifMatch, String action) throws Exception {
+        return mvc.perform(post("/api/bugs/" + key + "/transitions").with(signedIn()).with(csrf())
+                .header("If-Match", ifMatch).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"action\": \"" + action + "\", \"note\": \"\"}"));
+    }
+
+    private long version(String taskId) {
+        Long version = jdbc.queryForObject("select version from tasks where id = ?", Long.class, taskId);
+        return version == null ? -1 : version;
+    }
+
+    @Test
+    void aBugHasItsTasksVersionWhichEverySavedChangeRaises() throws Exception {
+        getJson("/api/bugs/WEB-145").andExpect(jsonPath("$.version").value(0));
+        getJson("/api/bugs?projectId=p-web&size=50")
+                .andExpect(jsonPath("$.items[?(@.key == 'WEB-145')].version", contains(0)));
+
+        patchJson("/api/bugs/WEB-145", "{\"severity\": \"minor\"}").andExpect(jsonPath("$.version").value(1));
+        mvc.perform(multipart("/api/bugs/WEB-145/attachments").with(signedIn()).with(csrf())
+                        .file(new MockMultipartFile("files", "console.log", "text/plain",
+                                "TypeError".getBytes(StandardCharsets.UTF_8))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.version").value(2));
+        actAs(MANAGER);
+        move("WEB-145", "triage", "").andExpect(jsonPath("$.version").value(3));
+        assertThat(version("t-145")).isEqualTo(3);
+        getJson("/api/tasks/t-145").andExpect(jsonPath("$.version").value(3));
+    }
+
+    @Test
+    void aChangeMadeFromAnOutdatedBugIsRefusedWithTheLatestOne() throws Exception {
+        patchIfMatch("WEB-145", "\"0\"", "{\"severity\": \"minor\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1));
+
+        // A second device still has version 0.
+        patchIfMatch("WEB-145", "\"0\"", "{\"browserDevice\": \"Firefox 132 (offline)\"}")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("version_conflict"))
+                .andExpect(jsonPath("$.current.key").value("WEB-145"))
+                .andExpect(jsonPath("$.current.version").value(1))
+                .andExpect(jsonPath("$.current.severity").value("minor"))
+                .andExpect(jsonPath("$.current.canEdit").value(true));
+        assertThat(count("select count(*) from bug_details where browser_device = 'Firefox 132 (offline)'")).isZero();
+        assertThat(version("t-145")).isEqualTo(1);
+
+        // From the latest version (or any, with "*"), it goes through.
+        patchIfMatch("WEB-145", "W/\"1\"", "{\"browserDevice\": \"Firefox 132 (offline)\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(2));
+        patchIfMatch("WEB-145", "*", "{\"severity\": \"major\"}").andExpect(jsonPath("$.version").value(3));
+        patchIfMatch("WEB-145", "\"abc\"", "{\"severity\": \"minor\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors['If-Match']").exists());
+
+        // Workflow steps too.
+        actAs(MANAGER);
+        moveIfMatch("WEB-145", "\"1\"", "triage")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("version_conflict"))
+                .andExpect(jsonPath("$.current.status").value("open"))
+                .andExpect(jsonPath("$.current.version").value(3));
+        moveIfMatch("WEB-145", "\"3\"", "triage")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("triaged"))
+                .andExpect(jsonPath("$.version").value(4));
+    }
+
+    @Test
+    void someoneWhoCantChangeTheBugIsRefusedBeforeTheVersionIsCompared() throws Exception {
+        actAs(VIEWER);
+        patchIfMatch("WEB-145", "\"7\"", "{\"severity\": \"minor\"}")
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$", not(hasKey("current"))));
+        moveIfMatch("WEB-145", "\"7\"", "triage")
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$", not(hasKey("current"))));
+    }
+
+    @Test
+    void aMemberWhoMayNotTakeTheStepGetsTheRefusalBeforeAnyConflict() throws Exception {
+        // Alex sees Customer Portal's bugs and works there, but triaging is for its leads.
+        getJson("/api/bugs/WEB-145").andExpect(status().isOk());
+        moveIfMatch("WEB-145", "\"7\"", "triage")
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("forbidden"))
+                .andExpect(jsonPath("$", not(hasKey("current"))));
+        postJson("/api/bugs/WEB-145/transitions", "{\"action\": \"triage\", \"expectedStatus\": \"triaged\"}")
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$", not(hasKey("current"))));
+        assertThat(version("t-145")).isZero();
     }
 
     // ---------- The board and the task form can't go around the workflow ----------

@@ -8,7 +8,7 @@ import { nodeSqliteAvailable, openNodeSqlite } from './nodeSqliteDriver.js'
 
 const sqlite = await nodeSqliteAvailable()
 
-const TABLES = ['bugs', 'pending_operations', 'projects', 'sync_state', 'tasks', 'test_cases', 'test_results']
+const TABLES = ['bugs', 'discarded_operations', 'id_map', 'pending_operations', 'projects', 'sync_state', 'tasks', 'test_cases', 'test_results']
 
 const dirs = []
 function tempFile() {
@@ -64,9 +64,9 @@ describe.skipIf(!sqlite)('local database: opening and migrations', () => {
     await v1.close()
 
     const v2 = createLocalDatabase(() => openNodeSqlite(file), {
-      migrations: [...MIGRATIONS, { version: 2, statements: ['ALTER TABLE sync_state ADD COLUMN note TEXT'] }],
+      migrations: [...MIGRATIONS, { version: MIGRATIONS.length + 1, statements: ['ALTER TABLE sync_state ADD COLUMN note TEXT'] }],
     })
-    expect(await v2.schemaVersion()).toBe(2)
+    expect(await v2.schemaVersion()).toBe(MIGRATIONS.length + 1)
     expect(await v2.query('SELECT entity, note FROM sync_state')).toEqual([{ entity: 'tasks', note: null }])
     await v2.close()
   })
@@ -74,7 +74,7 @@ describe.skipIf(!sqlite)('local database: opening and migrations', () => {
   it('undoes a failed migration completely, reports it, and tries again next time', async () => {
     const file = tempFile()
     const broken = [...MIGRATIONS, {
-      version: 2,
+      version: MIGRATIONS.length + 1,
       statements: ['CREATE TABLE half_done (id TEXT)', 'THIS IS NOT SQL'],
     }]
     const db = createLocalDatabase(() => openNodeSqlite(file), { migrations: broken })
@@ -84,22 +84,22 @@ describe.skipIf(!sqlite)('local database: opening and migrations', () => {
     expect(db.isReady()).toBe(false)
 
     const check = createLocalDatabase(() => openNodeSqlite(file))
-    expect(await check.schemaVersion()).toBe(1) // version 1 stayed, version 2 left nothing behind
+    expect(await check.schemaVersion()).toBe(MIGRATIONS.length) // the shipped versions stayed, the new one left nothing behind
     expect(await tables(check)).not.toContain('half_done')
     await check.close()
 
     // The next attempt runs it again (fixed here).
     const fixed = createLocalDatabase(() => openNodeSqlite(file), {
-      migrations: [...MIGRATIONS, { version: 2, statements: ['CREATE TABLE half_done (id TEXT)'] }],
+      migrations: [...MIGRATIONS, { version: MIGRATIONS.length + 1, statements: ['CREATE TABLE half_done (id TEXT)'] }],
     })
-    expect(await fixed.schemaVersion()).toBe(2)
+    expect(await fixed.schemaVersion()).toBe(MIGRATIONS.length + 1)
     await fixed.close()
   })
 
   it('refuses a database made by a newer version of the app, without touching it', async () => {
     const file = tempFile()
     const newer = createLocalDatabase(() => openNodeSqlite(file), {
-      migrations: [...MIGRATIONS, { version: 2, statements: ['CREATE TABLE later (id TEXT)'] }],
+      migrations: [...MIGRATIONS, { version: MIGRATIONS.length + 1, statements: ['CREATE TABLE later (id TEXT)'] }],
     })
     await newer.init()
     await newer.close()
@@ -234,5 +234,32 @@ describe.skipIf(!sqlite)('local database: statements and transactions', () => {
       .rejects.toMatchObject({ code: 'query_failed' })
     // Still usable afterwards.
     expect(await db.query('SELECT 1 AS one')).toEqual([{ one: 1 }])
+  })
+})
+
+describe.skipIf(!sqlite)('local database: version 2 (Step 8) keeps the changes waiting to be sent', () => {
+  it('moves the queue to the new table in order, with its states and projects, and nothing else changes', async () => {
+    const file = tempFile()
+    const v1 = createLocalDatabase(() => openNodeSqlite(file), { migrations: MIGRATIONS.slice(0, 1) })
+    const insert = 'INSERT INTO pending_operations (id, workspace, user_id, entity, entity_id, operation, payload, base_version,'
+      + ' status, attempts, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    await v1.run("INSERT INTO tasks (workspace, user_id, id, project_id, task_key, type, status, payload, cached_at) VALUES ('w', 'u', 't-1', 'p-pay', 'PAY-1', 'task', 'todo', '{}', 'x')")
+    // Inserted out of id order: the queue order is the insertion order.
+    await v1.run(insert, ['op-b', 'w', 'u', 'task', 't-1', 'update', '{"changes":{"title":"A"}}', 3, 'pending', 0, null, 't1', 't1'])
+    await v1.run(insert, ['op-a', 'w', 'u', 'task', 'local-1', 'create', '{"projectId":"p-web","input":{}}', null, 'sending', 0, null, 't2', 't2'])
+    await v1.run(insert, ['op-c', 'w', 'u', 'bug', 't-9', 'update', '{"changes":{}}', null, 'failed', 2, 'no answer', 't3', 't3'])
+    await v1.close()
+
+    const v2 = createLocalDatabase(() => openNodeSqlite(file))
+    expect(await v2.schemaVersion()).toBe(2)
+    const rows = await v2.query('SELECT id, project_id, status, attempts, base_version, progress, conflict, last_error FROM pending_operations ORDER BY rowid')
+    expect(rows).toEqual([
+      { id: 'op-b', project_id: 'p-pay', status: 'pending', attempts: 0, base_version: 3, progress: '{}', conflict: null, last_error: null },
+      { id: 'op-a', project_id: 'p-web', status: 'pending', attempts: 0, base_version: null, progress: '{}', conflict: null, last_error: null },
+      { id: 'op-c', project_id: null, status: 'failed_retryable', attempts: 2, base_version: null, progress: '{}', conflict: null, last_error: 'no answer' },
+    ])
+    // The new states only.
+    await expect(v2.run("UPDATE pending_operations SET status = 'sending' WHERE id = 'op-a'")).rejects.toMatchObject({ code: 'query_failed' })
+    await v2.close()
   })
 })

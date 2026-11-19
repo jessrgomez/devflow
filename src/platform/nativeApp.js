@@ -46,6 +46,8 @@ export async function setUpNativeApp(router) {
 
   // Loaded only in the app (a separate chunk the browser never downloads).
   const { App } = await import('@capacitor/app')
+  // Back to the app: changes saved on the phone are sent if it's online (stores/syncStore.js).
+  App.addListener('resume', () => window.dispatchEvent(new Event('devflow:resume')))
   App.addListener('backButton', () => {
     if (closeTopmostOverlay(document)) return
     if (window.history.state?.back) {

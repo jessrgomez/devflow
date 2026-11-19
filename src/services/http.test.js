@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, api, onForbidden, onUnauthorized } from './http.js'
+import { ApiError, api, onForbidden, onUnauthorized, useTokenAuth } from './http.js'
 
 function jsonResponse(status, body) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/problem+json' } })
@@ -93,5 +93,65 @@ describe('http', () => {
   it('returns null for 204 No Content (e.g. no sprint running)', async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
     await expect(api.get('/projects/p-fld/sprints/current')).resolves.toBeNull()
+  })
+
+  // ---------- Sending changes made offline (Android app, Step 8) ----------
+
+  it('sends extra headers (Idempotency-Key, If-Match) with a change', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { id: 't-1' }))
+    await api.patch('/tasks/t-1', { body: { title: 'A' }, headers: { 'Idempotency-Key': 'op-1', 'If-Match': '"3"' } })
+    const { headers } = fetchMock.mock.calls[0][1]
+    expect(headers['Idempotency-Key']).toBe('op-1')
+    expect(headers['If-Match']).toBe('"3"')
+    expect(headers.Accept).toBe('application/json')
+  })
+
+  it('keeps the server’s code, the record as it is now, and Retry-After on an error', async () => {
+    const body = { detail: 'Changed meanwhile.', code: 'version_conflict', current: { id: 't-1', version: 4 } }
+    fetchMock.mockResolvedValue(new Response(JSON.stringify(body), {
+      status: 409,
+      headers: { 'Content-Type': 'application/problem+json', 'Retry-After': '7' },
+    }))
+    const error = await api.patch('/tasks/t-1', { body: {} }).catch((e) => e)
+    expect(error).toMatchObject({ status: 409, code: 'version_conflict', current: { id: 't-1', version: 4 }, retryAfter: 7 })
+  })
+
+  it('gives up after timeoutMs, as no answer (status 0, code timeout)', async () => {
+    fetchMock.mockRejectedValue(Object.assign(new Error('timed out'), { name: 'TimeoutError' }))
+    await expect(api.post('/tasks', { body: {}, timeoutMs: 10 })).rejects.toMatchObject({ status: 0, code: 'timeout' })
+    expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('after a 401, resends a request that must stay with one person only while it’s still theirs', async () => {
+    const renew = vi.fn(async () => true)
+    const unauthorized = vi.fn()
+    onUnauthorized(unauthorized)
+    useTokenAuth({ baseUrl: 'https://api.acme.com', accessToken: async () => 'token-a', renew })
+    try {
+      // Someone else signed in while the request was out: not sent again, and not their 401.
+      fetchMock.mockResolvedValue(jsonResponse(401, { code: 'unauthorized' }))
+      await expect(api.post('/tasks', { body: {}, stillCurrent: () => false })).rejects.toMatchObject({ status: 0, code: 'not_current' })
+      expect(renew).not.toHaveBeenCalled()
+      expect(unauthorized).not.toHaveBeenCalled()
+
+      // Changed during the renewal: dropped too.
+      let current = true
+      renew.mockImplementation(async () => {
+        current = false
+        return true
+      })
+      await expect(api.post('/tasks', { body: {}, stillCurrent: () => current })).rejects.toMatchObject({ code: 'not_current' })
+      expect(fetchMock).toHaveBeenCalledTimes(2) // never resent
+    } finally {
+      useTokenAuth(null)
+    }
+  })
+
+  it('with requireJson, a success that isn’t the API’s JSON (a Wi-Fi sign-in page) counts as no answer', async () => {
+    const html = () => new Response('<html>Sign in to the Wi-Fi</html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
+    fetchMock.mockResolvedValue(html())
+    await expect(api.post('/tasks', { body: {}, requireJson: true })).rejects.toMatchObject({ status: 0, code: 'malformed_response' })
+    fetchMock.mockResolvedValue(html())
+    await expect(api.get('/projects')).resolves.toBeNull() // unchanged without it
   })
 })

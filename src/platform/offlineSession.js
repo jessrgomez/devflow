@@ -68,6 +68,14 @@ export function withLocalData(userId, work, isCurrent = () => true) {
   })
 }
 
+/**
+ * How many changes of other people (or another server) wait on this phone, unsent: signing in as
+ * `userId` deletes them (afterSignIn), so the sign-in page asks first (Step 8 policy).
+ */
+export function othersPendingCount(userId) {
+  return inOrder(() => repositoryFor(userId).othersPendingCount())
+}
+
 /** After an online sign-in as `userId`: nothing of anyone else stays on the phone. */
 export function afterSignIn(userId) {
   return inOrder(async () => {

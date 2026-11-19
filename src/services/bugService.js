@@ -10,6 +10,7 @@
  *   updateBug(key, changes)            -> PATCH /api/bugs/{key}
  *   transitionBug(key, input)          -> POST  /api/bugs/{key}/transitions  { action, expectedStatus, note }
  *   attachFiles(key, files)            -> POST  /api/bugs/{key}/attachments  (multipart, one "files" part per file)
+ * `options` (optional, last): request options for http.js (the headers of a change made offline).
  * The reporter and key are set by the API. Comments are the bug's ticket discussion (chatService.js).
  */
 import { api } from './http.js'
@@ -25,8 +26,8 @@ export function fetchBugs(params) {
   return api.get(`/bugs?${query}`, { simulatable: true })
 }
 
-export function fetchBug(key) {
-  return api.get(path(key), { simulatable: true })
+export function fetchBug(key, options = { simulatable: true }) {
+  return api.get(path(key), options)
 }
 
 export function fetchBugHistory(key) {
@@ -38,18 +39,18 @@ export function fetchBugTestResults(taskId) {
 }
 
 /** input: the form fields (see utils/bugValidation.js toBugPayload) */
-export function createBug(projectId, input) {
-  return api.post(`/projects/${encodeURIComponent(projectId)}/bugs`, { body: input })
+export function createBug(projectId, input, options = {}) {
+  return api.post(`/projects/${encodeURIComponent(projectId)}/bugs`, { ...options, body: input })
 }
 
 /** changes: any subset of the form fields */
-export function updateBug(key, changes) {
-  return api.patch(path(key), { body: changes })
+export function updateBug(key, changes, options = {}) {
+  return api.patch(path(key), { ...options, body: changes })
 }
 
 /** input: { action, expectedStatus, note } */
-export function transitionBug(key, input) {
-  return api.post(`${path(key)}/transitions`, { body: input })
+export function transitionBug(key, input, options = {}) {
+  return api.post(`${path(key)}/transitions`, { ...options, body: input })
 }
 
 /** Resolves with the bug, including its attachments. */

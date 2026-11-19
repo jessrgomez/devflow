@@ -17,7 +17,9 @@ import { MEDIA_QUERIES, useMediaQuery } from '@/composables/useMediaQuery.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useLiveStore } from '@/stores/liveStore.js'
 import { useNotificationStore } from '@/stores/notificationStore.js'
+import { useSyncStore } from '@/stores/syncStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
+import { draftKey } from '@/offline/taskChanges.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { projectKeyOf } from '@/utils/routeProject.js'
 
@@ -137,9 +139,24 @@ watch(
   },
 )
 
+// Changes saved on the phone are sent when the server is back (Step 8: syncStore). A draft whose
+// page is open (/issues/DRAFT-1A2B3C4D, ?task=DRAFT-…) moves to the key the server gave it.
+const sync = useSyncStore()
+watch(
+  () => sync.mappings,
+  (mappings) => {
+    let path = route.fullPath
+    for (const { localId, serverKey } of mappings) {
+      if (serverKey) path = path.split(draftKey(localId)).join(serverKey)
+    }
+    if (path !== route.fullPath) router.replace(path)
+  },
+)
+
 onMounted(() => {
   if (workspace.status === 'idle') workspace.loadWorkspace()
   if (!auth.isOffline) live.start()
+  sync.start()
   document.addEventListener('keydown', handleKeydown)
   document.addEventListener('visibilitychange', handleVisibility)
 })

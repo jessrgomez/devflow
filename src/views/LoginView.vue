@@ -116,19 +116,32 @@ async function focusFirstError() {
   if (field) document.getElementById(`login-${field}`)?.focus()
 }
 
-async function handleSubmit() {
+// Android app: someone else's unsent changes are on the phone, and signing in deletes them (Step 8
+// policy): the sign-in stops and asks first. { count, email } while the question is on screen.
+const othersUnsent = ref(null)
+
+async function handleSubmit({ discardOthersChanges = false } = {}) {
   formError.value = ''
   errors.value = validateSignIn(form)
   if (Object.keys(errors.value).length) {
     await focusFirstError()
     return
   }
+  // Confirmed for one account only: another email asks again.
+  const confirmed = discardOthersChanges === true && othersUnsent.value?.email === form.email.trim()
+  if (othersUnsent.value && othersUnsent.value.email !== form.email.trim()) othersUnsent.value = null
 
   submitting.value = true
   try {
-    await auth.signIn(form.email, form.password)
+    await auth.signIn(form.email, form.password, { discardOthersChanges: confirmed })
+    othersUnsent.value = null
     await router.replace(safeRedirect(route.query.redirect))
   } catch (err) {
+    if (err.code === 'others_unsent_changes') {
+      othersUnsent.value = { count: err.count, message: err.message, email: form.email.trim() }
+      return // the password stays, to go ahead
+    }
+    othersUnsent.value = null
     form.password = ''
     if (err.status === 400 && Object.keys(err.errors ?? {}).length) {
       errors.value = err.errors
@@ -209,6 +222,27 @@ async function handleSubmit() {
         <div v-if="formError" class="form-alert" role="alert">
           <AppIcon name="alert" :size="16" />
           <span>{{ formError }}</span>
+        </div>
+        <div v-if="othersUnsent" class="form-alert login-unsent" role="alert">
+          <AppIcon name="alert" :size="16" />
+          <div class="login-unsent__body">
+            <span>
+              {{ othersUnsent.message }} To send them, the person who made them signs in on this phone instead.
+            </span>
+            <div class="login-unsent__actions">
+              <button
+                type="button"
+                class="btn btn--secondary btn--sm"
+                :disabled="submitting"
+                @click="handleSubmit({ discardOthersChanges: true })"
+              >
+                {{ othersUnsent.count === 1 ? 'Delete it and sign in' : 'Delete them and sign in' }}
+              </button>
+              <button type="button" class="btn btn--ghost btn--sm" :disabled="submitting" @click="othersUnsent = null">
+                Cancel
+              </button>
+            </div>
+          </div>
         </div>
 
         <form novalidate class="login-form" @submit.prevent="handleSubmit">
@@ -509,5 +543,16 @@ async function handleSubmit() {
   .login-card {
     padding: var(--space-6) var(--space-4);
   }
+}
+
+.login-unsent__body {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.login-unsent__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 </style>

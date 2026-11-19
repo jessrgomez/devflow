@@ -30,9 +30,9 @@ export const OFFLINE_TASK_FIELDS = ['title', 'description', 'priority', 'dueDate
 const CREATE_FIELDS = ['title', 'description', 'type', 'status', 'priority', 'assigneeId', 'dueDate', 'storyPoints']
 
 export const PENDING_MESSAGES = {
-  /** Online, before Step 8 sends the queue. */
+  /** Online, until the queue is sent (Step 8: Sync, in the top bar). */
   lockedOnline:
-    'This task has changes saved on this phone that haven’t been sent to the server yet, so it can’t be changed online until they’re sent.',
+    'This task has changes saved on this phone that haven’t been sent to the server yet, so it can’t be changed online until they’re sent. Send them with Sync, in the top bar.',
   unreadableOnline:
     'The changes saved on this phone couldn’t be read, so tasks can’t be changed right now. Try again, or restart DevFlow.',
   bugOffline: 'Bugs follow their own workflow: change this one on its page in Issues & Bugs.',

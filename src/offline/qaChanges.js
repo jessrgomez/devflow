@@ -39,9 +39,9 @@ export const QA_SYNC = 'qa'
 
 export const QA_MESSAGES = {
   lockedOnline:
-    'This test case has results saved on this phone that haven’t been sent to the server yet, so new results wait until they’re sent.',
+    'This test case has results saved on this phone that haven’t been sent to the server yet, so new results wait until they’re sent. Send them with Sync, in the top bar.',
   bugLockedOnline:
-    'This bug has changes saved on this phone that haven’t been sent to the server yet, so it can’t be sent back or verified until they’re sent.',
+    'This bug has changes saved on this phone that haven’t been sent to the server yet, so it can’t be sent back or verified until they’re sent. Send them with Sync, in the top bar.',
   unreadableOnline:
     'The changes saved on this phone couldn’t be read, so results can’t be recorded right now. Try again, or restart DevFlow.',
   writeOffline: 'Writing and editing test cases needs a connection.',

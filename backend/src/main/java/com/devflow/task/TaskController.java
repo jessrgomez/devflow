@@ -37,10 +37,21 @@ public class TaskController {
         return tasks.listAssignedTo(assigneeId);
     }
 
+    /** One task you can see (404 otherwise, as if it didn't exist). */
+    @GetMapping("/tasks/{taskId}")
+    public TaskResponse get(@PathVariable String taskId) {
+        return tasks.get(taskId);
+    }
+
+    /**
+     * Recorded-At (optional): when a change made offline was made, e.g. 2026-11-18T09:30:00Z. The
+     * "due date not in the past" check counts from then (up to 7 days back); an unusable value is ignored.
+     */
     @PostMapping("/projects/{projectId}/tasks")
     @ResponseStatus(HttpStatus.CREATED)
-    public TaskResponse create(@PathVariable String projectId, @RequestBody TaskRequest request) {
-        return tasks.create(projectId, request);
+    public TaskResponse create(@PathVariable String projectId, @RequestBody TaskRequest request,
+            @RequestHeader(name = "Recorded-At", required = false) String recordedAt) {
+        return tasks.create(projectId, request, recordedAt);
     }
 
     /** If-Match (optional): the task's version the change was made from; outdated -> 409 version_conflict. */

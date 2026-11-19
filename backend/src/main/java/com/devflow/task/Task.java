@@ -90,12 +90,26 @@ public class Task {
         assigneeId = values.assigneeId();
         dueDate = values.dueDate() == null ? null : LocalDate.parse(values.dueDate());
         storyPoints = values.storyPoints();
-        updatedAt = now;
+        changedAt(now);
+    }
+
+    /** Changed now, without a field of its own changing (the next version). */
+    void touch(Instant now) {
+        changedAt(now);
     }
 
     void setReleaseId(String releaseId, Instant now) {
         this.releaseId = releaseId;
-        updatedAt = now;
+        changedAt(now);
+    }
+
+    /**
+     * Every saved change gets a later updatedAt, even in the same millisecond as the last one, so the
+     * task is always written and its version always goes up by one (a bug's step or files may leave
+     * every other field as it was). A new task keeps updatedAt = createdAt.
+     */
+    private void changedAt(Instant now) {
+        updatedAt = version != null && !now.isAfter(updatedAt) ? updatedAt.plusMillis(1) : now;
     }
 
     public String getId() {

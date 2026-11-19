@@ -45,10 +45,12 @@ export function updateTestCase(testCaseId, changes) {
  *   closeBug: boolean   (passed retest: verify the fix of the bug from the failed run, if it's in QA)
  * }
  * Resolves with { result, bugTask }; bugTask is the created, linked or updated bug, or null.
+ * `options`: request options for http.js. A result recorded offline sends an Idempotency-Key, and
+ * may carry expectedTestCaseUpdatedAt (409 version_conflict if the test case changed since).
  */
-export function recordTestResult(testCaseId, { files = [], ...fields }) {
+export function recordTestResult(testCaseId, { files = [], ...fields }, options = {}) {
   const path = `/test-cases/${encodeURIComponent(testCaseId)}/results`
-  if (files.length === 0) return api.post(path, { body: fields })
+  if (files.length === 0) return api.post(path, { ...options, body: fields })
 
   const form = new FormData()
   form.append('result', new Blob([JSON.stringify(fields)], { type: 'application/json' }))
