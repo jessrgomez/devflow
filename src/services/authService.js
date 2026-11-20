@@ -25,10 +25,41 @@ export async function fetchSession() {
   return api.get('/auth/session')
 }
 
-export async function signIn(email, password) {
+/**
+ * Android app: someone else's changes saved on this phone haven't been sent, and signing in would
+ * delete them. Nothing was deleted and the new sign-in was undone; sign in again with
+ * `discardOthersChanges` to go ahead.
+ */
+export class UnsentChangesError extends Error {
+  /** @param {number|null} count  null when the phone couldn't tell (there may be some) */
+  constructor(count) {
+    super(
+      count === null
+        ? 'DevFlow couldn’t check this phone for changes saved by someone else that haven’t been sent. Signing in deletes any.'
+        : count === 1
+          ? 'This phone has 1 change saved by someone else that hasn’t been sent to the server. Signing in deletes it.'
+          : `This phone has ${count} changes saved by someone else that haven’t been sent to the server. Signing in deletes them.`,
+    )
+    this.name = 'UnsentChangesError'
+    this.code = 'others_unsent_changes'
+    this.count = count
+  }
+}
+
+export async function signIn(email, password, { discardOthersChanges = false } = {}) {
   if (isNativeApp()) {
-    const session = await (await device()).signIn(email, password)
-    await (await offline()).afterSignIn(session.user.id)
+    const deviceSession = await device()
+    const session = await deviceSession.signIn(email, password)
+    const local = await offline()
+    if (!discardOthersChanges) {
+      // Couldn't be counted: there may be some, so ask too (never delete without asking).
+      const others = await local.othersPendingCount(session.user.id).catch(() => null)
+      if (others === null || others > 0) {
+        await deviceSession.signOut().catch(() => {})
+        throw new UnsentChangesError(others)
+      }
+    }
+    await local.afterSignIn(session.user.id)
     return session
   }
   // A wrong password is a 401 too, but it isn't "your session ended".

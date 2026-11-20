@@ -39,6 +39,9 @@ const opened = { snapshot, verifiedAt: T0, expiresAt: T0 + 7 * 86_400_000 }
 
 let listeners
 beforeEach(() => {
+  // The phone's clock is T0 in every test, so the 7 days of offline access never run out with the real date.
+  // Only Date is faked: tests that need timers fake them themselves.
+  vi.useFakeTimers({ now: T0, toFake: ['Date'] })
   setActivePinia(createPinia())
   platform.native = true
   listeners = {}

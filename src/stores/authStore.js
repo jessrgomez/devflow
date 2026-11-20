@@ -292,8 +292,8 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   /** Throws an ApiError (wrong password, too many attempts...) for the form to show. */
-  async function signIn(email, password) {
-    const session = await authService.signIn(email.trim(), password)
+  async function signIn(email, password, options = {}) {
+    const session = await authService.signIn(email.trim(), password, options)
     error.value = null
     offlineProblem.value = null
     leaveOffline()

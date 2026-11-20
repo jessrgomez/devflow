@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.devflow.ApiIntegrationTest;
 import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -212,6 +213,46 @@ class QaIT extends ApiIntegrationTest {
                 .andExpect(jsonPath("$.passed").value(6))
                 .andExpect(jsonPath("$.failed").value(3));
         getJson("/api/projects/p-fld/qa/summary").andExpect(status().isNoContent());
+    }
+
+    /** TC-311's updatedAt as the test case list sends it. */
+    private String updatedAtOfTc311() throws Exception {
+        List<String> found = JsonPath.read(getJson("/api/projects/p-web/test-cases").andReturn().getResponse()
+                .getContentAsString(StandardCharsets.UTF_8), "$[?(@.id == 'tc-311')].updatedAt");
+        return found.get(0);
+    }
+
+    @Test
+    void aResultForATestCaseChangedSinceIsRefusedWithTheLatestCase() throws Exception {
+        String seen = updatedAtOfTc311();
+        postJson("/api/test-cases/tc-311/results", "{\"status\": \"passed\", \"expectedTestCaseUpdatedAt\": \""
+                + seen + "\"}").andExpect(status().isCreated());
+
+        // Someone edits the case; a result recorded offline from the old copy arrives.
+        patchJson("/api/test-cases/tc-311", "{\"title\": \"Pay with a saved card (3-D Secure)\"}")
+                .andExpect(status().isOk());
+        int results = count("select count(*) from test_results where test_case_id = 'tc-311'");
+        mvc.perform(multipart("/api/test-cases/tc-311/results").with(signedIn()).with(csrf())
+                        .file(new MockMultipartFile("files", "screen.png", "image/png", PNG))
+                        .file(resultPart("{\"status\": \"failed\", \"notes\": \"Broken\","
+                                + " \"expectedTestCaseUpdatedAt\": \"" + seen + "\"}")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("version_conflict"))
+                .andExpect(jsonPath("$.current.id").value("tc-311"))
+                .andExpect(jsonPath("$.current.title").value("Pay with a saved card (3-D Secure)"))
+                .andExpect(jsonPath("$.current.steps", hasSize(3)));
+        postJson("/api/test-cases/tc-311/results", "{\"status\": \"passed\", \"expectedTestCaseUpdatedAt\": \""
+                + seen + "\"}").andExpect(status().isConflict());
+        assertThat(count("select count(*) from test_results where test_case_id = 'tc-311'")).isEqualTo(results);
+
+        // From the latest copy (or without the field), it's recorded; an unreadable one is a 400.
+        String latest = updatedAtOfTc311();
+        postJson("/api/test-cases/tc-311/results", "{\"status\": \"passed\", \"expectedTestCaseUpdatedAt\": \""
+                + latest + "\"}").andExpect(status().isCreated());
+        postJson("/api/test-cases/tc-311/results", "{\"status\": \"passed\"}").andExpect(status().isCreated());
+        postJson("/api/test-cases/tc-311/results", "{\"status\": \"passed\", \"expectedTestCaseUpdatedAt\": \"soon\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.expectedTestCaseUpdatedAt").exists());
     }
 
     @Test

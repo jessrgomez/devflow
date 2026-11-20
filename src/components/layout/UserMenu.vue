@@ -9,6 +9,7 @@ import { countPendingChanges } from '@/composables/useLocalTasks.js'
 import { getRoleMeta } from '@/constants/roles.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useConfirmStore } from '@/stores/confirmStore.js'
+import { useSyncStore } from '@/stores/syncStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 
 const auth = useAuthStore()
@@ -61,7 +62,12 @@ async function confirmLosingChanges() {
   })
 }
 
+const sync = useSyncStore()
 async function signOut() {
+  // Online, what can be sent goes first (Step 8); only what's left is lost by signing out.
+  signingOut.value = true
+  await sync.sync({ manual: true })
+  signingOut.value = false
   if (!(await confirmLosingChanges())) return
   signingOut.value = true
   try {

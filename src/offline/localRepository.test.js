@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createLocalDatabase } from './database.js'
 import { clearAllLocalData, createLocalRepository } from './localRepository.js'
+import { MIGRATIONS } from './migrations.js'
 import { nodeSqliteAvailable, openNodeSqlite } from './nodeSqliteDriver.js'
 
 const sqlite = await nodeSqliteAvailable()
@@ -160,7 +161,7 @@ describe.skipIf(!sqlite)('local repository: one user, one server', () => {
     for (const name of ['projects', 'tasks', 'bugs', 'test_cases', 'test_results', 'sync_state', 'pending_operations']) {
       expect(await db.query(`SELECT COUNT(*) AS n FROM ${name}`)).toEqual([{ n: 0 }])
     }
-    expect(await db.schemaVersion()).toBe(1)
+    expect(await db.schemaVersion()).toBe(MIGRATIONS.length)
     expect(await as('u-1').put('tasks', [task('t-1')])).toBe(1) // still usable
   })
 
@@ -280,7 +281,7 @@ describe.skipIf(!sqlite)('local repository: My Tasks and the pending-operations 
     })
     expect((await alex.pendingOperations()).map((op) => op.payload.changes)).toEqual([{ title: 'A' }])
 
-    await db.run("UPDATE pending_operations SET status = 'sending'")
+    await db.run("UPDATE pending_operations SET status = 'syncing'")
     await expect(alex.changePendingOperation('task', 't-1', update({ title: 'B' }))).rejects.toMatchObject({
       code: 'operation_sending',
     })
@@ -290,7 +291,7 @@ describe.skipIf(!sqlite)('local repository: My Tasks and the pending-operations 
     const { db, as, newId } = setUpTimed()
     const alex = as('u-1')
     await alex.changePendingOperation('task', 't-1', update({ title: 'A' }), { newId })
-    await db.run("UPDATE pending_operations SET status = 'failed', attempts = 1")
+    await db.run("UPDATE pending_operations SET status = 'failed_retryable', attempts = 1")
     await expect(alex.changePendingOperation('task', 't-1', update({ title: 'B' }))).rejects.toMatchObject({
       code: 'operation_sending',
     })
@@ -332,5 +333,103 @@ describe.skipIf(!sqlite)('local repository: My Tasks and the pending-operations 
     expect(await as('u-2').pendingOperations()).toHaveLength(1)
     await as('u-2').clear()
     expect(await as('u-2').pendingOperations()).toEqual([])
+  })
+})
+
+describe.skipIf(!sqlite)('local repository: sending the queue (Step 8)', () => {
+  function setUpQueue() {
+    const { db, as } = setUp()
+    const alex = as('u-1')
+    let n = 0
+    const newId = () => `op-${++n}`
+    const draft = (id, extra = {}) =>
+      alex.changePendingOperation('task', id, () => ({ operation: 'create', payload: { projectId: 'p-web', input: { title: id }, ...extra } }), { newId })
+    return { db, as, alex, draft }
+  }
+
+  it('notes each operation’s project: the payload’s, or the kept record’s for an update', async () => {
+    const { alex, draft } = setUpQueue()
+    await alex.put('tasks', [task('t-1', 'p-pay')])
+    await draft('local-a')
+    await alex.changePendingOperation('task', 't-1', () => ({ operation: 'update', payload: { changes: { title: 'B' } }, baseVersion: 0 }), { newId: () => 'op-9' })
+    expect((await alex.pendingOperations()).map((op) => [op.entityId, op.projectId])).toEqual([['local-a', 'p-web'], ['t-1', 'p-pay']])
+  })
+
+  it('keeps an answer, the draft’s server id and the swapped references in one transaction, then deletes the operation', async () => {
+    const { alex, draft } = setUpQueue()
+    await draft('local-t1')
+    await alex.changePendingOperation('bug', 'local-b1', () => ({ operation: 'create', payload: { projectId: 'p-web', input: { relatedTaskId: 'local-t1' } } }), { newId: () => 'op-b' })
+    await alex.recordStep('op-1', {
+      progress: { done: 1 },
+      records: [{ name: 'tasks', record: task('t-101') }],
+      done: true,
+      mapping: { localId: 'local-t1', entity: 'task', serverId: 't-101', serverKey: 'WEB-101' },
+      rewrite: (op) => ({ ...op.payload, input: { relatedTaskId: 't-101' } }),
+    })
+    expect((await alex.pendingOperations()).map((op) => [op.id, op.payload.input.relatedTaskId])).toEqual([['op-b', 't-101']])
+    expect(await alex.serverIdOf('local-t1')).toEqual({ entity: 'task', serverId: 't-101', serverKey: 'WEB-101' })
+    expect(await alex.get('tasks', 't-101')).toMatchObject({ key: 'WEB-101' })
+  })
+
+  it('keeps nothing of an answer when part of it can’t be written (all or none)', async () => {
+    const { alex, draft } = setUpQueue()
+    await draft('local-t1')
+    await expect(alex.recordStep('op-1', {
+      progress: { done: 1 },
+      records: [{ name: 'tasks', record: task('t-101') }, { name: 'tasks', record: { id: 't-102' } }], // no project
+      done: true,
+      mapping: { localId: 'local-t1', entity: 'task', serverId: 't-101' },
+    })).rejects.toMatchObject({ code: 'invalid_record' })
+    expect(await alex.pendingOperations()).toHaveLength(1)
+    expect(await alex.serverIdOf('local-t1')).toBeNull()
+    expect(await alex.get('tasks', 't-101')).toBeNull()
+  })
+
+  it('never lets a late answer replace a newer record kept on the phone', async () => {
+    const { alex, draft } = setUpQueue()
+    await alex.put('tasks', [task('t-1', 'p-web', { title: 'Newer', updatedAt: '2026-11-10T00:00:00.000Z' })])
+    await draft('local-a')
+    await alex.recordStep('op-1', { progress: {}, records: [{ name: 'tasks', record: task('t-1', 'p-web', { title: 'Older' }) }] })
+    expect((await alex.get('tasks', 't-1')).title).toBe('Newer')
+  })
+
+  it('puts operations left syncing back to pending, and records sync states', async () => {
+    const { alex, draft } = setUpQueue()
+    await draft('local-a')
+    await alex.updateSync('op-1', { status: 'syncing', progress: { steps: [{ key: 'op-1' }], done: 0 } })
+    await expect(alex.changePendingOperation('task', 'local-a', () => ({ operation: 'create', payload: { projectId: 'p-web', input: {} } })))
+      .rejects.toMatchObject({ code: 'operation_sending' }) // never changed once sending started
+    expect(await alex.resetInterrupted()).toBe(1)
+    expect(await alex.pendingOperation('op-1')).toMatchObject({ status: 'pending', progress: { steps: [{ key: 'op-1' }] } })
+  })
+
+  it('discards into a copy kept for the person, and forgets copies older than 30 days', async () => {
+    const { alex, as, draft } = setUpQueue()
+    await draft('local-a')
+    expect(await alex.discardOperation('op-1', 'kept_server_version')).toMatchObject({ entityId: 'local-a' })
+    expect(await alex.pendingOperations()).toEqual([])
+    expect(await alex.discardedOperations()).toMatchObject([{ id: 'op-1', reason: 'kept_server_version', payload: { input: { title: 'local-a' } } }])
+    expect(await as('u-2').discardedOperations()).toEqual([])
+    expect(await alex.pruneDiscarded('2026-11-01T00:00:00.000Z')).toBe(0)
+    expect(await alex.pruneDiscarded('2026-12-31T00:00:00.000Z')).toBe(1)
+  })
+
+  it('resolves a conflict into the new change, keeping the old one as a copy', async () => {
+    const { alex } = setUpQueue()
+    await alex.changePendingOperation('task', 't-1', () => ({ operation: 'update', payload: { changes: { title: 'Mine', priority: 'high' } }, baseVersion: 3 }), { newId: () => 'op-1' })
+    await alex.updateSync('op-1', { status: 'conflict', attempts: 1, conflict: { title: 'Theirs', version: 4 } })
+    await alex.resolveOperation('op-1', { payload: { changes: { priority: 'high' }, original: { priority: 'low' } }, baseVersion: 4, progress: { round: 1 } })
+    expect(await alex.pendingOperation('op-1')).toMatchObject({
+      status: 'pending', attempts: 0, conflict: null, baseVersion: 4, payload: { changes: { priority: 'high' } }, progress: { round: 1 },
+    })
+    expect((await alex.discardedOperations())[0]).toMatchObject({ id: 'op-1:r1', reason: 'conflict_resolution', payload: { changes: { title: 'Mine' } } })
+  })
+
+  it('counts the unsent changes of other people and servers that signing in would delete', async () => {
+    const { as, draft } = setUpQueue()
+    await draft('local-a')
+    expect(await as('u-1').othersPendingCount()).toBe(0)
+    expect(await as('u-2').othersPendingCount()).toBe(1)
+    expect(await as('u-1', 'https://other.example.com').othersPendingCount()).toBe(1)
   })
 })

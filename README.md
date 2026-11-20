@@ -59,9 +59,10 @@ on every push to `main` and every pull request.
 ## Android app (Capacitor)
 
 DevFlow also runs as an Android app: the same Vue app, in an Android WebView, on the same Spring Boot API.
-**Offline so far:** someone who signed in on the phone can open the app without the server (offline access, below),
-and **My Tasks** works offline (offline My Tasks, below): read, create, edit and move tasks, saved on the phone and
-marked "Pending sync". Other pages say they need a connection. Nothing is sent to the server yet (sync is a later step).
+**Offline:** someone who signed in on the phone can open the app without the server (offline access, below), and
+**My Tasks**, **Issues & Bugs** and the **QA Center** work offline: changes are saved on the phone and marked
+"Pending sync". Back online, **Sync** sends them to the server (sending changes made offline, below). Other pages
+say they need a connection.
 
 - **Pages built into the app:** `npm run android:sync` builds the pages (`vite build --mode android`, into
   `dist-android/`) and copies them into the app. The app opens them from `https://localhost` and calls the API at
@@ -121,8 +122,8 @@ marked "Pending sync". Other pages say they need a connection. Nothing is sent t
     (provisional): the server checks every change again when it's sent.
   - **Back online:** the server's list loads again with the unsent changes still on top. A task with unsent changes
     can't be changed online until they're sent, on any page (My Tasks, the project board, release planning): the
-    phone's queue is read again before each online change, and if it can't be read, nothing is changed. Nothing is
-    sent automatically (sync is a later step).
+    phone's queue is read again before each online change, and if it can't be read, nothing is changed. Sync sends
+    them (sending changes made offline, below).
   - **Signing out** with unsent changes asks first ("Sign out and delete N changes?"): signing out deletes them. When
     the phone can't count them, it asks anyway.
   - **Limitations until sync:** a task reassigned to someone else, or in a project you no longer see, keeps its
@@ -187,7 +188,53 @@ marked "Pending sync". Other pages say they need a connection. Nothing is sent t
   - **Back online:** results recorded offline stay on top with "Pending sync". A test case with results on the phone
     takes no new result online until they're sent, and a bug with changes on the phone isn't sent back or verified
     from the QA Center (this closes the Step 6 limitation); the queue is read again first, and if it can't be read,
-    nothing is recorded. Nothing is sent automatically.
+    nothing is recorded. Sync sends them (below).
+- **Sending changes made offline (Step 8)** (`src/stores/syncStore.js` decides when; the runner is
+  `src/platform/offlineSync.js`; the rules are in `src/offline/syncPlan.js`; the UI is `SyncStatus.vue` and `SyncPanel.vue`
+  in the top bar):
+  - **When:** right after DevFlow reaches the server again (Reconnect, the network coming back, opening the app
+    online), when the app comes back to the front, when a failed change is due again, and with **Sync now**. Never
+    offline, signed out, while signing out, or once offline access ran out. One run at a time: a second trigger
+    joins the run going on. Signing out sends what it can first, then asks about what's left.
+  - **Checked first:** the session is asked for again, then the workspace (permissions, projects). A change for a
+    project the person no longer sees, or without the permission it needs, isn't sent: it's marked "Access changed"
+    and kept. The server checks every request anyway (it takes the person from the token, never from the phone).
+    Before each request, the run checks it's still the same person on the same sign-in, and stops otherwise.
+  - **How:** each change becomes one or more requests: a task's field changes, then one request per status move (the
+    server moves a task forward one step at a time); a bug's field changes, then each workflow step taken offline
+    (with `expectedStatus`); a result after the bug it hands off to. Each request has an `Idempotency-Key` (the
+    change's id; a bug step's own id) and is kept on the phone before it's sent: after no answer or a crash, the very
+    same request goes again and the server answers it once, so nothing is created twice. Updates send `If-Match`
+    (a bug is first compared with the server's copy, which gives its version); changes send `Recorded-At` (the time
+    saved on the phone, so a due date is checked against that day); a result sends `expectedTestCaseUpdatedAt`.
+  - **Drafts:** a bug report saved on the phone goes before the result that links to it, a draft task before the bug
+    that names it as related, a retest after the result it retests. Once the server has a draft, its id replaces the
+    local one in what's left (in the transaction that keeps the answer; `id_map` keeps them), and a page open on
+    `DRAFT-…` moves to the server's key. A change whose draft couldn't be sent waits ("Waiting for another change");
+    it's never sent with a local id.
+  - **Conflicts:** when the server's record changed meanwhile and nothing this change touches was changed there,
+    the change goes on top of the newest version by itself (new keys). Otherwise it's a **Conflict**: the panel shows
+    the fields this change makes, yours and the server's now (nothing else of the record); the person keeps the
+    server's version (asked first) or applies the local changes they choose on top of it. A result whose test case
+    was edited since asks to send it anyway or discard it. Never last-write-wins.
+  - **Failures:** no answer, a timeout, 5xx, 429 (`Retry-After`), a lock: tried again with backoff (2 s doubling to 5
+    minutes, with jitter), up to 8 times, then "Retry needed"; the run stops so the server isn't hammered. 401: the
+    run stops (the sign-in ended). 403: "Access changed". Anything else the server refused (validation, workflow,
+    gone): "Not accepted", with its reason. Nothing is ever deleted without the person: **Discard** asks first, and
+    discarded changes (and the version before a resolved conflict) are kept on the phone 30 days
+    (`discarded_operations`), then forgotten; signing out deletes them with the rest.
+  - **States** (`pending_operations.status`): pending, syncing, failed_retryable, conflict, blocked_authorization,
+    blocked_dependency, failed_permanent. A change sent completely is deleted with its last answer. One left
+    "syncing" by an app that stopped goes back to pending at the next run.
+  - **Someone else's changes:** signing in as another person on a phone with someone's unsent changes stops and asks
+    ("Delete them and sign in"); nothing is deleted until they confirm. (Signing in again as the same person keeps
+    them, and Sync sends them.)
+  - **Limits:** sync runs only while the app is open (no background service); Android may stop the app at any time,
+    and the next run picks up where it was. Files still need a connection. The server keeps idempotency answers 30
+    days: a change left unsent (blocked, failed) longer than that and retried could be applied twice if its first
+    try reached the server unanswered. `Recorded-At` counts only 7 days back: a draft first sent later with a due
+    date that was valid when it was made is refused ("Not accepted") and has to be discarded and made again. A
+    replayed answer isn't checked against access again (it's the same person's own earlier answer).
 - **Live updates:** the app asks for a one-time ticket (30 seconds) with its token, then opens `/api/live?ticket=...`
   (a WebSocket can't send the token). Signing the phone out closes it.
 - **Phone-specific behavior** (`src/platform/nativeApp.js`, nothing in a browser): the hardware back button
@@ -244,10 +291,12 @@ fails, the app works as before online (My Tasks then has nothing offline).
   - `localRepository.js`: the only way to read or write local data.
   - `nativeSqlite.js`: `@capacitor-community/sqlite` with SQLCipher.
 - **Tables:** cached `projects`, `tasks` (bugs included), `bugs`, `test_cases` and `test_results`; `sync_state`
-  (when data was last brought up to date); `pending_operations` (offline changes waiting to be sent).
+  (when data was last brought up to date); `pending_operations` (offline changes waiting to be sent, with their sync state and progress since version 2);
+  `id_map` (drafts the server now has: local id, server id and key); `discarded_operations` (changes the person
+  dropped, kept 30 days). Migration 2 rebuilt `pending_operations` in place, keeping every change and its order.
   - **Pending operations:** `changePendingOperation()` reads and rewrites an entity's one operation in a transaction
     (merged in place: same id and place in the queue); `pendingOperations()` lists them in the order first made. Each
-    has a client UUID (the future Idempotency-Key) and `base_version` (the server version it started from; bugs have
+    has a client UUID (its Idempotency-Key) and `base_version` (the server version it started from; bugs have
     none, so theirs keep `baseUpdatedAt` and `baseStatus` in the payload). No schema change was needed (Steps 5 to 7).
   - **Each row** keeps the server's JSON as returned (`payload`), plus the few columns queries filter on.
   - **Times** are UTC ISO strings with milliseconds, as the API sends them.
@@ -308,6 +357,11 @@ web app doesn't use any of it and works exactly as before. Details: `backend/REA
   after a lost connection; the retry gets the first answer back.
 - **Error codes.** Every error answer has a stable `code` (`not_member`, `read_only`, `restricted`,
   `version_conflict`...) next to its message, so the app can tell why a change was refused.
+- **For sending offline changes (Step 8, no migration):** a key's stored answer now commits together with the
+  change itself (a crash leaves neither, so a retry runs once); the fingerprint includes `If-Match`. Bugs have a
+  `version` (`If-Match` on edits and workflow steps; a step with the wrong `expectedStatus` is `version_conflict`
+  with the bug as it is now). `GET /api/tasks/{id}`. `Recorded-At` on task creation: the due-date rule counts from
+  that day (up to 7 days back). `expectedTestCaseUpdatedAt` on a test result: `version_conflict` if the case changed.
 - **Database:** `V12__task_versions.sql` adds `tasks.version`; `V13__idempotency_keys.sql` adds one table.
   Both only add. They run automatically when the backend starts, so deploying this build migrates that
   environment's database.

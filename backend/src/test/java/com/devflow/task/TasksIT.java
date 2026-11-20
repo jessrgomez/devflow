@@ -6,13 +6,18 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.devflow.ApiIntegrationTest;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 
 class TasksIT extends ApiIntegrationTest {
 
@@ -136,5 +141,57 @@ class TasksIT extends ApiIntegrationTest {
                 .andExpect(jsonPath("$", hasSize(7)))
                 .andExpect(jsonPath("$[*].assigneeId", everyItem(is("u-1"))));
         getJson("/api/tasks").andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void oneTaskIsReadWhereItsListIsVisible() throws Exception {
+        getJson("/api/tasks/t-142")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.key").value("WEB-142"))
+                .andExpect(jsonPath("$.version").value(0));
+        getJson("/api/tasks/t-145").andExpect(jsonPath("$.type").value("bug"));
+        getJson("/api/tasks/t-nope")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("not_found"));
+
+        // A project you're not on, or bugs your role can't see there: as if the task didn't exist.
+        String otherProjectsTask = jdbc.queryForObject("select id from tasks where project_id = 'p-pay' limit 1",
+                String.class);
+        actAs(VIEWER); // Hana: on Customer Portal, not on Payments API
+        getJson("/api/tasks/" + otherProjectsTask)
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("not_found"));
+        actAs(MEMBER);
+        jdbc.update("update project_members set restrictions = 'bugs.view' where project_id = 'p-web' and user_id = ?",
+                MEMBER);
+        getJson("/api/tasks/t-145").andExpect(status().isNotFound());
+        getJson("/api/tasks/t-142").andExpect(status().isOk());
+    }
+
+    @Test
+    void aTaskMadeOfflineIsCheckedAgainstWhenItWasMade() throws Exception {
+        Instant now = Instant.now();
+        String threeDaysAgo = LocalDate.now(ZoneOffset.UTC).minusDays(3).toString();
+        String twoDaysAgo = now.minus(Duration.ofDays(2)).toString();
+
+        // Due the day before it was made: fine then, so fine now.
+        mvc.perform(post("/api/projects/p-web/tasks").with(signedIn()).with(csrf()).header("Recorded-At", twoDaysAgo)
+                        .contentType(MediaType.APPLICATION_JSON).content(newTask(null, threeDaysAgo)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.dueDate").value(threeDaysAgo));
+
+        // Without it, or with one that can't be used (unreadable, over 7 days old, ahead of the clock): from now.
+        for (String recordedAt : new String[] {null, "two days ago", now.minus(Duration.ofDays(8)).toString(),
+                now.plus(Duration.ofHours(1)).toString()}) {
+            var request = post("/api/projects/p-web/tasks").with(signedIn()).with(csrf())
+                    .contentType(MediaType.APPLICATION_JSON).content(newTask(null, threeDaysAgo));
+            if (recordedAt != null) {
+                request.header("Recorded-At", recordedAt);
+            }
+            mvc.perform(request)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors.dueDate").value("The due date can’t be in the past."));
+        }
+        assertThat(count("select count(*) from tasks where title = 'Add CSV export'")).isEqualTo(1);
     }
 }

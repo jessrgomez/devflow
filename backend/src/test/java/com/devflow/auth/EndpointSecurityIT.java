@@ -162,6 +162,7 @@ class EndpointSecurityIT extends ApiIntegrationTest {
                     Scope.PROJECT_READ),
             e("GET", "/api/projects/{projectId}/tasks", "/api/projects/p-web/tasks", null, Scope.PROJECT_READ),
             e("GET", "/api/tasks", "/api/tasks?assigneeId=u-1", null, Scope.PERSONAL),
+            e("GET", "/api/tasks/{taskId}", "/api/tasks/t-142", null, Scope.PROJECT_READ),
             e("POST", "/api/projects/{projectId}/tasks", "/api/projects/p-web/tasks",
                     "{\"title\": \"Sneaky task\", \"type\": \"task\", \"status\": \"todo\", \"priority\": \"low\"}",
                     Scope.PROJECT_WRITE),

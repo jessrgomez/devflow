@@ -198,7 +198,13 @@ export function createDeviceSession({ baseUrl, storage, fetch = globalThis.fetch
     return `${scheme}//${base.host}/api/live?ticket=${encodeURIComponent(ticket)}`
   }
 
-  return { accessToken, renew, hasSignIn, fetchSession, signIn, signOut, liveAddress }
+  /**
+   * Which sign-in the phone is on: changes with every sign-in and sign-out. Sending changes made
+   * offline (offlineSync.js) stops when it changed, so no request goes with someone else's token.
+   */
+  const signInGeneration = () => generation
+
+  return { accessToken, renew, hasSignIn, fetchSession, signIn, signOut, liveAddress, signInGeneration }
 }
 
 export const deviceSession = createDeviceSession({

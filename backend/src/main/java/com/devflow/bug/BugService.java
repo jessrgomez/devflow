@@ -214,14 +214,20 @@ public class BugService {
         return response(task, bug);
     }
 
-    /** Changes any of the form's fields; fields left out of the body keep their value. */
+    /**
+     * Changes any of the form's fields; fields left out of the body keep their value. With
+     * {@code expectedVersion} (If-Match), refused with 409 when the bug has been saved since.
+     */
     @Transactional
-    public BugResponse update(String key, PatchBody changes) {
+    public BugResponse update(String key, PatchBody changes, Long expectedVersion) {
         Task task = requireTask(key);
         Project project = projects.require(task.getProjectId());
         access.requireWorkIn(project);
         access.require(project, ProjectPermission.UPDATE_BUGS, "You can’t edit bugs in this project.");
         BugDetails bug = detailsForUpdate(task);
+        tasks.lockLatest(task);
+        requireVersion(task, bug, expectedVersion, task.getKey() + " was changed by someone else after you opened it, "
+                + "so your changes weren’t saved. Check the latest version, then make your change again.");
         requireNotLocked(task, bug);
 
         BugValidator.Values current = valuesOf(task, bug);
@@ -264,6 +270,7 @@ public class BugService {
         access.requireWorkIn(project);
         access.require(project, ProjectPermission.UPDATE_BUGS, "You can’t edit bugs in this project.");
         BugDetails bug = detailsForUpdate(task);
+        tasks.lockLatest(task);
         requireNotLocked(task, bug);
 
         List<MultipartFile> uploads = files == null ? List.of()
@@ -298,24 +305,37 @@ public class BugService {
         }
         record(task, BugEvent.ATTACHMENT, null, null, uploads.size() == 1 ? "attached " + fileName(uploads.get(0))
                 : "attached " + uploads.size() + " files", "");
+        tasks.touch(task); // a new version, so If-Match sees the files
         live.bugSaved(BugSummary.from(task, bug));
         return response(task, bug);
     }
 
     // ---------- The workflow ----------
 
+    /**
+     * Takes a workflow step. When the bug has moved since the client saw it (expectedStatus) or has been
+     * saved since (expectedVersion, If-Match): 409 version_conflict with the bug as it is now. Someone
+     * who may not take the step gets their 403 first, without the bug.
+     */
     @Transactional
-    public BugResponse transition(String key, TransitionRequest request) {
+    public BugResponse transition(String key, TransitionRequest request, Long expectedVersion) {
         Task task = requireTask(key);
         access.requireWorkIn(projects.require(task.getProjectId()));
         Action action = Action.fromValue(request.action())
                 .orElseThrow(() -> ValidationException.of("action", "Choose what to do with this bug."));
         BugDetails bug = detailsForUpdate(task);
-        if (request.expectedStatus() != null && !request.expectedStatus().equals(bug.getStatus())) {
-            throw new ConflictException(task.getKey() + " has just been moved to "
-                    + BugMeta.STATUS_LABELS.get(bug.getStatus()) + ". Check it again before you continue.");
-        }
+        tasks.lockLatest(task);
         Denial denial = BugWorkflow.denial(action, actor(task), state(task, bug), time.now());
+        if (denial != null && denial.kind() == Denial.Kind.NOT_ALLOWED) {
+            throw new ForbiddenException(denial.message()); // permissions first, as for edits
+        }
+        requireVersion(task, bug, expectedVersion, task.getKey() + " was changed by someone else after you opened it, "
+                + "so this step wasn’t taken. Check it again before you continue.");
+        if (request.expectedStatus() != null && !request.expectedStatus().equals(bug.getStatus())) {
+            throw ConflictException.outdated(task.getKey() + " has just been moved to "
+                    + BugMeta.STATUS_LABELS.get(bug.getStatus()) + ". Check it again before you continue.",
+                    response(task, bug));
+        }
         if (denial != null) {
             throw switch (denial.kind()) {
                 case STATE -> new ConflictException(denial.message());
@@ -468,6 +488,17 @@ public class BugService {
                 task.getUpdatedAt());
     }
 
+    /**
+     * Under the bug's lock, on its task as last saved (TaskService.lockLatest): with {@code expectedVersion}
+     * (If-Match: the version the client changed), refuses the change when it has been saved since,
+     * with the bug as the caller sees it now.
+     */
+    private void requireVersion(Task task, BugDetails bug, Long expectedVersion, String message) {
+        if (expectedVersion != null && !expectedVersion.equals(task.getVersion())) {
+            throw ConflictException.outdated(message, response(task, bug));
+        }
+    }
+
     private static void requireNotLocked(Task task, BugDetails bug) {
         if (BugMeta.isLocked(bug.getStatus())) {
             throw new ConflictException(task.getKey() + " is closed. Reopen it to make changes.");
@@ -561,7 +592,8 @@ public class BugService {
                 bug.getBrowserDevice(), task.getAssigneeId(), task.getReporterId(), bug.getQaTesterId(), related,
                 bug.getReopenCount(), bug.getStatusChangedAt(), bug.getClosedAt(), task.getCreatedAt(),
                 task.getUpdatedAt(), files, actions,
-                access.has(project, ProjectPermission.UPDATE_BUGS) && !BugMeta.isLocked(bug.getStatus()));
+                access.has(project, ProjectPermission.UPDATE_BUGS) && !BugMeta.isLocked(bug.getStatus()),
+                task.getVersion());
     }
 
     /** A file's url is where it can be downloaded, on the address the client called. */

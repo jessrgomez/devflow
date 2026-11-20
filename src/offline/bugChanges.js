@@ -73,7 +73,7 @@ const BOARD_STATUS = {
 
 export const BUG_MESSAGES = {
   lockedOnline:
-    'This bug has changes saved on this phone that haven’t been sent to the server yet, so it can’t be changed online until they’re sent.',
+    'This bug has changes saved on this phone that haven’t been sent to the server yet, so it can’t be changed online until they’re sent. Send them with Sync, in the top bar.',
   unreadableOnline:
     'The changes saved on this phone couldn’t be read, so bugs can’t be changed right now. Try again, or restart DevFlow.',
   actionNeedsServer:

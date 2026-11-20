@@ -4,6 +4,7 @@ import com.devflow.activity.ActivityService;
 import com.devflow.auth.AccessPolicy;
 import com.devflow.auth.ProjectPermission;
 import com.devflow.bug.BugService;
+import com.devflow.common.ConflictException;
 import com.devflow.common.CurrentUser;
 import com.devflow.common.FieldErrors;
 import com.devflow.common.ForbiddenException;
@@ -11,6 +12,7 @@ import com.devflow.common.Ids;
 import com.devflow.common.NotFoundException;
 import com.devflow.common.Text;
 import com.devflow.common.TimeSource;
+import com.devflow.common.ValidationException;
 import com.devflow.live.LiveUpdates;
 import com.devflow.project.Project;
 import com.devflow.project.ProjectService;
@@ -24,6 +26,8 @@ import com.devflow.task.TaskValidator;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -176,6 +180,7 @@ public class TestResultService {
                 .orElseThrow(() -> new NotFoundException("This test case no longer exists."));
         Project project = projects.require(testCase.getProjectId());
         access.require(project, ProjectPermission.RUN_QA, TestCaseService.QA_MESSAGE);
+        requireUnchanged(testCase, request.expectedTestCaseUpdatedAt());
 
         String status = request.status();
         String notes = Text.trim(request.notes());
@@ -227,6 +232,29 @@ public class TestResultService {
         // The bug handed over (or verified by a retest): only for those who can see Issues & Bugs.
         return new RecordedResult(saved,
                 bugTask == null || !access.has(project, ProjectPermission.VIEW_BUGS) ? null : TaskResponse.from(bugTask));
+    }
+
+    /**
+     * With expectedTestCaseUpdatedAt (the case as the client last saw it, e.g. a result recorded
+     * offline), refuses the result when the case has been changed since: 409 version_conflict with the
+     * case as the list shows it now. Compared to the millisecond, the precision of the times sent out.
+     */
+    private static void requireUnchanged(TestCase testCase, String expectedUpdatedAt) {
+        if (expectedUpdatedAt == null || expectedUpdatedAt.isBlank()) {
+            return;
+        }
+        Instant expected;
+        try {
+            expected = Instant.parse(expectedUpdatedAt.trim()).truncatedTo(ChronoUnit.MILLIS);
+        } catch (DateTimeParseException ex) {
+            throw ValidationException.of("expectedTestCaseUpdatedAt",
+                    "expectedTestCaseUpdatedAt must be the test case's updatedAt, like 2026-11-18T09:30:00.000Z.");
+        }
+        if (!expected.equals(testCase.getUpdatedAt().truncatedTo(ChronoUnit.MILLIS))) {
+            throw ConflictException.outdated(testCase.getKey() + " was changed after you opened it, so this result"
+                    + " wasn’t saved. Check the test case, then record the result again.",
+                    TestCaseResponse.from(testCase));
+        }
     }
 
     @Transactional(readOnly = true)

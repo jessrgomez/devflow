@@ -2,7 +2,10 @@ package com.devflow.task;
 
 import com.devflow.common.FieldErrors;
 import com.devflow.common.Text;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -14,6 +17,8 @@ public final class TaskValidator {
     public static final int TITLE_MAX = 120;
     public static final int DESCRIPTION_MAX = 2000;
     private static final Pattern DATE_PATTERN = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
+    static final Duration RECORDED_AT_MAX_AGE = Duration.ofDays(7);
+    static final Duration RECORDED_AT_MAX_AHEAD = Duration.ofMinutes(5);
 
     /** Trimmed values. dueDate is "YYYY-MM-DD" or null. */
     public record Values(String title, String description, String type, String status, String priority,
@@ -85,6 +90,28 @@ public final class TaskValidator {
         }
 
         return errors;
+    }
+
+    /**
+     * The earliest due date a new task may have: yesterday (UTC). For a change made offline and sent
+     * later, {@code recordedAt} (the Recorded-At header: when it was made, e.g. "2026-11-18T09:30:00Z")
+     * counts instead of now, when it is at most 7 days old and at most 5 minutes ahead of the server's
+     * clock. Anything else (missing, unreadable, out of range) is ignored.
+     */
+    static LocalDate earliestDueDate(Instant now, String recordedAt) {
+        Instant madeAt = now;
+        if (recordedAt != null) {
+            try {
+                Instant recorded = Instant.parse(recordedAt.trim());
+                if (!recorded.isBefore(now.minus(RECORDED_AT_MAX_AGE))
+                        && !recorded.isAfter(now.plus(RECORDED_AT_MAX_AHEAD))) {
+                    madeAt = recorded;
+                }
+            } catch (DateTimeParseException ex) {
+                // ignored: the server's own time applies
+            }
+        }
+        return LocalDate.ofInstant(madeAt, ZoneOffset.UTC).minusDays(1);
     }
 
     /** "2026-10-31" -> the date; null for anything else, including impossible dates like 2026-02-30. */

@@ -5,6 +5,7 @@ import com.devflow.bug.BugResponses.BugPage;
 import com.devflow.bug.BugResponses.BugResponse;
 import com.devflow.common.InlineFiles;
 import com.devflow.common.PatchBody;
+import com.devflow.common.Versions;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
@@ -58,14 +60,18 @@ public class BugController {
         return bugs.get(key);
     }
 
+    /** If-Match (optional): the bug's version the change was made from; outdated -> 409 version_conflict. */
     @PatchMapping("/bugs/{key}")
-    public BugResponse update(@PathVariable String key, @RequestBody Map<String, Object> changes) {
-        return bugs.update(key, new PatchBody(changes));
+    public BugResponse update(@PathVariable String key, @RequestBody Map<String, Object> changes,
+            @RequestHeader(name = "If-Match", required = false) String ifMatch) {
+        return bugs.update(key, new PatchBody(changes), Versions.fromIfMatch(ifMatch));
     }
 
+    /** If-Match (optional), as for PATCH. */
     @PostMapping("/bugs/{key}/transitions")
-    public BugResponse transition(@PathVariable String key, @RequestBody TransitionRequest request) {
-        return bugs.transition(key, request);
+    public BugResponse transition(@PathVariable String key, @RequestBody TransitionRequest request,
+            @RequestHeader(name = "If-Match", required = false) String ifMatch) {
+        return bugs.transition(key, request, Versions.fromIfMatch(ifMatch));
     }
 
     @GetMapping("/bugs/{key}/history")

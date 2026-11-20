@@ -37,8 +37,9 @@ import { usePermissions } from './usePermissions.js'
 const loadNative = () => import('@/platform/offlineTasks.js')
 
 // Shared by every page: the signed-in person's task changes waiting to be sent, as last read.
-// `unreadable`: the last read failed, so it isn't known which tasks have changes.
-const shared = { operations: shallowRef([]), unreadable: ref(false) }
+// `unreadable`: the last read failed, so it isn't known which tasks have changes. `userId`: whose
+// they are (someone else signing in starts from nothing, as in useLocalBugs).
+const shared = { userId: null, operations: shallowRef([]), unreadable: ref(false) }
 
 /** An error to show: what went wrong on the phone, and that nothing was saved. */
 function notSaved(error) {
@@ -64,6 +65,11 @@ export function useLocalTasks() {
   const workspace = useWorkspaceStore()
   const perms = usePermissions()
   const enabled = isNativeApp()
+  if (shared.userId !== (auth.user?.id ?? null)) {
+    shared.userId = auth.user?.id ?? null
+    shared.operations.value = []
+    shared.unreadable.value = false
+  }
 
   /** When the list was last kept on the phone (ISO time), or null. */
   const cachedAt = ref(null)
