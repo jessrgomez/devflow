@@ -4,6 +4,7 @@ import GlobalSearch from './GlobalSearch.vue'
 import LiveStatus from './LiveStatus.vue'
 import NotificationMenu from './NotificationMenu.vue'
 import ProjectSelector from './ProjectSelector.vue'
+import ConnectionStatus from './ConnectionStatus.vue'
 import SyncStatus from './SyncStatus.vue'
 import UserMenu from './UserMenu.vue'
 
@@ -32,6 +33,7 @@ const emit = defineEmits(['open-nav'])
     <GlobalSearch />
 
     <div class="topbar__actions">
+      <ConnectionStatus />
       <SyncStatus />
       <LiveStatus />
       <NotificationMenu />

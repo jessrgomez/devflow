@@ -10,6 +10,7 @@ import {
   localRefs,
   nextAttemptAt,
   planSteps,
+  recordSyncState,
   resolvedChange,
   rewriteRefs,
   statusMoves,
@@ -132,6 +133,23 @@ describe('sync plan: conflicts', () => {
     const steps = [{ id: 'a', from: 'open', to: 'triaged' }, { id: 'b', from: 'triaged', to: 'in_progress' }]
     const bug = bugUpdate({ baseStatus: 'open', changes: {}, original: {}, transitions: steps })
     expect(resolvedChange(bug, { status: 'triaged', version: 7, updatedAt: 'x' }, ['status']).payload.transitions).toEqual([steps[1]])
+  })
+})
+
+describe('sync plan: a record’s badge (Step 9)', () => {
+  const op = (status, extra = {}) => ({ status, nextAttemptAt: null, ...extra })
+  it('follows the queue: saved locally offline, pending online, and each state that needs attention', () => {
+    expect(recordSyncState(null)).toBeNull() // nothing waiting (or it was sent): no badge
+    expect(recordSyncState(null, { pending: true, offline: true })).toBe('local')
+    expect(recordSyncState(null, { pending: true })).toBe('pending')
+    expect(recordSyncState(op('pending'), { offline: true })).toBe('local')
+    expect(recordSyncState(op('blocked_dependency'))).toBe('pending')
+    expect(recordSyncState(op('syncing'))).toBe('syncing')
+    expect(recordSyncState(op('failed_retryable', { nextAttemptAt: '2026-11-19T10:00:00.000Z' }))).toBe('retrying')
+    expect(recordSyncState(op('failed_retryable'))).toBe('failed') // waits for Retry
+    expect(recordSyncState(op('failed_permanent'))).toBe('failed')
+    expect(recordSyncState(op('conflict'))).toBe('conflict')
+    expect(recordSyncState(op('blocked_authorization'))).toBe('access')
   })
 })
 

@@ -42,8 +42,28 @@ export const AUTH_STATES = {
   SIGNED_OUT: 'UNAUTHENTICATED',
 }
 
+/**
+ * How DevFlow is connected, for the app's indicator (Android Step 9). Worked out from what this
+ * store already knows (the session, offline mode) and the phone's own network status:
+ *   online                   the server answered and the person is signed in
+ *   offline                  no network on the phone (offline mode)
+ *   backend_unavailable      the phone has a network, but DevFlow's server doesn't answer (offline mode)
+ *   checking                 being checked (start-up, Reconnect, the network just changed)
+ *   authentication_required  the server answered, but the person has to sign in (again)
+ * A 401, 403 or 409 is never "offline": only no answer or a 5xx from the session check is.
+ */
+export const CONNECTION = {
+  ONLINE: 'online',
+  OFFLINE: 'offline',
+  BACKEND_UNAVAILABLE: 'backend_unavailable',
+  CHECKING: 'checking',
+  AUTHENTICATION_REQUIRED: 'authentication_required',
+}
+
 /** Offline, how often the server is asked again (and the 7 days checked). */
 const OFFLINE_RECHECK_MS = 60_000
+/** The phone's network going away while online: the server is asked again, at most this often. */
+const NETWORK_RECHECK_MS = 10_000
 /** setTimeout's longest delay. */
 const MAX_TIMEOUT_MS = 2 ** 31 - 1
 
@@ -81,6 +101,31 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isSignedIn = computed(() => status.value === 'signed-in')
   const isOffline = computed(() => isSignedIn.value && mode.value === 'offline')
+
+  // ---------- Connection (Android Step 9) ----------
+  /** The phone's own network status (navigator.onLine and its online/offline events). */
+  const networkOnline = ref(typeof navigator === 'undefined' || navigator.onLine !== false)
+  let lastNetworkCheck = 0
+  const connection = computed(() => {
+    if (status.value === 'unknown' || revalidating.value) return CONNECTION.CHECKING
+    if (!isSignedIn.value) return CONNECTION.AUTHENTICATION_REQUIRED
+    if (mode.value === 'offline') return networkOnline.value ? CONNECTION.BACKEND_UNAVAILABLE : CONNECTION.OFFLINE
+    // Online, and the network just went away: checked right away (never shown as offline before the server stops answering).
+    return networkOnline.value ? CONNECTION.ONLINE : CONNECTION.CHECKING
+  })
+  if (isNativeApp() && typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('online', () => {
+      networkOnline.value = true
+    })
+    window.addEventListener('offline', () => {
+      networkOnline.value = false
+      // Online until now: ask the server (rate-limited), so offline mode starts when it really doesn't answer.
+      if (isSignedIn.value && !isOffline.value && Date.now() - lastNetworkCheck >= NETWORK_RECHECK_MS) {
+        lastNetworkCheck = Date.now()
+        ensureSessionChecked({ maxAgeMs: 0 })
+      }
+    })
+  }
   const isAdmin = computed(() => hasPermission(permissions.value, PERMISSIONS.MANAGE_USERS))
   const authState = computed(() => {
     if (status.value === 'unknown') return AUTH_STATES.CHECKING
@@ -153,6 +198,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   function verified() {
     lastVerifiedAt.value = Date.now()
+    networkOnline.value = true // the server answered: whatever the phone said, the network works
   }
 
   // ---------- Offline (Android app) ----------
@@ -407,6 +453,8 @@ export const useAuthStore = defineStore('auth', () => {
     revalidating,
     signingOut,
     authState,
+    connection,
+    networkOnline,
     isSignedIn,
     isOffline,
     isAdmin,

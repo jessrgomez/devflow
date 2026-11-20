@@ -16,7 +16,7 @@ const roleLabel = computed(() => getRoleMeta(auth.user?.role).label.toLowerCase(
     <StateMessage
       variant="info"
       icon="shield"
-      title="You don't have access to this page"
+      title="You do not have permission to access this module."
       :description="`Your role (${roleLabel}) can't open it. If you need it, ask a workspace admin.`"
     >
       <RouterLink to="/" class="btn btn--primary btn--sm">

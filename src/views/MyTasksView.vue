@@ -15,6 +15,7 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import PageHeader from '@/components/base/PageHeader.vue'
+import OfflineDataNote from '@/components/base/OfflineDataNote.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import TeamWorkloadPanel from '@/components/dashboard/TeamWorkloadPanel.vue'
 import KanbanBoard from '@/components/tasks/KanbanBoard.vue'
@@ -31,7 +32,6 @@ import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { fetchProjectTasks } from '@/services/taskService.js'
 import { usePermissions } from '@/composables/usePermissions.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
-import { formatRelativeTime } from '@/utils/dates.js'
 import { filterTasks } from '@/utils/taskFilters.js'
 
 const workspace = useWorkspaceStore()
@@ -75,12 +75,6 @@ const board = useTaskList(
   { belongs: (task) => task.assigneeId === currentUserId.value, local },
 )
 
-// ---------- Saved on this phone (Android app) ----------
-const cachedAtText = computed(() => (local.cachedAt.value ? formatRelativeTime(local.cachedAt.value) : ''))
-const pendingText = computed(() => {
-  const count = local.pendingCount.value
-  return count === 1 ? '1 change' : `${count} changes`
-})
 
 const actions = useTaskBoardActions(board, {
   moveDenial: (task, status) => perms.moveDenial(task, status),
@@ -175,23 +169,14 @@ const defaultProjectId = computed(() => {
       </template>
     </PageHeader>
 
-    <p v-if="local.offline.value" class="local-note" role="status">
-      <AppIcon name="wifi-off" :size="14" />
-      <span>
-        Showing the tasks saved on this phone<template v-if="cachedAtText">, last updated {{ cachedAtText }}</template>.
-        They may be out of date.
-        <template v-if="local.pendingCount.value">
-          {{ pendingText }} saved here {{ local.pendingCount.value === 1 ? 'hasn’t' : 'haven’t' }} been sent to the server yet.
-        </template>
-      </span>
-    </p>
-    <p v-else-if="local.pendingCount.value" class="local-note" role="status">
-      <AppIcon name="clock" :size="14" />
-      <span>
-        {{ pendingText }} made offline {{ local.pendingCount.value === 1 ? 'hasn’t' : 'haven’t' }} been sent to the
-        server yet. Tasks marked “Pending sync” can’t be changed online until then.
-      </span>
-    </p>
+    <OfflineDataNote
+      v-if="local.enabled"
+      :offline="local.offline.value"
+      :cached-at="local.cachedAt.value"
+      :loading="isLoading"
+      :pending="local.pendingCount.value"
+      online-hint="Tasks with changes waiting can’t be changed online until they’re sent (Sync, in the top bar)."
+    />
 
     <nav v-if="leadProjects.length" class="view-tabs" aria-label="My Tasks views">
       <RouterLink
@@ -263,8 +248,8 @@ const defaultProjectId = computed(() => {
       <StateMessage
         v-if="!isLoading && board.tasks.value.length === 0 && local.offline.value && !local.cachedAt.value"
         icon="wifi-off"
-        title="No tasks saved on this phone yet"
-        description="Open My Tasks while you’re online, and your tasks are kept here for offline use."
+        title="No offline data yet"
+        description="No offline data is available for this module yet. Connect to the server to load your records."
         class="my-tasks-page__state"
       />
 
@@ -353,20 +338,6 @@ const defaultProjectId = computed(() => {
 .view-tabs__tab[aria-current='page'] {
   border-bottom-color: var(--color-primary-600);
   color: var(--color-text);
-}
-
-.local-note {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-4);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
-.local-note :deep(svg) {
-  flex-shrink: 0;
-  margin-top: 3px;
 }
 
 .workload-grid {

@@ -135,7 +135,7 @@ export function useTaskBoardActions(board, { removedMessage, moveDenial = () => 
     const created = await board.addTask(projectId, fields)
     if (created.localDraft) {
       // Not created on the server: no key yet, and nothing is claimed.
-      toast.success(`Saved “${created.title}” on this phone. ${SAVED_ON_PHONE}`)
+      toast.success(`Saved the new task on this phone. ${SAVED_ON_PHONE}`) // no record contents in notifications
       return created
     }
     const onBoard = board.tasks.value.some((task) => task.id === created.id)

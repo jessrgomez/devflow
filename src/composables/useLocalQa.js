@@ -33,7 +33,9 @@ import {
 import { isNativeApp } from '@/platform/platform.js'
 import { fetchProjectQa } from '@/services/qaService.js'
 import { useAuthStore } from '@/stores/authStore.js'
+import { ERROR_MESSAGES, localSaveMessage, logDiagnostic } from '@/utils/errorMessages.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+import { useSyncStore } from '@/stores/syncStore.js'
 
 // Loaded once, the first time it's needed (a failed load is tried again next time).
 let nativeModule = null
@@ -57,7 +59,8 @@ function invalid(errors) {
 /** An error to show: what went wrong on the phone, and that nothing was saved. */
 function notSaved(error) {
   if (error?.code === 'signed_out') return error
-  return new Error(`Couldn’t save this on your phone, so nothing changed. ${error?.message ?? ''}`.trim(), { cause: error })
+  logDiagnostic('Saving on this phone', error)
+  return new Error(localSaveMessage(error), { cause: error })
 }
 
 export function useLocalQa() {
@@ -128,7 +131,8 @@ export function useLocalQa() {
       try {
         saved = await (await loadNative()).readProjectQa(id, projectId, signedInAs(id))
       } catch (error) {
-        throw new Error(`The QA data saved on your phone couldn’t be opened. ${error?.message ?? ''}`.trim(), { cause: error })
+        logDiagnostic('Reading this phone’s saved data', error)
+        throw new Error(ERROR_MESSAGES.localLoadFailed, { cause: error })
       }
       operations.value = saved.operations
       shared.unreadable.value = false
@@ -210,6 +214,7 @@ export function useLocalQa() {
       throw notSaved(error)
     }
     operations.value = [...operations.value, ...[saved.bug, saved.result].filter(Boolean)]
+    useSyncStore().refresh() // the top bar's count and each record's badge come from the queue (Step 9)
     return { result: localResult(saved.result), bugTask: saved.bug ? draftBugTask(saved.bug) : null }
   }
 

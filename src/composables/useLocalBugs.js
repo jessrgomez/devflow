@@ -36,6 +36,8 @@ import { useAuthStore } from '@/stores/authStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { ALL_PROJECTS, toBugParams } from '@/utils/bugList.js'
 import { changedBugFields, toBugPayload, validateBugForm, validateTransitionNote } from '@/utils/bugValidation.js'
+import { ERROR_MESSAGES, localSaveMessage, logDiagnostic } from '@/utils/errorMessages.js'
+import { useSyncStore } from '@/stores/syncStore.js'
 import { restrictionsOf } from '@/utils/permissions.js'
 
 // Loaded once, the first time it's needed (a failed load is tried again next time).
@@ -68,7 +70,8 @@ const keeping = new Map()
 function notSaved(error) {
   if (error?.code === 'signed_out') return error
   if (error?.code === 'invalid_step') return new Error(error.message, { cause: error })
-  return new Error(`Couldn’t save this on your phone, so nothing changed. ${error?.message ?? ''}`.trim(), { cause: error })
+  logDiagnostic('Saving on this phone', error)
+  return new Error(localSaveMessage(error), { cause: error })
 }
 
 /** Like the API's 404, for a bug that isn't on the phone (the page shows "Bug not found"). */
@@ -260,7 +263,8 @@ export function useLocalBugs() {
       try {
         saved = await (await loadNative()).readBugs(id, ids, signedInAs(id))
       } catch (error) {
-        throw new Error(`The bugs saved on your phone couldn’t be opened. ${error?.message ?? ''}`.trim(), { cause: error })
+        logDiagnostic('Reading this phone’s saved data', error)
+        throw new Error(ERROR_MESSAGES.localLoadFailed, { cause: error })
       }
       operations.value = saved.operations
       shared.unreadable.value = false
@@ -296,7 +300,8 @@ export function useLocalBugs() {
     try {
       saved = await (await loadNative()).readBug(id, key, signedInAs(id))
     } catch (error) {
-      throw new Error(`This bug couldn’t be opened from your phone. ${error?.message ?? ''}`.trim(), { cause: error })
+      logDiagnostic('Reading this phone’s saved data', error)
+      throw new Error(ERROR_MESSAGES.localLoadFailed, { cause: error })
     }
     const { bug, operation } = saved
     const visible = bugProjectIds()
@@ -369,6 +374,7 @@ export function useLocalBugs() {
   function rememberOperation(entityId, op) {
     const others = operations.value.filter((existing) => existing.entityId !== entityId)
     operations.value = op ? [...others, op] : others
+    useSyncStore().refresh() // the top bar's count and each record's badge come from the queue (Step 9)
   }
 
   // ---------- Saving offline ----------

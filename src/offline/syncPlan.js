@@ -511,6 +511,24 @@ export function isDue(op, { now = Date.now(), manual = false, retryNow = false }
   return Boolean(op.nextAttemptAt) && Date.parse(op.nextAttemptAt) <= now
 }
 
+/**
+ * How a record's change shows on the record (Step 9 badges): 'local' (saved on this device,
+ * offline), 'pending', 'syncing', 'retrying', 'failed', 'conflict', 'access', or null (nothing to
+ * show: no change, or it was sent). `op`: the record's change in the queue, if read; `pending`: the
+ * page knows of one (shown until the queue says more).
+ */
+export function recordSyncState(op, { offline = false, pending = false } = {}) {
+  if (!op) return pending ? (offline ? 'local' : 'pending') : null
+  switch (op.status) {
+    case SYNC_STATUS.SYNCING: return 'syncing'
+    case SYNC_STATUS.CONFLICT: return 'conflict'
+    case SYNC_STATUS.BLOCKED_AUTHORIZATION: return 'access'
+    case SYNC_STATUS.FAILED_PERMANENT: return 'failed'
+    case SYNC_STATUS.FAILED_RETRYABLE: return op.nextAttemptAt ? 'retrying' : 'failed'
+    default: return offline ? 'local' : 'pending' // waiting, or waiting for another change
+  }
+}
+
 /** Whether the person has to do something about it (shown under Sync). */
 export function needsAttention(op) {
   return [

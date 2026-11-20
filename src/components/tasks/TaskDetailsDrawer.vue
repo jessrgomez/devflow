@@ -6,6 +6,7 @@
  */
 import { computed } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
+import SyncBadge from '@/components/base/SyncBadge.vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
@@ -97,9 +98,8 @@ const projectBoardLink = computed(() =>
         <span v-if="task.localDraft">
           <strong>Saved on this phone.</strong> This task hasn’t been sent to the server yet, so it has no key.
         </span>
-        <span v-else>
-          <strong>Pending sync.</strong> Changes to this task haven’t been sent to the server yet.
-        </span>
+        <span v-else>Changes to this task are saved on this device and haven’t been sent to the server yet.</span>
+        <SyncBadge :entity-id="task.id" pending />
       </p>
 
       <div class="details__status">

@@ -4,17 +4,16 @@
  * are waiting, being sent, or need attention, and opens the Sync panel. Hidden in a browser and
  * when there is nothing to say.
  */
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import { useSyncStore } from '@/stores/syncStore.js'
 import SyncPanel from './SyncPanel.vue'
 
 const sync = useSyncStore()
-const panelOpen = ref(false)
 
 const count = computed(() => sync.pendingCount)
 const STATES = {
-  offline: { label: 'Offline', icon: 'wifi-off', tone: 'amber', hint: 'You have changes saved on this device that have not been synchronized.' },
+  offline: { label: 'Saved locally', icon: 'clock', tone: 'amber', hint: 'Some changes are saved on this device and have not yet been synchronized.' },
   syncing: { label: 'Syncing…', icon: 'refresh', tone: 'blue', hint: 'DevFlow is securely sending your pending changes to the server.' },
   conflict: { label: 'Conflict', icon: 'alert', tone: 'red', hint: 'A record was modified on the server. Review the differences before continuing.' },
   access: { label: 'Authorization required', icon: 'lock', tone: 'red', hint: 'Your permissions have changed. Some offline operations cannot be synchronized.' },
@@ -34,13 +33,13 @@ const state = computed(() => STATES[sync.indicator] ?? null)
       :class="`sync-status--${state.tone}`"
       :title="state.hint"
       :aria-label="`${state.label}${count ? `, ${count} ${count === 1 ? 'change' : 'changes'} on this phone` : ''}. ${state.hint}`"
-      @click="panelOpen = true"
+      @click="sync.openPanel()"
     >
       <AppIcon :name="state.icon" :size="14" :class="{ 'sync-status__spin': sync.indicator === 'syncing' }" />
       <span class="sync-status__label">{{ state.label }}</span>
       <span v-if="count" class="sync-status__count" aria-hidden="true">{{ count }}</span>
     </button>
-    <SyncPanel :open="panelOpen" @close="panelOpen = false" />
+    <SyncPanel :open="sync.panelOpen" @close="sync.panelOpen = false" />
   </template>
 </template>
 

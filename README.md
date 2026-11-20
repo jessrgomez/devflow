@@ -235,6 +235,30 @@ say they need a connection.
     try reached the server unanswered. `Recorded-At` counts only 7 days back: a draft first sent later with a due
     date that was valid when it was made is refused ("Not accepted") and has to be discarded and made again. A
     replayed answer isn't checked against access again (it's the same person's own earlier answer).
+- **Offline indicators and messages (Step 9)**, the same in every module, all from state that already exists (no
+  second source of truth):
+  - **Connection** (`authStore.connection`, shown by `ConnectionStatus.vue` in the top bar, only when not online;
+    "Live" says online): **Offline** (no network on the phone), **Server unavailable** (a network, but no answer from
+    DevFlow's server), **Checking…**, **Sign in required**. Only no answer or a 5xx from the session check means
+    offline; 401, 403 and 409 never do. The phone losing its network while online asks the server right away (at
+    most every 10 s); the server answering means online, whatever the phone says. Tapping it offline reconnects.
+    Offline, one short line under the top bar says previously authorized offline access is in use, with Reconnect.
+  - **Each record** (`SyncBadge.vue`, from the queue by the record's id): Saved locally (offline), Pending sync,
+    Syncing, Sync failed, Conflict, Authorization blocked. Nothing once it's sent (the top bar says Synced). A badge
+    that needs the person opens the Sync panel at that change (a conflict ready to review).
+  - **Sync panel:** how many changes are in each state, the last run (complete, partly complete, server not
+    reached), and when changes last reached the server (kept on the phone, `sync_state` "changes_sent"). Long
+    queues show 50 changes, then "Show all".
+  - **Pages** (`OfflineDataNote.vue` in My Tasks, Issues & Bugs, QA Center): "Showing locally saved data from
+    <date> (<how long ago>)", "Loading saved records…", "Some changes are saved on this device and have not yet
+    been synchronized."; with nothing saved, "No offline data is available for this module yet. Connect to the
+    server to load your records."
+  - **Errors** (`src/utils/errorMessages.js`): network, server unavailable, session ended, access denied,
+    validation, conflict, phone storage. The phone database's technical text never shows ("Saved data could not be
+    loaded. Try reopening the application."); developers get the error's code and message in the console (logcat).
+  - **Notifications:** ongoing states live in the top bar and the panel; toasts only for what a run changed (sent,
+    partly sent, a new conflict, access newly blocked), never repeated for a state that stays, never with a
+    record's contents. Identical toasts refresh instead of stacking.
 - **Live updates:** the app asks for a one-time ticket (30 seconds) with its token, then opens `/api/live?ticket=...`
   (a WebSocket can't send the token). Signing the phone out closes it.
 - **Phone-specific behavior** (`src/platform/nativeApp.js`, nothing in a browser): the hardware back button

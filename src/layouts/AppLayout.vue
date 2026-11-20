@@ -83,7 +83,7 @@ const canStay = computed(() => {
 })
 watch(canStay, (allowed) => {
   if (allowed || workspace.status !== 'ready') return
-  toast.info(`Your access changed, so ${route.meta.title ?? 'this page'} is no longer available to you.`)
+  toast.info('Your access has changed. Some records or actions are no longer available.')
   // Still yours in another project: its own page opens one of those; else the dashboard.
   const module = getModule(route.meta.module)
   router.replace(auth.canOpenModule(module) && module?.path ? module.path : '/')
@@ -183,16 +183,16 @@ onBeforeUnmount(() => {
       <AppTopbar :nav-open="isNavOpen" @open-nav="openNav" />
 
       <main id="main-content" ref="mainRef" class="app-shell__main" tabindex="-1">
+        <!-- One compact line (Step 9); the top bar's indicator says offline or server unavailable. -->
         <div v-if="auth.isOffline" class="offline-banner" role="status">
-          <AppIcon name="wifi-off" :size="16" />
+          <AppIcon name="wifi-off" :size="14" />
           <p class="offline-banner__text">
-            <strong>Offline mode.</strong>
             You are using previously authorized offline access. Some information may be outdated.
             <span v-if="offlineSince" class="offline-banner__since">Last confirmed online {{ offlineSince }}.</span>
           </p>
           <button
             type="button"
-            class="btn btn--secondary btn--sm offline-banner__action"
+            class="btn btn--ghost btn--sm offline-banner__action"
             :disabled="auth.revalidating"
             @click="reconnect"
           >
@@ -250,30 +250,24 @@ onBeforeUnmount(() => {
 
 .offline-banner {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-3);
-  margin-bottom: var(--space-4);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding: 0 0 var(--space-2);
+  border-bottom: 1px solid var(--color-border);
   color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
 }
 
 .offline-banner__text {
-  flex: 1 1 16rem;
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
-}
-
-.offline-banner__text strong {
-  color: var(--color-text);
+  overflow-wrap: anywhere;
 }
 
 .offline-banner__since {
-  display: block;
-  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 
 .offline-banner__action {

@@ -24,8 +24,11 @@ import { useLiveStore } from './liveStore.js'
 import { useToastStore } from './toastStore.js'
 import { useWorkspaceStore } from './workspaceStore.js'
 
-const loadNative = () => import('@/platform/offlineSync.js')
-const loadDevice = () => import('@/platform/deviceSession.js')
+// Loaded once, only in the app (a separate chunk); concurrent callers share the one import.
+let nativeModule = null
+let deviceModule = null
+const loadNative = () => (nativeModule ??= import('@/platform/offlineSync.js'))
+const loadDevice = () => (deviceModule ??= import('@/platform/deviceSession.js'))
 
 export const useSyncStore = defineStore('sync', () => {
   const auth = useAuthStore()
@@ -45,11 +48,17 @@ export const useSyncStore = defineStore('sync', () => {
   /** The last run's outcome ({ sent, conflicts, blocked, failed, stopped }) and when it ended. */
   const lastRun = ref(null)
   const lastSyncedAt = ref(null)
+  /** When changes last reached the server (kept on the phone: survives a restart). */
+  const lastSentAt = ref(null)
   /** The queue couldn't be read. */
   const unreadable = ref(false)
+  /** The Sync panel (Step 9: a record's badge opens it at its change, `focusId`). */
+  const panelOpen = ref(false)
+  const focusId = ref(null)
 
   let running = null
   let rerun = null
+  let reads = 0 // queue reads started, so an older one finishing last never overwrites a newer one
   let started = false
   let retryTimer = null
   let runner = null
@@ -58,6 +67,27 @@ export const useSyncStore = defineStore('sync', () => {
   const attention = computed(() => operations.value.filter(needsAttention))
   const conflicts = computed(() => operations.value.filter((op) => op.status === SYNC_STATUS.CONFLICT))
   const accessBlocked = computed(() => operations.value.filter((op) => op.status === SYNC_STATUS.BLOCKED_AUTHORIZATION))
+  /** How many changes are in each state (the panel's summary). */
+  const counts = computed(() => {
+    const result = { waiting: 0, syncing: 0, retrying: 0, failed: 0, conflict: 0, access: 0 }
+    for (const op of operations.value) {
+      if (op.status === SYNC_STATUS.SYNCING) result.syncing += 1
+      else if (op.status === SYNC_STATUS.CONFLICT) result.conflict += 1
+      else if (op.status === SYNC_STATUS.BLOCKED_AUTHORIZATION) result.access += 1
+      else if (op.status === SYNC_STATUS.FAILED_PERMANENT || needsAttention(op)) result.failed += 1
+      else if (op.status === SYNC_STATUS.FAILED_RETRYABLE) result.retrying += 1
+      else result.waiting += 1
+    }
+    return result
+  })
+  /** Each record's change by its id (the records' badges look theirs up here: one source of truth). */
+  const byEntity = computed(() => new Map(operations.value.map((op) => [op.entityId, op])))
+
+  /** Opens the Sync panel, at one change if given. */
+  function openPanel(operationId = null) {
+    focusId.value = operationId
+    panelOpen.value = true
+  }
 
   /**
    * What the top bar shows: 'offline' | 'syncing' | 'conflict' | 'access' | 'failed' | 'pending' |
@@ -84,10 +114,15 @@ export const useSyncStore = defineStore('sync', () => {
       return
     }
     try {
+      const native = await loadNative()
+      // Numbered as it reaches the phone's database (reads run there in order): the last one decides.
+      const read = ++reads
       // No run going: a change left "syncing" (a run that stopped, the app closed) waits again.
-      const queue = await (await loadNative()).readSyncQueue(userId, () => auth.user?.id === userId, { resetInterrupted: !running })
+      const queue = await native.readSyncQueue(userId, () => auth.user?.id === userId, { resetInterrupted: !running })
+      if (read !== reads) return // a newer read (e.g. after another save) is on its way: it decides
       operations.value = queue.operations
       mappings.value = queue.mappings
+      lastSentAt.value = queue.lastSentAt ?? null
       unreadable.value = false
     } catch (error) {
       if (error?.code === 'signed_out') return
@@ -140,6 +175,7 @@ export const useSyncStore = defineStore('sync', () => {
         const isCurrent = () =>
           auth.isSignedIn && auth.user?.id === userId && !auth.isOffline && !auth.signingOut && device.signInGeneration() === generation
         await refresh()
+        const blockedBefore = accessBlocked.value.length
         runTotal.value = operations.value.length
         runDone.value = 0
         runner ??= (await loadNative()).createSyncRunner()
@@ -160,7 +196,7 @@ export const useSyncStore = defineStore('sync', () => {
           lastSyncedAt.value = Date.now()
           useLiveStore().resync() // every page reloads what it shows, with the server's records
         }
-        report(summary, manual)
+        report(summary, manual, { newlyBlocked: accessBlocked.value.length > blockedBefore })
         return summary
       } catch (error) {
         console.warn('Sync failed:', error?.code ?? '', error?.message ?? error)
@@ -178,7 +214,11 @@ export const useSyncStore = defineStore('sync', () => {
     return running
   }
 
-  function report(summary, manual) {
+  /**
+   * One toast per run, for what the run changed (Step 9): ongoing states are the top bar's and the
+   * panel's to show, so a run that only finds them as they were says nothing (no repeats).
+   */
+  function report(summary, manual, { newlyBlocked = false } = {}) {
     const left = pendingCount.value
     const sent = summary.sent === 1 ? '1 change was sent' : `${summary.sent} changes were sent`
     if (summary.stopped === 'offline') {
@@ -191,13 +231,11 @@ export const useSyncStore = defineStore('sync', () => {
       return
     }
     if (summary.conflicts) toast.error(SYNC_MESSAGES.conflict)
-    else if (summary.blocked && accessBlocked.value.length) {
-      toast.error('Your permissions have changed. Some offline operations cannot be synchronized.')
-    }
+    else if (newlyBlocked) toast.error('Your access has changed. Some offline operations cannot be synchronized.')
     if (summary.sent && left === 0) toast.success('All eligible pending changes have been synchronized successfully.')
-    else if (summary.sent) toast.info(`${sent}. Some still need your attention.`)
+    else if (summary.sent) toast.info(`${sent} (partly synchronized). ${left === 1 ? '1 change is' : `${left} changes are`} still on this phone.`)
     else if (manual && left === 0) toast.success('Nothing to send: everything is up to date.')
-    else if (manual && !summary.conflicts && !summary.blocked) {
+    else if (manual && !summary.conflicts && !newlyBlocked) {
       toast.info(`${left === 1 ? '1 change needs' : `${left} changes need`} your attention before it can be sent.`)
     }
   }
@@ -266,6 +304,8 @@ export const useSyncStore = defineStore('sync', () => {
           operations.value = []
           mappings.value = []
           lastSyncedAt.value = null
+          lastSentAt.value = null
+          panelOpen.value = false
           return
         }
         if (offline) {
@@ -293,7 +333,13 @@ export const useSyncStore = defineStore('sync', () => {
     runDone,
     lastRun,
     lastSyncedAt,
+    lastSentAt,
     unreadable,
+    panelOpen,
+    focusId,
+    counts,
+    byEntity,
+    openPanel,
     pendingCount,
     attention,
     conflicts,

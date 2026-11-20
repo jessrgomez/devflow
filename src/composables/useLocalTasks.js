@@ -30,8 +30,10 @@ import {
 import { isNativeApp } from '@/platform/platform.js'
 import { fetchAssignedTasks } from '@/services/taskService.js'
 import { useAuthStore } from '@/stores/authStore.js'
+import { useSyncStore } from '@/stores/syncStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { NEW_TASK_STATUSES } from '@/utils/taskWorkflow.js'
+import { ERROR_MESSAGES, localSaveMessage, logDiagnostic } from '@/utils/errorMessages.js'
 import { usePermissions } from './usePermissions.js'
 
 const loadNative = () => import('@/platform/offlineTasks.js')
@@ -44,7 +46,8 @@ const shared = { userId: null, operations: shallowRef([]), unreadable: ref(false
 /** An error to show: what went wrong on the phone, and that nothing was saved. */
 function notSaved(error) {
   if (error?.code === 'signed_out') return error
-  return new Error(`Couldn’t save this on your phone, so nothing changed. ${error?.message ?? ''}`.trim(), { cause: error })
+  logDiagnostic('Saving on this phone', error)
+  return new Error(localSaveMessage(error), { cause: error })
 }
 
 /**
@@ -124,7 +127,8 @@ export function useLocalTasks() {
       try {
         saved = await local.readAssignedTasks(userId, signedInAs(userId))
       } catch (error) {
-        throw new Error(`The tasks saved on your phone couldn’t be opened. ${error?.message ?? ''}`.trim(), { cause: error })
+        logDiagnostic('Reading this phone’s saved data', error)
+        throw new Error(ERROR_MESSAGES.localLoadFailed, { cause: error })
       }
       operations.value = saved.operations
       shared.unreadable.value = false
@@ -183,6 +187,7 @@ export function useLocalTasks() {
   function rememberOperation(entityId, op) {
     const others = operations.value.filter((existing) => existing.entityId !== entityId)
     operations.value = op ? [...others, op] : others
+    useSyncStore().refresh() // the top bar's count and each record's badge come from the queue (Step 9)
   }
 
   /** Offline: a new task saved on the phone (a draft). Resolves to the draft as the board shows it. */
