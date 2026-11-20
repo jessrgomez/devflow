@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LocalDatabaseError } from '@/offline/database.js'
 import { ApiError } from '@/services/http.js'
-import { ERROR_CATEGORIES, ERROR_MESSAGES, describeError, localSaveMessage, logDiagnostic } from './errorMessages.js'
+import {
+  ERROR_CATEGORIES,
+  ERROR_MESSAGES,
+  SIGN_IN_MESSAGES,
+  describeError,
+  localSaveMessage,
+  logDiagnostic,
+  unreachableSignInMessage,
+} from './errorMessages.js'
 
 const api = (status, extra = {}) => new ApiError(extra.message ?? 'From the server.', { status, ...extra })
 
@@ -32,6 +40,12 @@ describe('error messages (Step 9)', () => {
     expect(describeError(new TypeError('Move it one step at a time.')).message).toBe('Move it one step at a time.')
     expect(describeError(new TypeError('Cannot read properties of undefined (reading \'id\')')).message).toBe(ERROR_MESSAGES.unexpected)
     expect(localSaveMessage(new TypeError('x is not a function'))).toBe(ERROR_MESSAGES.localSaveFailed)
+  })
+
+  it('signing in with no answer: "connect" only when the phone has no network (found on the emulator, Step 10)', () => {
+    expect(unreachableSignInMessage(false)).toBe(SIGN_IN_MESSAGES.offline)
+    expect(unreachableSignInMessage(true)).toBe(SIGN_IN_MESSAGES.serverUnavailable)
+    expect(SIGN_IN_MESSAGES.serverUnavailable).not.toMatch(/connect to the internet/i)
   })
 
   it('logs only the name, code and message for developers', () => {

@@ -80,6 +80,19 @@ export function localSaveMessage(error) {
   return `Couldn’t save this on your phone, so nothing changed. ${message}`
 }
 
+export const SIGN_IN_MESSAGES = {
+  offline: 'Connect to the internet to sign in to DevFlow.',
+  serverUnavailable: 'Your device is connected, but DevFlow cannot reach the server. Try signing in again in a moment.',
+}
+
+/**
+ * Signing in got no answer (the Android app): no network on the phone, or a network but no answer
+ * from DevFlow's server. Never "connect to the internet" when the phone is connected.
+ */
+export function unreachableSignInMessage(online = networkUp()) {
+  return online ? SIGN_IN_MESSAGES.serverUnavailable : SIGN_IN_MESSAGES.offline
+}
+
 /** For developers (console, logcat): what failed, the error's code and message. Never shown, never a payload. */
 export function logDiagnostic(what, error) {
   console.warn(`${what}:`, error?.name ?? 'Error', error?.code ?? '', error?.message ?? String(error))
