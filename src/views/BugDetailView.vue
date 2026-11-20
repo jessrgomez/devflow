@@ -14,6 +14,7 @@
 import { computed, reactive, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
+import SyncBadge from '@/components/base/SyncBadge.vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import BasePanel from '@/components/base/BasePanel.vue'
@@ -336,7 +337,8 @@ const qaEvidence = computed(() =>
         <span v-if="bug.localDraft">
           <strong>Saved on this phone.</strong> This bug report hasn’t been sent to the server yet, so it has no ID.
         </span>
-        <span v-else><strong>Pending sync.</strong> Changes to this bug haven’t been sent to the server yet.</span>
+        <span v-else>Changes to this bug are saved on this device and haven’t been sent to the server yet.</span>
+        <SyncBadge :entity-id="bug.id" pending />
       </p>
       <p v-if="detailsAsOf" class="bug-page__waiting" role="note">
         <AppIcon name="clock" :size="14" />

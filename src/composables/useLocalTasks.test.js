@@ -231,7 +231,7 @@ describe('My Tasks in the app, offline', () => {
     phone.readAssignedTasks.mockRejectedValue(new Error('database locked'))
     const { board } = await myTasks()
     expect(board.status.value).toBe('error')
-    expect(board.error.value.message).toMatch(/couldn’t be opened/)
+    expect(board.error.value.message).toMatch(/Saved data could not be loaded/)
   })
 
   it('saves a new task as a draft on the phone, without a key or a server call', async () => {

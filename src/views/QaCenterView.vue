@@ -12,6 +12,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
+import OfflineDataNote from '@/components/base/OfflineDataNote.vue'
 import BasePanel from '@/components/base/BasePanel.vue'
 import PageHeader from '@/components/base/PageHeader.vue'
 import ReadOnlyNotice from '@/components/base/ReadOnlyNotice.vue'
@@ -33,7 +34,6 @@ import { canBeGivenWork } from '@/utils/permissions.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { QA_MESSAGES } from '@/offline/qaChanges.js'
-import { formatRelativeTime } from '@/utils/dates.js'
 import { computeQaSummary } from '@/utils/dashboardMetrics.js'
 import {
   buildTestCaseRows,
@@ -105,9 +105,7 @@ const qa = useProjectQa(() => project.value?.id, { local })
 
 // ---------- On this phone (Android app) ----------
 const pendingResults = computed(() => (project.value ? local.pendingCount(project.value.id) : 0))
-const pendingText = computed(() => (pendingResults.value === 1 ? '1 test result' : `${pendingResults.value} test results`))
 const cachedAt = computed(() => (project.value ? local.cachedAt(project.value.id) : null))
-const cachedAtText = computed(() => (cachedAt.value ? formatRelativeTime(cachedAt.value) : ''))
 // Offline, a failure can also name a bug report saved on the phone (e.g. a retest of its test).
 const resultTasks = computed(() => (local.offline.value ? qa.tasks.value : serverTasks.value))
 // Back online with the result form open on a test case whose results are still on the phone.
@@ -355,23 +353,15 @@ async function submitResult(payload) {
 
       <ReadOnlyNotice v-if="readOnlyReason" :message="readOnlyReason" />
 
-      <p v-if="local.offline.value" class="local-note" role="status">
-        <AppIcon name="wifi-off" :size="14" />
-        <span>
-          Offline mode: you are viewing the QA records saved on this phone<template v-if="cachedAtText">, last updated
-            {{ cachedAtText }}</template>. Some information may be outdated. {{ QA_MESSAGES.writeOffline }}
-          <template v-if="pendingResults">
-            {{ pendingText }} saved here {{ pendingResults === 1 ? 'hasn’t' : 'haven’t' }} been sent to the server yet.
-          </template>
-        </span>
-      </p>
-      <p v-else-if="pendingResults" class="local-note" role="status">
-        <AppIcon name="clock" :size="14" />
-        <span>
-          {{ pendingText }} recorded offline {{ pendingResults === 1 ? 'hasn’t' : 'haven’t' }} been sent to the server
-          yet. Those test cases take no new results until they’re sent.
-        </span>
-      </p>
+      <OfflineDataNote
+        :offline="local.offline.value"
+        :cached-at="cachedAt"
+        :loading="isLoading"
+        :pending="pendingResults"
+        online-hint="Test cases with results waiting take no new results until they’re sent (Sync, in the top bar)."
+      >
+        {{ ' ' + QA_MESSAGES.writeOffline }}
+      </OfflineDataNote>
 
       <StateMessage
         v-if="qa.status.value === 'error'"
@@ -391,8 +381,8 @@ async function submitResult(payload) {
         <StateMessage
           v-if="!isLoading && rows.length === 0 && local.offline.value && !cachedAt"
           icon="wifi-off"
-          title="No QA records saved on this phone yet"
-          description="A project's test cases and results are kept here when its QA Center is opened while online."
+          title="No offline data yet"
+          description="No offline data is available for this module yet. Connect to the server to load your records."
           class="qa-page__state"
         />
 
@@ -501,20 +491,6 @@ async function submitResult(payload) {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-bg-surface);
-}
-
-.local-note {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-4);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
-.local-note :deep(svg) {
-  flex-shrink: 0;
-  margin-top: 3px;
 }
 
 .stat-grid {

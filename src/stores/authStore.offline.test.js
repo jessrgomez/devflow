@@ -21,7 +21,7 @@ vi.mock('@/services/authService.js', async (importOriginal) => {
   return { ...actual, ...service }
 })
 
-const { AUTH_STATES, useAuthStore } = await import('./authStore.js')
+const { AUTH_STATES, CONNECTION, useAuthStore } = await import('./authStore.js')
 const { useWorkspaceStore } = await import('./workspaceStore.js')
 
 const T0 = Date.parse('2026-11-10T08:00:00Z')
@@ -352,5 +352,38 @@ describe('online, then the server stops answering (Android app)', () => {
     auth.markSessionEnded()
     expect(auth.isSignedIn).toBe(false)
     expect(service.forgetOffline).toHaveBeenCalled()
+  })
+})
+
+describe('connection status (Step 9)', () => {
+  it('tells no network from a server that does not answer, while offline', async () => {
+    const auth = await openedOffline()
+    expect(auth.connection).toBe(CONNECTION.BACKEND_UNAVAILABLE) // the phone has a network
+    listeners.offline()
+    expect(auth.connection).toBe(CONNECTION.OFFLINE)
+  })
+
+  it('is online once the server answered, and asks for sign-in when signed out', async () => {
+    service.fetchSession.mockResolvedValueOnce(online())
+    const auth = useAuthStore()
+    expect(auth.connection).toBe(CONNECTION.CHECKING)
+    await auth.ensureSessionChecked()
+    expect(auth.connection).toBe(CONNECTION.ONLINE)
+    auth.markSessionEnded()
+    expect(auth.connection).toBe(CONNECTION.AUTHENTICATION_REQUIRED)
+  })
+
+  it('asks the server right away when the network goes while online, at most every 10 seconds', async () => {
+    service.fetchSession.mockResolvedValue(online())
+    const auth = useAuthStore()
+    await auth.ensureSessionChecked()
+    expect(service.fetchSession).toHaveBeenCalledTimes(1)
+    listeners.offline()
+    expect(auth.connection).toBe(CONNECTION.CHECKING) // never "offline" before the server stops answering
+    listeners.offline() // a flapping network: no second check
+    await vi.waitFor(() => expect(service.fetchSession).toHaveBeenCalledTimes(2))
+    // The server answered: online again, not stuck on "checking".
+    await vi.waitFor(() => expect(auth.connection).toBe(CONNECTION.ONLINE))
+    expect(service.fetchSession).toHaveBeenCalledTimes(2)
   })
 })

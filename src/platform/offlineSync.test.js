@@ -142,6 +142,8 @@ describe.skipIf(!sqlite)('sync: tasks', () => {
     expect(await local.pendingOperations()).toEqual([])
     expect(await local.serverIdOf('local-aaa')).toEqual({ entity: 'task', serverId: 't-101', serverKey: 'WEB-101' })
     expect(await local.get('tasks', 't-101')).toMatchObject({ key: 'WEB-101', version: 0 })
+    // When changes last reached the server, kept on the phone (the Sync panel, after a restart too).
+    expect(await local.getSyncState('changes_sent')).toMatchObject({ syncedAt: T })
   })
 
   it('retries a create whose answer was lost with the same request, and the server keeps one task', async () => {

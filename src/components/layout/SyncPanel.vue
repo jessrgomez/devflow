@@ -6,7 +6,7 @@
  * makes, theirs and the server's side by side (nothing else of the server's record), keeping the
  * server's version or applying the local changes they choose on top of the newest version.
  */
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
 import { getBugStatusMeta, getSeverityMeta } from '@/constants/bugMeta.js'
@@ -15,6 +15,7 @@ import { conflictRows, resolvedChange, SYNC_STATUS } from '@/offline/syncPlan.js
 import { useAuthStore } from '@/stores/authStore.js'
 import { useConfirmStore } from '@/stores/confirmStore.js'
 import { useSyncStore } from '@/stores/syncStore.js'
+import { formatDateTime, formatRelativeTime } from '@/utils/dates.js'
 
 defineProps({ open: { type: Boolean, default: false } })
 const emit = defineEmits(['close'])
@@ -73,7 +74,58 @@ function shown(op, field, value) {
   return String(value)
 }
 
-const list = computed(() => sync.operations)
+// Long queues: the first ones, the rest on request (the one a badge opened always shows).
+const PAGE = 50
+const showAll = ref(false)
+const list = computed(() => {
+  if (showAll.value || sync.operations.length <= PAGE) return sync.operations
+  const first = sync.operations.slice(0, PAGE)
+  const focused = sync.operations.find((op) => op.id === sync.focusId)
+  return focused && !first.includes(focused) ? [focused, ...first] : first
+})
+
+/** The summary line: how many changes are in each state (only the states that have some). */
+const countLine = computed(() => {
+  const c = sync.counts
+  return [
+    [c.waiting, 'waiting'],
+    [c.syncing, 'sending'],
+    [c.retrying, 'will retry'],
+    [c.failed, 'failed'],
+    [c.conflict, c.conflict === 1 ? 'conflict' : 'conflicts'],
+    [c.access, 'blocked by access'],
+  ]
+    .filter(([n]) => n > 0)
+    .map(([n, label]) => `${n} ${label}`)
+    .join(' · ')
+})
+
+const lastSent = computed(() =>
+  sync.lastSentAt ? `${formatDateTime(sync.lastSentAt)} (${formatRelativeTime(sync.lastSentAt)})` : '',
+)
+
+/** The last run, in words: complete, partial, or stopped (never "all synchronized" with some left). */
+const lastRunLine = computed(() => {
+  const run = sync.lastRun
+  if (!run || sync.syncing) return ''
+  const left = sync.pendingCount
+  if (run.sent && !left) return `Last sync: complete. ${run.sent === 1 ? '1 change' : `${run.sent} changes`} sent.`
+  if (run.sent) return `Last sync: partly complete. ${run.sent} sent, ${left} still on this phone.`
+  if (run.stopped === 'offline') return 'Last sync: the server couldn’t be reached. Nothing was lost; it will be tried again.'
+  return ''
+})
+
+// Opened from a record's badge: that change, its conflict ready to review.
+watch(
+  () => [sync.panelOpen, sync.focusId],
+  async ([open, id]) => {
+    if (!open || !id) return
+    const op = sync.operations.find((item) => item.id === id)
+    if (op?.status === SYNC_STATUS.CONFLICT) review(op)
+    await nextTick()
+    document.getElementById(`sync-op-${id}`)?.scrollIntoView({ block: 'nearest' })
+  },
+)
 const reviewing = ref(null) // the operation whose conflict is open
 const keep = ref([]) // fields to apply on top of the server's version
 const busy = ref(false)
@@ -166,13 +218,20 @@ const summary = computed(() => {
         <p v-if="sync.syncing && sync.runTotal" class="sync-panel__progress">
           Sending {{ Math.min(sync.runDone, sync.runTotal) }} of {{ sync.runTotal }}…
         </p>
+        <p v-if="countLine" class="sync-panel__counts">
+          {{ sync.pendingCount === 1 ? '1 change' : `${sync.pendingCount} changes` }} on this phone: {{ countLine }}.
+        </p>
+        <p v-if="lastRunLine" class="sync-panel__meta">{{ lastRunLine }}</p>
+        <p class="sync-panel__meta">
+          Last sent to the server: {{ lastSent || 'not yet on this phone' }}.
+        </p>
         <p v-if="sync.unreadable" class="sync-panel__error">
           The changes saved on this phone couldn’t be read. Try again, or restart DevFlow.
         </p>
       </div>
 
       <ul v-if="list.length" class="sync-panel__list">
-        <li v-for="op in list" :key="op.id" class="sync-item">
+        <li v-for="op in list" :id="`sync-op-${op.id}`" :key="op.id" class="sync-item" :class="{ 'is-focused': op.id === sync.focusId }">
           <div class="sync-item__head">
             <span class="sync-item__name">{{ nameOf(op) }}</span>
             <BaseBadge :tone="stateOf(op).tone" :icon="stateOf(op).icon">{{ stateOf(op).label }}</BaseBadge>
@@ -242,6 +301,9 @@ const summary = computed(() => {
           </section>
         </li>
       </ul>
+      <button v-if="!showAll && sync.operations.length > PAGE" type="button" class="btn btn--ghost btn--sm" @click="showAll = true">
+        Show all {{ sync.operations.length }} changes
+      </button>
     </div>
 
     <template #footer>
@@ -272,6 +334,16 @@ const summary = computed(() => {
 .sync-panel__progress {
   margin-top: var(--space-1);
   font-weight: var(--weight-medium);
+}
+
+.sync-panel__counts,
+.sync-panel__meta {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.sync-item.is-focused {
+  border-color: var(--color-primary-600);
 }
 
 .sync-panel__error {

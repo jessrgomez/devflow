@@ -58,7 +58,10 @@ const DEFAULT_SERVICES = {
   recordTestResult: qaService.recordTestResult,
 }
 
-/** The run stopped before the end: 'offline' (no answer), 'session' (signed out), 'signed_out', 'local'. */
+/** sync_state entry: when changes last reached the server. */
+const LAST_SENT = 'changes_sent'
+
+/** The run stopped before the end:'offline' (no answer), 'session' (signed out), 'signed_out', 'local'. */
 class Stop extends Error {
   constructor(reason, cause) {
     super(reason)
@@ -340,6 +343,10 @@ export function createSyncRunner({ services = DEFAULT_SERVICES, withData = withL
         if (error.reason === 'local') console.warn('Sync stopped:', error.cause?.code ?? '', error.cause?.message ?? error.cause)
       }
     }
+    // When changes last reached the server (Step 9: the Sync panel, after a restart too).
+    if (summary.sent > 0) {
+      await data((local) => local.setSyncState(LAST_SENT, { syncedAt: new Date(now()).toISOString() })).catch(() => {})
+    }
     return summary
   }
 
@@ -363,7 +370,8 @@ export function readSyncQueue(userId, isCurrent, { resetInterrupted = false } = 
         if (op.entity === TEST_RESULT_ENTITY) record = await local.get('test_cases', op.payload.testCaseId)
         named.push({ ...op, record: record ? { key: record.key ?? null, title: record.title ?? null } : null })
       }
-      return { operations: named, mappings: await local.idMappings() }
+      const sent = await local.getSyncState(LAST_SENT)
+      return { operations: named, mappings: await local.idMappings(), lastSentAt: sent?.syncedAt ?? null }
     },
     isCurrent,
   )

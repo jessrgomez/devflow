@@ -126,3 +126,74 @@ describe('sync store', () => {
   })
 
 })
+
+describe('sync store: what the person sees (Step 9)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    native.run.mockReset()
+    native.readSyncQueue.mockReset()
+  })
+
+  const queue = (operations, lastSentAt = null) => ({ operations, mappings: [], lastSentAt })
+  const blocked = { id: 'op-1', entityId: 't-1', status: 'blocked_authorization', nextAttemptAt: null }
+
+  it('says access changed once, not again on every run while the change stays blocked', async () => {
+    signedIn()
+    const { useToastStore } = await import('./toastStore.js')
+    const toast = useToastStore()
+    native.run.mockResolvedValue(summary({ blocked: 1 }))
+    native.readSyncQueue
+      .mockResolvedValueOnce(queue([])) // first run: before
+      .mockResolvedValueOnce(queue([blocked])) // first run: after
+      .mockResolvedValue(queue([blocked])) // later runs: before and after, unchanged
+    const sync = useSyncStore()
+    await sync.sync()
+    const access = () => toast.toasts.filter((item) => item.message.startsWith('Your access has changed'))
+    expect(access()).toHaveLength(1)
+    toast.dismiss(access()[0].id)
+    await sync.sync()
+    expect(access()).toHaveLength(0)
+  })
+
+  it('counts the changes in each state, finds a record’s change by its id, and keeps when changes last reached the server', async () => {
+    signedIn()
+    native.readSyncQueue.mockResolvedValue(queue([
+      { id: 'op-1', entityId: 't-1', status: 'pending' },
+      { id: 'op-2', entityId: 't-2', status: 'conflict' },
+      { id: 'op-3', entityId: 't-3', status: 'failed_retryable', nextAttemptAt: '2026-11-19T10:00:00.000Z' },
+      { id: 'op-4', entityId: 't-4', status: 'failed_retryable', nextAttemptAt: null },
+      blocked,
+    ], '2026-11-19T08:00:00.000Z'))
+    const sync = useSyncStore()
+    await sync.refresh()
+    expect(sync.counts).toEqual({ waiting: 1, syncing: 0, retrying: 1, failed: 1, conflict: 1, access: 1 })
+    expect(sync.byEntity.get('t-2').id).toBe('op-2')
+    expect(sync.lastSentAt).toBe('2026-11-19T08:00:00.000Z') // read back from the phone (survives a restart)
+    sync.openPanel('op-2')
+    expect([sync.panelOpen, sync.focusId]).toEqual([true, 'op-2'])
+  })
+})
+
+describe('sync store: reading the queue', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    native.readSyncQueue.mockReset()
+  })
+
+  it('never lets an older read that finishes last overwrite a newer one', async () => {
+    signedIn()
+    native.readSyncQueue.mockResolvedValueOnce({ operations: [], mappings: [] })
+    await useSyncStore().refresh() // the module is loaded: the two reads below start in order
+    // Each read answers when told, in the order the reads reached the database.
+    const pending = []
+    native.readSyncQueue.mockImplementation(() => new Promise((resolve) => pending.push(resolve)))
+    const sync = useSyncStore()
+    const first = sync.refresh()
+    const second = sync.refresh() // e.g. right after another save
+    await vi.waitFor(() => expect(pending).toHaveLength(2))
+    pending[1]({ operations: [{ id: 'op-2', entityId: 't-2', status: 'pending' }], mappings: [] }) // the newer read answers first
+    pending[0]({ operations: [], mappings: [] }) // the older one last
+    await Promise.all([first, second])
+    expect(sync.operations.map((op) => op.id)).toEqual(['op-2'])
+  })
+})

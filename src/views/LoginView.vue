@@ -41,9 +41,9 @@ async function retry() {
 }
 
 // The Android app, server not reached: why offline access didn't open (authStore.offlineProblem).
-const OFFLINE_EXPIRED = 'Offline session expired. Reconnect to the internet and sign in again to continue.'
+const OFFLINE_EXPIRED = 'Your offline session has expired. Reconnect and sign in again.'
 const OFFLINE_HELP = {
-  none: { text: 'First sign-in requires internet. Connect to the internet to sign in to DevFlow.' },
+  none: { text: 'Connect to the internet to sign in to DevFlow.' },
   expired: { text: OFFLINE_EXPIRED },
   'no-lock': {
     text: 'To use DevFlow offline, set up a screen lock on this phone (PIN, pattern, password or fingerprint), then sign in while online.',

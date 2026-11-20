@@ -13,6 +13,7 @@
 import { computed, reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
+import OfflineDataNote from '@/components/base/OfflineDataNote.vue'
 import BasePanel from '@/components/base/BasePanel.vue'
 import PageHeader from '@/components/base/PageHeader.vue'
 import ReadOnlyNotice from '@/components/base/ReadOnlyNotice.vue'
@@ -39,7 +40,6 @@ import {
   toBugQuery,
 } from '@/utils/bugList.js'
 import { toBugPayload } from '@/utils/bugValidation.js'
-import { formatRelativeTime } from '@/utils/dates.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -118,15 +118,11 @@ const activeFilterCount = computed(() => countBugFilters(state.value))
 // Online: the bug reports saved on the phone, not sent yet (offline they are in the list itself).
 const phoneDrafts = computed(() => (local.offline.value || !scopeId.value ? [] : local.draftsIn(scopeId.value)))
 const scopeProjectIds = computed(() => (isAllProjects.value ? bugProjects.value.map((item) => item.id) : [scopeId.value]))
-// When the list shown was last kept whole: the oldest of its projects, or '' if one never was.
-const keptAtText = computed(() => {
+// When the list shown was last kept whole: the oldest of its projects, or null if one never was.
+const keptAt = computed(() => {
   const times = scopeProjectIds.value.map((id) => local.syncedAt.value[id])
-  if (!times.length || times.some((time) => !time)) return ''
-  return formatRelativeTime(times.reduce((oldest, time) => (time < oldest ? time : oldest)))
-})
-const pendingText = computed(() => {
-  const count = local.pendingCount.value
-  return count === 1 ? '1 change to bugs' : `${count} changes to bugs`
+  if (!times.length || times.some((time) => !time)) return null
+  return times.reduce((oldest, time) => (time < oldest ? time : oldest))
 })
 
 // A page that emptied (its last bugs moved out of the filter) shows the last page that still has some.
@@ -266,23 +262,14 @@ async function submitBug({ projectId, values, files }) {
 
       <ReadOnlyNotice v-if="readOnlyReason" :message="readOnlyReason" />
 
-      <p v-if="local.offline.value" class="local-note" role="status">
-        <AppIcon name="wifi-off" :size="14" />
-        <span>
-          Offline mode: you are viewing the issues and bug reports saved on this phone<template v-if="keptAtText">,
-            last updated {{ keptAtText }}</template>. They may be out of date.
-          <template v-if="local.pendingCount.value">
-            {{ pendingText }} saved here {{ local.pendingCount.value === 1 ? 'hasn’t' : 'haven’t' }} been sent to the server yet.
-          </template>
-        </span>
-      </p>
-      <p v-else-if="local.pendingCount.value" class="local-note" role="status">
-        <AppIcon name="clock" :size="14" />
-        <span>
-          {{ pendingText }} made offline {{ local.pendingCount.value === 1 ? 'hasn’t' : 'haven’t' }} been sent to the
-          server yet. Those bugs can’t be changed until they’re sent.
-        </span>
-      </p>
+      <OfflineDataNote
+        v-if="local.enabled"
+        :offline="local.offline.value"
+        :cached-at="keptAt"
+        :loading="isLoading"
+        :pending="local.pendingCount.value"
+        online-hint="Bugs with changes waiting can’t be changed until they’re sent (Sync, in the top bar)."
+      />
 
       <BasePanel v-if="phoneDrafts.length" title="Saved on this phone" flush class="issues-page__drafts">
         <BugList
@@ -309,10 +296,10 @@ async function submitBug({ projectId, values, files }) {
         </section>
 
         <StateMessage
-          v-if="!isLoading && counts?.total === 0 && local.offline.value && !keptAtText"
+          v-if="!isLoading && counts?.total === 0 && local.offline.value && !keptAt"
           icon="wifi-off"
-          title="No bugs saved on this phone yet"
-          description="Bugs are kept here when you open Issues & Bugs while online. You can still report a bug: it’s saved on this phone."
+          title="No offline data yet"
+          description="No offline data is available for this module yet. Connect to the server to load your records. You can still report a bug: it’s saved on this phone."
           class="issues-page__state"
         >
           <button v-if="canReport" type="button" class="btn btn--primary btn--sm" @click="bugForm.open = true">
@@ -428,20 +415,6 @@ async function submitBug({ projectId, values, files }) {
 
 .issues-page__drafts {
   margin-bottom: var(--space-6);
-}
-
-.local-note {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-4);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
-.local-note :deep(svg) {
-  flex-shrink: 0;
-  margin-top: 3px;
 }
 
 .issues-page__scope .form-control {

@@ -7,6 +7,7 @@
  */
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
+import SyncBadge from '@/components/base/SyncBadge.vue'
 import TaskPriority from '@/components/tasks/TaskPriority.vue'
 import { getBugStatusMeta, getSeverityMeta } from '@/constants/bugMeta.js'
 import { formatRelativeTime } from '@/utils/dates.js'
@@ -44,14 +45,7 @@ defineProps({
         <div class="bug-row__main">
           <span class="bug-row__meta">
             <span class="task-key">{{ bug.localDraft ? 'Draft' : bug.key }}</span>
-            <BaseBadge
-              v-if="bug.pendingSync"
-              tone="amber"
-              icon="clock"
-              title="Changes to this bug haven’t been sent to the server yet."
-            >
-              Pending sync
-            </BaseBadge>
+            <SyncBadge v-if="bug.pendingSync" :entity-id="bug.id" pending />
             <span v-if="showProject && projectsById[bug.projectId]" class="bug-row__project">
               {{ projectsById[bug.projectId].name }}
             </span>
