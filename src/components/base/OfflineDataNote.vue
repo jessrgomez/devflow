@@ -34,12 +34,13 @@ const PENDING = 'Some changes are saved on this device and have not yet been syn
       <template v-else-if="when">Showing locally saved data from {{ when }}.</template>
       <template v-else>Showing locally saved data.</template>
       <slot />
-      <template v-if="pending"> {{ PENDING }}</template>
+      <!-- The space as text: Vue drops a template's leading whitespace ("ago).Some" on the emulator, Step 10). -->
+      <template v-if="pending">{{ ' ' + PENDING }}</template>
     </span>
   </p>
   <p v-else-if="pending" class="offline-data-note" role="status">
     <AppIcon name="clock" :size="14" />
-    <span>{{ PENDING }}<template v-if="onlineHint"> {{ onlineHint }}</template></span>
+    <span>{{ PENDING }}<template v-if="onlineHint">{{ ' ' + onlineHint }}</template></span>
   </p>
 </template>
 

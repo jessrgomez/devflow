@@ -15,6 +15,7 @@ import { safeRedirect } from '@/router/index.js'
 import { isUnreachable } from '@/services/authService.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { validateSignIn } from '@/utils/accountValidation.js'
+import { SIGN_IN_MESSAGES, unreachableSignInMessage } from '@/utils/errorMessages.js'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -43,7 +44,7 @@ async function retry() {
 // The Android app, server not reached: why offline access didn't open (authStore.offlineProblem).
 const OFFLINE_EXPIRED = 'Your offline session has expired. Reconnect and sign in again.'
 const OFFLINE_HELP = {
-  none: { text: 'Connect to the internet to sign in to DevFlow.' },
+  none: { text: SIGN_IN_MESSAGES.offline },
   expired: { text: OFFLINE_EXPIRED },
   'no-lock': {
     text: 'To use DevFlow offline, set up a screen lock on this phone (PIN, pattern, password or fingerprint), then sign in while online.',
@@ -67,7 +68,11 @@ onBeforeUnmount(() => {
 })
 const offlineHelp = computed(() => {
   if (!isNativeApp() || route.query.reason === 'offline-expired') return null
-  if (canRetry.value) return OFFLINE_HELP[auth.offlineProblem] ?? null
+  if (canRetry.value) {
+    // No offline access here: no network, or a network but the server doesn't answer.
+    if (auth.offlineProblem === 'none') return { text: unreachableSignInMessage(!networkDown.value) }
+    return OFFLINE_HELP[auth.offlineProblem] ?? null
+  }
   return networkDown.value ? OFFLINE_HELP.none : null
 })
 const unlocking = ref(false)
@@ -148,7 +153,7 @@ async function handleSubmit({ discardOthersChanges = false } = {}) {
       await focusFirstError()
     } else {
       // The app with no sign-in it could open offline: say why signing in needs the server.
-      formError.value = isNativeApp() && isUnreachable(err) ? OFFLINE_HELP.none.text : err.message
+      formError.value = isNativeApp() && isUnreachable(err) ? unreachableSignInMessage(!networkDown.value) : err.message
       await nextTick()
       document.getElementById('login-password')?.focus()
     }
