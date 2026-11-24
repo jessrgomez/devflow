@@ -20,13 +20,14 @@
  * only window would replace DevFlow and leave no way back, so their links show a message instead.
  */
 import { useToastStore } from '@/stores/toastStore.js'
-import { apiBaseUrl, isNativeApp } from './platform.js'
+import { apiBaseUrl, isAndroidShell, isNativeApp } from './platform.js'
 
 export const FILES_UNAVAILABLE_MESSAGE =
   'Files can’t be opened in the Android app yet. To view this one, open DevFlow in a browser.'
 
 export async function setUpNativeApp(router) {
-  if (!isNativeApp()) return
+  // The DevFlow Demo APK gets the back button and the file-link message, not the phone database.
+  if (!isAndroidShell()) return
 
   const toast = useToastStore()
   document.addEventListener(
@@ -40,9 +41,11 @@ export async function setUpNativeApp(router) {
     true,
   )
 
-  import('@/offline/localDatabase.js')
-    .then(({ localDatabase }) => localDatabase.init())
-    .catch((error) => console.warn('Local database unavailable:', error?.code ?? '', error?.message ?? error))
+  if (isNativeApp()) {
+    import('@/offline/localDatabase.js')
+      .then(({ localDatabase }) => localDatabase.init())
+      .catch((error) => console.warn('Local database unavailable:', error?.code ?? '', error?.message ?? error))
+  }
 
   // Loaded only in the app (a separate chunk the browser never downloads).
   const { App } = await import('@capacitor/app')

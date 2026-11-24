@@ -22,9 +22,32 @@ const apiProxy = {
 // computer as the Android emulator sees it. Other builds: '' (the browser calls /api on its origin).
 const EMULATOR_API_URL = 'http://10.0.2.2:8080'
 
-export default defineConfig(({ mode }) => ({
-  plugins: [vue()],
+// The DevFlow Demo (`vite build --mode demo`, run by `npm run android:demo`; `vite --mode demo` to try
+// it in a browser): mock data on the device, no server (src/demo/). Every other build gets '' and
+// leaves the demo code out.
+const DEMO_MODE = 'demo'
+const DEMO_STUB = '\0devflow-demo-stub'
+
+/**
+ * Builds other than the demo: the demo's lazily loaded files (its server and components, behind
+ * IS_DEMO, which is false there) resolve to an empty module, so not even an unused copy of them, or of
+ * the mock data, ends up in the output.
+ */
+function leaveOutDemo() {
+  return {
+    name: 'devflow-leave-out-demo',
+    enforce: 'pre',
+    // `@/...` arrives here already resolved by the alias: match the file's path.
+    resolveId: (source) =>
+      /(^@|[\\/]src)[\\/](demo[\\/]mockServer\.js$|components[\\/]demo[\\/])/.test(source) ? DEMO_STUB : null,
+    load: (id) => (id === DEMO_STUB ? 'export default null\nexport const handleDemoRequest = null\n' : null),
+  }
+}
+
+export default defineConfig(({ mode, command }) => ({
+  plugins: [vue(), command === 'build' && mode !== DEMO_MODE && leaveOutDemo()],
   define: {
+    'import.meta.env.VITE_APP_MODE': JSON.stringify(mode === DEMO_MODE ? DEMO_MODE : ''),
     'import.meta.env.VITE_ANDROID_API_URL': JSON.stringify(
       mode === 'android'
         ? checkServerUrl('DEVFLOW_ANDROID_API_URL', process.env.DEVFLOW_ANDROID_API_URL || EMULATOR_API_URL)
@@ -32,7 +55,7 @@ export default defineConfig(({ mode }) => ({
     ),
   },
   build: {
-    outDir: mode === 'android' ? 'dist-android' : 'dist',
+    outDir: { android: 'dist-android', [DEMO_MODE]: 'dist-demo' }[mode] ?? 'dist',
   },
   resolve: {
     alias: {

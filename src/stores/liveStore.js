@@ -7,6 +7,7 @@
  */
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { IS_DEMO } from '@/demo/demoMode.js'
 import { createLiveConnection } from '@/services/liveService.js'
 import { useAuthStore } from './authStore.js'
 
@@ -48,7 +49,8 @@ export const useLiveStore = defineStore('live', () => {
   }
 
   function start() {
-    if (connection) return
+    // DevFlow Demo: no server to listen to, so no connection (and no "Live" in the top bar).
+    if (IS_DEMO || connection) return
     connection = createLiveConnection({
       onEvent: dispatch,
       onStatus: (value) => {

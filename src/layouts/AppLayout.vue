@@ -4,7 +4,7 @@
  * Owns the mobile navigation drawer, loads the shared workspace data and keeps
  * the live-updates connection open while a signed-in page is shown.
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppTopbar from '@/components/layout/AppTopbar.vue'
@@ -13,6 +13,7 @@ import StateMessage from '@/components/base/StateMessage.vue'
 import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import ToastRegion from '@/components/base/ToastRegion.vue'
 import { getModule } from '@/constants/modules.js'
+import { IS_DEMO } from '@/demo/demoMode.js'
 import { MEDIA_QUERIES, useMediaQuery } from '@/composables/useMediaQuery.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useLiveStore } from '@/stores/liveStore.js'
@@ -22,6 +23,9 @@ import { useToastStore } from '@/stores/toastStore.js'
 import { draftKey } from '@/offline/taskChanges.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { projectKeyOf } from '@/utils/routeProject.js'
+
+// DevFlow Demo build only: the line saying changes stay in the demo. Not in any other build.
+const DemoBanner = IS_DEMO ? defineAsyncComponent(() => import('@/components/demo/DemoBanner.vue')) : null
 
 const workspace = useWorkspaceStore()
 const auth = useAuthStore()
@@ -183,6 +187,7 @@ onBeforeUnmount(() => {
       <AppTopbar :nav-open="isNavOpen" @open-nav="openNav" />
 
       <main id="main-content" ref="mainRef" class="app-shell__main" tabindex="-1">
+        <component :is="DemoBanner" v-if="DemoBanner" />
         <!-- One compact line (Step 9); the top bar's indicator says offline or server unavailable. -->
         <div v-if="auth.isOffline" class="offline-banner" role="status">
           <AppIcon name="wifi-off" :size="14" />

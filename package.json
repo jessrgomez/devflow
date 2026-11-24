@@ -17,7 +17,9 @@
     "dev:android": "vite --host 127.0.0.1",
     "dev:android:lan": "vite --host",
     "android:sync": "vite build --mode android && cap sync android",
-    "android:open": "cap open android"
+    "android:open": "cap open android",
+    "android:demo": "node scripts/build-demo-apk.mjs",
+    "dev:demo": "vite --mode demo"
   },
   "dependencies": {
     "@aparajita/capacitor-biometric-auth": "10.0.0",
