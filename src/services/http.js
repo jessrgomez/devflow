@@ -16,6 +16,8 @@
  * the request sent again. Browsers never use this.
  */
 
+import { IS_DEMO } from '@/demo/demoMode.js'
+
 const CSRF_COOKIE = 'XSRF-TOKEN'
 const CSRF_HEADER = 'X-XSRF-TOKEN'
 export const UNREACHABLE_MESSAGE =
@@ -138,6 +140,9 @@ async function readJson(response) {
  *   page, a cut-off answer) is an ApiError with status 0 and code 'malformed_response', not a success.
  */
 export async function apiRequest(method, path, options = {}) {
+  // DevFlow Demo build: the demo answers on the phone, nothing is sent (src/demo/). IS_DEMO is the
+  // constant false in every other build, so this line and the demo code aren't in them.
+  if (IS_DEMO) return demoRequest(method, path, options)
   const { body, quietUnauthorized = false, simulatable = false, timeoutMs = 0, requireJson = false } = options
   const signal = options.signal ?? (timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined)
   const simulated = simulatedFailure(method, path, simulatable)
@@ -205,6 +210,18 @@ export async function apiRequest(method, path, options = {}) {
   if (response.status === 401 && !quietUnauthorized && !notCurrent()) unauthorizedHandler?.(error)
   if (response.status === 403) forbiddenHandler?.(error)
   throw error
+}
+
+/** The demo's answer, with the same 401 and 403 handling as a real one. */
+async function demoRequest(method, path, options) {
+  const { handleDemoRequest } = await import('@/demo/mockServer.js')
+  try {
+    return await handleDemoRequest(method, path, options)
+  } catch (error) {
+    if (error?.name === 'ApiError' && error.status === 401 && !options.quietUnauthorized) unauthorizedHandler?.(error)
+    if (error?.name === 'ApiError' && error.status === 403) forbiddenHandler?.(error)
+    throw error
+  }
 }
 
 export const api = {

@@ -7,7 +7,7 @@
  *   Workspace  admins (settings.manage_system): name, session timeout and the security overview
  * The section is in the URL (?section=), so it can be linked; one you can't open shows Profile.
  */
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
@@ -17,6 +17,7 @@ import PageHeader from '@/components/base/PageHeader.vue'
 import ChangePasswordDialog from '@/components/layout/ChangePasswordDialog.vue'
 import { usePermissions } from '@/composables/usePermissions.js'
 import { PERMISSIONS, PROJECT_PERMISSIONS, getRoleMeta } from '@/constants/roles.js'
+import { IS_DEMO } from '@/demo/demoMode.js'
 import { isNativeApp } from '@/platform/platform.js'
 import * as authService from '@/services/authService.js'
 import * as settingsService from '@/services/settingsService.js'
@@ -36,6 +37,9 @@ const manageableProjects = computed(() =>
 )
 const canManageSystem = computed(() => perms.can(PERMISSIONS.MANAGE_SYSTEM_SETTINGS))
 
+// DevFlow Demo build only: switch role, preview states, reset the demo data. Not in any other build.
+const DemoPanel = IS_DEMO ? defineAsyncComponent(() => import('@/components/demo/DemoPanel.vue')) : null
+
 const sections = computed(() =>
   [
     { key: 'profile', label: 'Profile', icon: 'users' },
@@ -43,6 +47,7 @@ const sections = computed(() =>
     { key: 'security', label: 'Password & security', icon: 'shield' },
     manageableProjects.value.length > 0 && { key: 'projects', label: 'Projects', icon: 'folder' },
     canManageSystem.value && { key: 'workspace', label: 'Workspace', icon: 'settings' },
+    DemoPanel && { key: 'demo', label: 'Demo', icon: 'play' },
   ].filter(Boolean),
 )
 const section = computed(() => sections.value.find((item) => item.key === route.query.section)?.key ?? 'profile')
@@ -562,6 +567,8 @@ watch(
             </p>
           </BasePanel>
         </template>
+
+        <component :is="DemoPanel" v-if="DemoPanel && section === 'demo'" />
       </div>
     </div>
 

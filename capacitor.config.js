@@ -17,6 +17,9 @@
  *                            server, `npm run dev:android`: http://10.0.2.2:5173 from the emulator),
  *                            so changes show up without rebuilding the app. It passes /api on to the
  *                            API like it does for the browser. Unset: the built-in pages.
+ *   DEVFLOW_DEMO=1           The DevFlow Demo APK (`npm run android:demo`, scripts/build-demo-apk.mjs):
+ *                            the demo build of the pages (dist-demo, mock data, no server). Unset:
+ *                            the real app.
  *
  * ES module (package.json "type": "module") exported as module.exports, which the Capacitor CLI
  * loads with require(): this needs Node 22.12 or later (Capacitor 8 needs Node 22 anyway).
@@ -27,12 +30,14 @@ const EMULATOR_API_URL = 'http://10.0.2.2:8080'
 
 const apiUrl = checkServerUrl('DEVFLOW_ANDROID_API_URL', process.env.DEVFLOW_ANDROID_API_URL || EMULATOR_API_URL)
 const devServerUrl = process.env.DEVFLOW_APP_URL ? checkServerUrl('DEVFLOW_APP_URL', process.env.DEVFLOW_APP_URL) : null
+const demo = process.env.DEVFLOW_DEMO === '1'
 
 const config = {
   appId: 'com.jessrgomez.devflow',
   appName: 'DevFlow',
-  // The Android build of the pages (`vite build --mode android`).
-  webDir: 'dist-android',
+  // The Android build of the pages (`vite build --mode android`), or the demo's (`--mode demo`).
+  // The Demo APK's own package name and label come from Gradle (-PdevflowDemo, android/app/build.gradle).
+  webDir: demo ? 'dist-demo' : 'dist-android',
   ...(devServerUrl && {
     server: {
       url: devServerUrl,
@@ -45,7 +50,7 @@ const config = {
     // The built-in pages are https://localhost. A development API on plain http is then "mixed
     // content", which the WebView blocks unless allowed. Only for such an address: an https API
     // never needs it, and release builds refuse plain http anyway.
-    allowMixedContent: !devServerUrl && apiUrl.startsWith('http:'),
+    allowMixedContent: !demo && !devServerUrl && apiUrl.startsWith('http:'),
   },
   // No Capacitor logs, debug builds included: they would print every plugin call's data to the
   // device log, local database values, tokens and the database passphrase among them.

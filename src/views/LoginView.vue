@@ -4,12 +4,13 @@
  * over the same origin and never stored by the app; the API answers with a
  * session cookie the app can't read.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import FormField from '@/components/base/FormField.vue'
 import { getRoleMeta } from '@/constants/roles.js'
+import { IS_DEMO } from '@/demo/demoMode.js'
 import { isNativeApp } from '@/platform/platform.js'
 import { safeRedirect } from '@/router/index.js'
 import { isUnreachable } from '@/services/authService.js'
@@ -113,6 +114,13 @@ function fillDemoAccount(account) {
   form.password = DEMO_PASSWORD
   errors.value = {}
   formError.value = ''
+}
+
+// DevFlow Demo build only (src/demo/): its sign-in hint and "Enter Demo". Not in any other build.
+const DemoSignIn = IS_DEMO ? defineAsyncComponent(() => import('@/components/demo/DemoSignIn.vue')) : null
+function enterDemo(credentials) {
+  Object.assign(form, credentials)
+  handleSubmit()
 }
 
 async function focusFirstError() {
@@ -304,6 +312,8 @@ async function handleSubmit({ discardOthersChanges = false } = {}) {
         </form>
 
         <p class="login-card__help">Forgot your password? Ask a workspace admin to reset it.</p>
+
+        <component :is="DemoSignIn" v-if="DemoSignIn" :disabled="submitting" @enter="enterDemo" />
 
         <section v-if="showDemoAccounts" class="demo-accounts" aria-labelledby="demo-accounts-title">
           <h2 id="demo-accounts-title" class="demo-accounts__title">

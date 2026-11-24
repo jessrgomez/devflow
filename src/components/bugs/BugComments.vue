@@ -97,6 +97,8 @@ async function send(body) {
 <style scoped>
 .comments {
   display: grid;
+  /* One column no wider than the panel: an auto column grew to the messages' width at 320 px. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
 
