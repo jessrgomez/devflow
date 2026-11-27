@@ -100,6 +100,24 @@ describe('Android app sign-in (device tokens)', () => {
     expect(stored()).toEqual({ server: API, refreshToken: 'dfr_before' })
   })
 
+  it('the wrong environment’s server gets no refresh token either: the phone stays signed in, as if offline', async () => {
+    storage.items.set('signIn', JSON.stringify({ server: API, refreshToken: 'dfr_before' }))
+    const checked = createDeviceSession({
+      baseUrl: API,
+      storage: async () => storage,
+      fetch: (...args) => fetchMock(...args),
+      verifyServer: async () => {
+        throw new ApiError('This is the DevFlow UAT app…', { status: 421, code: 'environment_mismatch' })
+      },
+    })
+    const renewing = await checked.renew().catch((e) => e)
+    expect([renewing.status, renewing.code]).toEqual([0, 'environment_mismatch'])
+    const session = await checked.fetchSession().catch((e) => e)
+    expect([session.status, session.code]).toEqual([0, 'environment_mismatch'])
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(stored()).toEqual({ server: API, refreshToken: 'dfr_before' })
+  })
+
   it('sends the access token with every request, to the API\'s address, without cookies or CSRF', async () => {
     serve({
       'POST /auth/device/login': () => json(200, { ...tokens(), session: SESSION }),

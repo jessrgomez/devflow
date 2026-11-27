@@ -72,6 +72,27 @@ android {
     }
 }
 
+// The pages in the project must be this build's: vite.config.js writes devflow-build.json with their
+// environment ("local" for npm run android:sync). A DEVFLOW_ENV left set in a shell, or a DEV/UAT build
+// stopped half-way, would otherwise put UAT pages into "DevFlow" or the other way round. The demo's
+// pages have no such file; the demo build isn't checked here (scripts/build-demo-apk.mjs is unchanged).
+def devflowPagesInfo = file('src/main/assets/public/devflow-build.json')
+def devflowExpectedPages = devflowEnv ?: 'local'
+def checkDevflowPages = tasks.register('checkDevflowPages') {
+    onlyIf { !devflowDemo }
+    doLast {
+        def again = devflowExpectedPages == 'local' ? 'npm run android:sync' : "npm run android:${devflowExpectedPages}"
+        if (!devflowPagesInfo.exists()) {
+            throw new GradleException("The Android project has no DevFlow pages for this build (demo pages, or none). Run ${again}.")
+        }
+        def packaged = new groovy.json.JsonSlurper().parse(devflowPagesInfo).environment
+        if (packaged != devflowExpectedPages) {
+            throw new GradleException("The Android project has the '${packaged}' pages, but this build is '${devflowExpectedPages}'. Run ${again}.")
+        }
+    }
+}
+tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn checkDevflowPages }
+
 repositories {
     flatDir{
         dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'

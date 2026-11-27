@@ -21,7 +21,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync,
+  closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
@@ -140,6 +140,16 @@ try {
   const infoEntry = entries.get('assets/public/devflow-build.json')
   const packaged = infoEntry ? JSON.parse(infoEntry().toString('utf8')) : null
   const secrets = localSecrets()
+  // UAT: HTTPS only, plus plain http to its one host if it is http (android/app/build.gradle).
+  let network = 'not checked (DEV keeps the debug rules)'
+  let networkOk = true
+  if (environment === 'uat') {
+    const tree = execFileSync(aapt, ['dump', 'xmltree', built, 'res/xml/network_security_config.xml'], { encoding: 'utf8' })
+    const base = /E: base-config[\s\S]*?cleartextTrafficPermitted=\(type 0x12\)(0x[0-9a-f]+)/.exec(tree)?.[1]
+    const domains = (tree.match(/E: domain-config/g) ?? []).length
+    networkOk = base === '0x0' && domains === (api.protocol === 'http:' ? 1 : 0)
+    network = `base cleartext ${base === '0x0' ? 'off' : (base ?? 'missing')}, ${domains} plain-http host(s)`
+  }
   const leaked = [...entries].filter(([name]) => name.startsWith('assets/')).some(([, read]) => {
     const text = read().toString('latin1')
     return secrets.some((secret) => text.includes(secret))
@@ -152,6 +162,7 @@ try {
     ['packaged environment', packaged?.environment === environment, packaged?.environment ?? 'missing'],
     ['packaged server', packaged?.apiUrl === settings.apiUrl, packaged?.apiUrl ?? 'missing'],
     ['packaged commit', packaged?.commit === commit, packaged?.commit ?? 'missing'],
+    ['network rules', networkOk, network],
     ['no local backend passwords in the app', !leaked, leaked ? 'FOUND' : `none of ${secrets.length} found`],
   ]
   console.log('\nChecks:')
@@ -160,7 +171,8 @@ try {
 
   // ---------- 5. Keep it ----------
   mkdirSync(targetDir, { recursive: true })
-  copyFileSync(built, target)
+  // COPYFILE_EXCL / 'wx': never over a file, even one that appeared during the build.
+  copyFileSync(built, target, constants.COPYFILE_EXCL)
   unlinkSync(built)
   const sha256 = createHash('sha256').update(readFileSync(target)).digest('hex')
   report = {
@@ -174,7 +186,7 @@ try {
     builtAt: new Date().toISOString(),
     buildType: 'debug (debug-signed, not for release)',
   }
-  writeFileSync(`${target}.json`, `${JSON.stringify(report, null, 2)}\n`)
+  writeFileSync(`${target}.json`, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' })
 } catch (error) {
   console.error(`\nbuild-android-apk: ${error.message}`)
   process.exitCode = 1

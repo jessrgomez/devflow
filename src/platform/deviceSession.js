@@ -17,7 +17,7 @@ import { ApiError, UNREACHABLE_MESSAGE, api, useTokenAuth } from '@/services/htt
 import { useLiveAddress } from '@/services/liveService.js'
 import { apiBaseUrl } from './platform.js'
 import { loadSecureStorage } from './secureStorage.js'
-import { createServerCheck } from './serverIdentity.js'
+import { ENVIRONMENT_MISMATCH, createServerCheck } from './serverIdentity.js'
 
 const SIGN_IN_KEY = 'signIn'
 /** Renew a little before the access token runs out, not with the request that finds out. */
@@ -43,7 +43,8 @@ export function deviceName(userAgent) {
  * @param {() => number} [options.now]
  * @param {string} [options.userAgent]
  * @param {() => Promise<void>} [options.verifyServer]  Rejects when the server isn't this build's
- *   environment (serverIdentity.js); asked before every sign-in. Default: no check.
+ *   environment (serverIdentity.js); asked before anything with a password or token is sent: sign-in,
+ *   renewing, the session check. Default: no check.
  */
 export function createDeviceSession({
   baseUrl,
@@ -58,6 +59,19 @@ export function createDeviceSession({
   // Bumped by signing in and out: a renewal that started before then drops its answer instead of
   // writing an old sign-in back over the new one.
   let generation = 0
+
+  /**
+   * Before a token goes out (renewing, the session check): the wrong environment's server is treated
+   * like no server, so the phone keeps its sign-in and offline access, and nothing is sent to it.
+   */
+  async function verifyServerForTokens() {
+    try {
+      await verifyServer()
+    } catch (error) {
+      if (error?.code === ENVIRONMENT_MISMATCH) throw new ApiError(error.message, { status: 0, code: ENVIRONMENT_MISMATCH })
+      throw error
+    }
+  }
 
   /**
    * The stored sign-in for this server, or null. A damaged or foreign entry, or one the Keystore
@@ -115,6 +129,7 @@ export function createDeviceSession({
         if (started === generation) access = null
         return false
       }
+      await verifyServerForTokens()
       let response
       try {
         response = await fetch(`${baseUrl}/api/auth/device/refresh`, {
@@ -162,6 +177,7 @@ export function createDeviceSession({
   /** Same shape as GET /api/auth/session. Signed out without asking the server when nothing is kept. */
   async function fetchSession() {
     if (!(await hasSignIn())) return SIGNED_OUT
+    await verifyServerForTokens()
     try {
       return await api.get('/auth/session', { quietUnauthorized: true, signal: timeout() })
     } catch (error) {

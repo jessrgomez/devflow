@@ -70,6 +70,24 @@ describe('server check (DEV and UAT apps)', () => {
     expect(await createServerCheck({ baseUrl: API, expected: 'dev', fetch })().catch((e) => e.code)).toBe(ENVIRONMENT_MISMATCH)
   })
 
+  it('keeps a confirmed answer for a minute, never a refusal', async () => {
+    let clock = 0
+    let environment = 'uat'
+    const fetch = vi.fn(async () => answer(200, { environment }))
+    const verify = createServerCheck({ baseUrl: API, expected: 'uat', fetch, now: () => clock })
+    await verify()
+    clock = 59_000
+    await verify()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    clock = 61_000
+    environment = 'dev'
+    await expect(verify()).rejects.toMatchObject({ code: ENVIRONMENT_MISMATCH })
+    environment = 'uat'
+    clock = 62_000
+    await verify()
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
   it('builds without an environment don’t ask', async () => {
     const fetch = vi.fn()
     await createServerCheck({ baseUrl: API, expected: '', fetch })()

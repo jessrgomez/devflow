@@ -37,7 +37,7 @@ for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
   if (!text || text.startsWith('#')) continue
   const at = text.indexOf('=')
   if (at < 1) fail(`${file}: not KEY=VALUE: ${text.slice(0, 40)}`)
-  settings[text.slice(0, at).trim()] = text.slice(at + 1).trim()
+  settings[text.slice(0, at).trim()] = text.slice(at + 1).trim().replace(/^(["'])(.*)\1$/, '$2')
 }
 
 const profiles = (settings.SPRING_PROFILES_ACTIVE ?? '').split(',').map((p) => p.trim())
@@ -50,7 +50,10 @@ const target = join(root, 'backend', 'target')
 const jar = existsSync(target) && readdirSync(target).find((f) => /^devflow-backend-.*\.jar$/.test(f))
 if (!jar) fail('no backend jar yet: cd backend && mvnw package -DskipTests')
 
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(DEVFLOW|SPRING)_/i.test(key)))
+// Also the JVM's own option variables: a -Dspring... in them would outrank the file.
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => !/^(DEVFLOW_|SPRING_|JAVA_TOOL_OPTIONS$|_JAVA_OPTIONS$|JDK_JAVA_OPTIONS$)/i.test(key)),
+)
 Object.assign(env, settings)
 
 console.log(`DevFlow ${environment.toUpperCase()} backend: profiles ${settings.SPRING_PROFILES_ACTIVE}, ` +

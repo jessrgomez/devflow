@@ -162,6 +162,9 @@ export const useSyncStore = defineStore('sync', () => {
       try {
         // Online and still signed in? Then what the server says now about access: the workspace is
         // waited for (at start-up it's still loading), and a run never decides on one not loaded.
+        // The server first (DEV/UAT apps): no token goes to another environment's server.
+        const device = (await loadDevice()).deviceSession
+        await device.verifyServer()
         await auth.ensureSessionChecked({ maxAgeMs: manual ? 0 : 30_000 })
         if (!canRun()) return null
         await workspace.ensureLoaded().catch(() => {})
@@ -172,9 +175,6 @@ export const useSyncStore = defineStore('sync', () => {
           if (manual) toast.error('DevFlow couldn’t load your projects and permissions, so nothing was sent. Try again.')
           return null
         }
-        const device = (await loadDevice()).deviceSession
-        await device.verifyServer()
-        if (!canRun()) return null
         const generation = device.signInGeneration()
         const isCurrent = () =>
           auth.isSignedIn && auth.user?.id === userId && !auth.isOffline && !auth.signingOut && device.signInGeneration() === generation
