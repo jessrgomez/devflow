@@ -27,14 +27,16 @@ You need a JDK 21 (for example Eclipse Temurin) and a MySQL server.
    GRANT ALL ON devflow.* TO 'devflow'@'localhost';
    ```
 
-2. Start the API from this folder:
+2. Start the API from this folder, naming the environment (there is no default):
 
    ```bash
-   ./mvnw spring-boot:run        # Windows: mvnw.cmd spring-boot:run
+   SPRING_PROFILES_ACTIVE=dev,demo ./mvnw spring-boot:run
+   # Windows PowerShell: $env:SPRING_PROFILES_ACTIVE='dev,demo'; .\mvnw.cmd spring-boot:run
    ```
 
    It listens on http://localhost:8080. On the first start Flyway creates the tables and loads the demo
-   data. Everything under /api except the session check, the health check and the integrations needs a
+   data. For the separate DEV and UAT databases and accounts, and `npm run backend:dev` / `backend:uat`,
+   see [docs/environments/](../docs/environments/environment-architecture.md). Everything under /api except the session check, the health check and the integrations needs a
    signed-in session: use the app's sign-in page (demo accounts below), or see "Signing in" under API.
 
 3. Build a runnable jar instead: `./mvnw package`, then `java -jar target/devflow-backend-0.1.0.jar`.
@@ -49,7 +51,10 @@ Set these environment variables to change the defaults:
 | `DEVFLOW_DB_PORT`         | `3306`                  | MySQL port                                        |
 | `DEVFLOW_DB_NAME`         | `devflow`               | Database                                          |
 | `DEVFLOW_DB_USER`         | `devflow`               | Database user                                     |
-| `DEVFLOW_DB_PASSWORD`     | `devflow`               | Database password (set your own anywhere but your computer) |
+| `DEVFLOW_DB_PASSWORD`     | `devflow`               | Database password. `uat` and `prod` require their own (no default) |
+| `SPRING_PROFILES_ACTIVE`  | (none: required)        | `dev` (add `demo` for the sample data), `uat` or `prod`; checked at start-up (`EnvironmentGuard`) |
+| `SPRING_FLYWAY_USER` / `SPRING_FLYWAY_PASSWORD` | the app's account | A separate account for schema migrations, so the app's own can only read and write rows |
+| `DEVFLOW_DB_MIGRATE`      | `false`                 | `prod` only: run migrations on this start (other profiles always migrate) |
 | `DEVFLOW_PORT`            | `8080`                  | HTTP port                                         |
 | `DEVFLOW_ADDRESS`         | `127.0.0.1`             | Address to listen on (this computer only, see below) |
 | `DEVFLOW_CORS_ORIGINS`    | `http://localhost:5173` | Browser origins allowed to call the API directly, with cookies (comma-separated) |
@@ -204,10 +209,10 @@ changes, and running it again changes nothing. It lists every project and its gr
 
 ### Demo data and an empty database
 
-The `demo` profile is on by default and loads the same people, projects, tasks, test runs, chat and
-notifications as the frontend's mock data. Its times are relative to when the migration runs, so a new
-database looks current. For an empty database, start with another profile:
-`./mvnw spring-boot:run -Dspring-boot.run.profiles=prod` (or `--spring.profiles.active=prod` for the jar).
+The `demo` profile (with `dev`: `SPRING_PROFILES_ACTIVE=dev,demo`) loads the same people, projects,
+tasks, test runs, chat and notifications as the frontend's mock data. Its times are relative to when the
+migration runs, so a new database looks current. For an empty database, use `dev` alone. `demo` is
+refused with `uat` and `prod`: its accounts' password is public.
 Choose before the first start: Flyway won't add the demo data to a database that already has newer migrations.
 
 To start over with fresh demo data, drop and recreate the database, then start the API.
