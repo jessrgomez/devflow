@@ -14,6 +14,7 @@ import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BasePanel from '@/components/base/BasePanel.vue'
 import FormField from '@/components/base/FormField.vue'
 import PageHeader from '@/components/base/PageHeader.vue'
+import AppBuildInfo from '@/components/layout/AppBuildInfo.vue'
 import ChangePasswordDialog from '@/components/layout/ChangePasswordDialog.vue'
 import { usePermissions } from '@/composables/usePermissions.js'
 import { PERMISSIONS, PROJECT_PERMISSIONS, getRoleMeta } from '@/constants/roles.js'
@@ -569,6 +570,7 @@ watch(
         </template>
 
         <component :is="DemoPanel" v-if="DemoPanel && section === 'demo'" />
+        <AppBuildInfo v-if="section === 'profile'" />
       </div>
     </div>
 

@@ -1,0 +1,78 @@
+import { describe, expect, it, vi } from 'vitest'
+import { environmentInfo } from '@/config/environment.js'
+import { ApiError } from '@/services/http.js'
+import { ENVIRONMENT_MISMATCH, createServerCheck, environmentMismatchMessage } from './serverIdentity.js'
+
+const API = 'http://10.0.2.2:8081'
+
+function answer(status, body) {
+  return new Response(body === undefined ? 'not json' : JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+describe('which environment a build is for', () => {
+  it('knows the DEV and UAT apps and the builds without one', () => {
+    expect(environmentInfo('uat', { version: '1.0.0-uat', commit: 'abc1234' })).toEqual({
+      name: 'uat',
+      label: 'UAT',
+      appName: 'DevFlow UAT',
+      version: '1.0.0-uat',
+      commit: 'abc1234',
+    })
+    expect(environmentInfo('dev').label).toBe('DEV')
+    expect(environmentInfo('').label).toBe('')
+    expect(environmentInfo(undefined).name).toBe('')
+  })
+
+  it('refuses a name it doesn’t know instead of guessing', () => {
+    expect(() => environmentInfo('prod')).toThrow('Unknown DevFlow environment')
+    expect(() => environmentInfo('staging')).toThrow('Unknown DevFlow environment')
+  })
+})
+
+describe('server check (DEV and UAT apps)', () => {
+  it('lets the app through when the server is its environment', async () => {
+    const fetch = vi.fn(async () => answer(200, { status: 'up', environment: 'uat' }))
+    await createServerCheck({ baseUrl: API, expected: 'uat', fetch })()
+    expect(fetch).toHaveBeenCalledWith(`${API}/api/health`, expect.objectContaining({ credentials: 'omit' }))
+  })
+
+  it('a database that is down is still the right server (the sign-in says the rest)', async () => {
+    const fetch = async () => answer(503, { status: 'down', environment: 'uat' })
+    await expect(createServerCheck({ baseUrl: API, expected: 'uat', fetch })()).resolves.toBeUndefined()
+  })
+
+  it.each([
+    ['a DEV server', { environment: 'dev' }, 'dev'],
+    ['a production server', { environment: 'prod' }, 'prod'],
+    ['an older server that doesn’t say', { status: 'up' }, ''],
+  ])('refuses %s', async (_, body, actual) => {
+    const fetch = async () => answer(200, body)
+    const error = await createServerCheck({ baseUrl: API, expected: 'uat', fetch })().catch((e) => e)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error.status).toBe(421)
+    expect(error.code).toBe(ENVIRONMENT_MISMATCH)
+    expect(error.message).toBe(environmentMismatchMessage('uat', actual))
+    expect(error.message).not.toContain('10.0.2.2')
+  })
+
+  it('no answer, or a proxy answering for it, is "unreachable", not a mismatch', async () => {
+    const down = createServerCheck({ baseUrl: API, expected: 'dev', fetch: async () => { throw new TypeError('failed') } })
+    expect(await down().catch((e) => [e.status, e.code])).toEqual([0, null])
+    const proxy = createServerCheck({ baseUrl: API, expected: 'dev', fetch: async () => answer(502) })
+    expect(await proxy().catch((e) => [e.status, e.code])).toEqual([0, null])
+  })
+
+  it('a 200 page that isn’t the API is a mismatch, never a pass', async () => {
+    const fetch = async () => answer(200)
+    expect(await createServerCheck({ baseUrl: API, expected: 'dev', fetch })().catch((e) => e.code)).toBe(ENVIRONMENT_MISMATCH)
+  })
+
+  it('builds without an environment don’t ask', async () => {
+    const fetch = vi.fn()
+    await createServerCheck({ baseUrl: API, expected: '', fetch })()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+})

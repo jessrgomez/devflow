@@ -12,10 +12,12 @@
  * Signing out tells the server (both tokens stop working) and forgets the tokens here, even when
  * the server can't be reached; the server then lets them run out.
  */
+import { ENVIRONMENT } from '@/config/environment.js'
 import { ApiError, UNREACHABLE_MESSAGE, api, useTokenAuth } from '@/services/http.js'
 import { useLiveAddress } from '@/services/liveService.js'
 import { apiBaseUrl } from './platform.js'
 import { loadSecureStorage } from './secureStorage.js'
+import { createServerCheck } from './serverIdentity.js'
 
 const SIGN_IN_KEY = 'signIn'
 /** Renew a little before the access token runs out, not with the request that finds out. */
@@ -40,8 +42,17 @@ export function deviceName(userAgent) {
  * @param {typeof fetch} [options.fetch]
  * @param {() => number} [options.now]
  * @param {string} [options.userAgent]
+ * @param {() => Promise<void>} [options.verifyServer]  Rejects when the server isn't this build's
+ *   environment (serverIdentity.js); asked before every sign-in. Default: no check.
  */
-export function createDeviceSession({ baseUrl, storage, fetch = globalThis.fetch.bind(globalThis), now = Date.now, userAgent }) {
+export function createDeviceSession({
+  baseUrl,
+  storage,
+  fetch = globalThis.fetch.bind(globalThis),
+  now = Date.now,
+  userAgent,
+  verifyServer = async () => {},
+}) {
   let access = null // { token, expiresAt }
   let renewing = null
   // Bumped by signing in and out: a renewal that started before then drops its answer instead of
@@ -164,6 +175,8 @@ export function createDeviceSession({ baseUrl, storage, fetch = globalThis.fetch
 
   /** Email and password; throws an ApiError (wrong password, too many attempts...) for the form. */
   async function signIn(email, password) {
+    // The DEV and UAT apps sign in only on their own environment's server: the password isn't sent otherwise.
+    await verifyServer()
     const before = await readSignIn()
     const answer = await api.post('/auth/device/login', {
       body: { email, password, deviceName: deviceName(userAgent) },
@@ -204,13 +217,14 @@ export function createDeviceSession({ baseUrl, storage, fetch = globalThis.fetch
    */
   const signInGeneration = () => generation
 
-  return { accessToken, renew, hasSignIn, fetchSession, signIn, signOut, liveAddress, signInGeneration }
+  return { accessToken, renew, hasSignIn, fetchSession, signIn, signOut, liveAddress, signInGeneration, verifyServer }
 }
 
 export const deviceSession = createDeviceSession({
   baseUrl: apiBaseUrl(),
   storage: loadSecureStorage,
   userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
+  verifyServer: createServerCheck({ baseUrl: apiBaseUrl(), expected: ENVIRONMENT.name }),
 })
 
 /** Called once at start-up in the app, before the first request: requests and live updates use the tokens. */

@@ -11,6 +11,8 @@
  *   session, then the workspace: permissions, projects), and sends only what the person may still
  *   do as far as the server just said; the server checks each change anyway.
  * - Each request is sent only while the same person is signed in on the same sign-in (isCurrent).
+ * - The DEV and UAT apps first check the server is their environment's (serverIdentity.js): if not,
+ *   nothing is sent and every change stays on the phone, untouched.
  * - After a run that sent something, every page reloads what it shows (live resync), and a draft
  *   whose page is open moves to the server's key (AppLayout).
  * - Failed retryable changes are tried again when due (backoff), while the app is online and open.
@@ -171,6 +173,8 @@ export const useSyncStore = defineStore('sync', () => {
           return null
         }
         const device = (await loadDevice()).deviceSession
+        await device.verifyServer()
+        if (!canRun()) return null
         const generation = device.signInGeneration()
         const isCurrent = () =>
           auth.isSignedIn && auth.user?.id === userId && !auth.isOffline && !auth.signingOut && device.signInGeneration() === generation
@@ -200,7 +204,9 @@ export const useSyncStore = defineStore('sync', () => {
         return summary
       } catch (error) {
         console.warn('Sync failed:', error?.code ?? '', error?.message ?? error)
-        if (manual) toast.error('Couldn’t send your changes. They stay on this phone; try again.')
+        // Wrong environment's server: said every time, not only for Sync now (the changes wait).
+        if (error?.code === 'environment_mismatch') toast.error(error.message)
+        else if (manual) toast.error('Couldn’t send your changes. They stay on this phone; try again.')
         return null
       } finally {
         current.value = null

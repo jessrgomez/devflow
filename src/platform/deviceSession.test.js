@@ -84,6 +84,22 @@ describe('Android app sign-in (device tokens)', () => {
     expect([...storage.items.values()].join()).not.toContain('dfa_1') // the access token stays in memory
   })
 
+  it('a server of another environment gets no password and keeps the phone’s sign-in as it was', async () => {
+    storage.items.set('signIn', JSON.stringify({ server: API, refreshToken: 'dfr_before' }))
+    const refused = new ApiError('This is the DevFlow UAT app…', { status: 421, code: 'environment_mismatch' })
+    const checked = createDeviceSession({
+      baseUrl: API,
+      storage: async () => storage,
+      fetch: (...args) => fetchMock(...args),
+      verifyServer: async () => {
+        throw refused
+      },
+    })
+    await expect(checked.signIn('alex@devflow.example', 'pw')).rejects.toBe(refused)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(stored()).toEqual({ server: API, refreshToken: 'dfr_before' })
+  })
+
   it('sends the access token with every request, to the API\'s address, without cookies or CSRF', async () => {
     serve({
       'POST /auth/device/login': () => json(200, { ...tokens(), session: SESSION }),

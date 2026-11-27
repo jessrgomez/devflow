@@ -9,6 +9,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import FormField from '@/components/base/FormField.vue'
+import EnvironmentBadge from '@/components/layout/EnvironmentBadge.vue'
 import { getRoleMeta } from '@/constants/roles.js'
 import { IS_DEMO } from '@/demo/demoMode.js'
 import { isNativeApp } from '@/platform/platform.js'
@@ -199,6 +200,7 @@ async function handleSubmit({ discardOthersChanges = false } = {}) {
             <circle cx="22.5" cy="10" r="2.5" fill="#00BCB3" />
           </svg>
         </div>
+        <EnvironmentBadge class="login-card__environment" />
         <h1 class="login-card__title">Sign in to DevFlow</h1>
         <p class="login-card__subtitle">Use the email and password your workspace admin gave you.</p>
 
@@ -428,6 +430,10 @@ async function handleSubmit({ discardOthersChanges = false } = {}) {
   .login-card__logo {
     display: none;
   }
+}
+
+.login-card__environment {
+  margin-bottom: var(--space-2);
 }
 
 .login-card__title {
