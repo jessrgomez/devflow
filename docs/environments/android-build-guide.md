@@ -41,7 +41,11 @@ reserved for it, and it will need its own signing key ([production-readiness.md]
    script does. The next `gradlew assembleDebug` is the local build again.
 
 Builds share `android/app/src/main/assets/public`, so run one at a time. The lock file enforces this
-for DEV and UAT; don't run `npm run android:demo` alongside them.
+for DEV and UAT; don't run `npm run android:demo` alongside them (the demo script doesn't use the lock).
+As a last line, every non-demo Gradle build first runs `checkDevflowPages`: the pages in the project
+must be this build's environment (their `devflow-build.json`). A `DEVFLOW_ENV` left set in a shell,
+or a DEV/UAT build stopped half-way, therefore stops the next build instead of producing "DevFlow"
+with UAT pages.
 
 ## Installing
 
@@ -57,8 +61,9 @@ tester's own phone, or handing an APK to QA, needs approval.
 - The DEV and UAT apps show a small **DEV** / **UAT** badge in the top bar and on the sign-in page.
 - **Settings > Profile > About this app** shows the application, environment, version and build
   (commit), to include in bug reports. Neither shows the server address.
-- Before signing in and before every sync run, the app asks the server its environment
-  (`GET /api/health`). If it's another environment's, sign-in is blocked (the password isn't sent) and
+- Before signing in, before renewing a token or checking the session, and before every sync run, the
+  app asks the server its environment (`GET /api/health`). If it's another environment's, sign-in is
+  blocked (the password isn't sent), no token is sent (the phone stays signed in, as if offline) and
   nothing is synced. Pending changes stay on the phone; nothing is deleted.
 
 ## The QA Demo APK
@@ -79,4 +84,6 @@ never by assuming the checksum matches.
 | `exists already; it is never replaced` | That commit's APK is already built. Move the old file away to rebuild. |
 | `another Android build seems to be running` | Wait for it. If none is running, delete `android/.devflow-build.lock`. |
 | `FAIL packaged environment` | Old pages were packaged. Check no other build ran at the same time, then build again. |
+| `The Android project has the 'uat' pages, but this build is 'local'` | A DEV/UAT build was interrupted, or `DEVFLOW_ENV` is set in your shell. Unset it and run `npm run android:sync`. |
+| `...no DevFlow pages for this build (demo pages, or none)` | The demo's pages are in the project (an interrupted demo build). Run `npm run android:sync`. |
 | UAT app: "The DevFlow server didn't answer" on a phone | The UAT backend listens on 127.0.0.1 only: set `DEVFLOW_ADDRESS` to the LAN address in `uat.env`. |

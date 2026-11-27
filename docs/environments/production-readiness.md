@@ -7,13 +7,15 @@ been created or bought. Everything here needs the project owner's approval befor
 
 - The `prod` profile (`backend/src/main/resources/application-prod.yml`) and its start-up checks
   (`EnvironmentGuard`). It won't start without:
-  - its own database password (not empty, not the development one), and never the MySQL root account
+  - its own database host, name, account and password (no defaults; not the development password), and
+    never the MySQL root account (for Flyway's account either)
   - `DEVFLOW_SECURE_COOKIES=true`
   - `DEVFLOW_CORS_ORIGINS` / `DEVFLOW_PUBLIC_URL`: the public `https://` address, not localhost
 
   It also refuses the `demo` profile and a database named for another environment.
-- **Migrations only when asked.** In `prod`, Flyway runs only on a start with `DEVFLOW_DB_MIGRATE=true`.
-  On any other start, Hibernate checks the schema matches the app and the start stops if it doesn't.
+- **Migrations only when asked.** In `prod`, Flyway changes the database only on a start with
+  `DEVFLOW_DB_MIGRATE=true`. Any other start only validates (`FlywayStartup`): a migration not applied yet,
+  schema or data, stops the start instead of letting the app run without it.
   Flyway can use its own account (`SPRING_FLYWAY_USER` / `SPRING_FLYWAY_PASSWORD`), so the running
   app's account only needs to read and write rows. `flyway clean` stays disabled (Spring Boot's default).
 - The Docker image (`Dockerfile`, profile `prod`, non-root user) and `docker-compose.yml`
@@ -41,7 +43,7 @@ been created or bought. Everything here needs the project owner's approval befor
 2. Back up the production database and confirm the dump restores.
 3. `DEVFLOW_DB_MIGRATE=true docker compose up -d --build` (with `SPRING_FLYWAY_USER` / `_PASSWORD` set
    if a migration account is used), then watch the log for `Successfully applied`.
-4. Start again without `DEVFLOW_DB_MIGRATE` so later restarts can't migrate.
+4. Set `DEVFLOW_DB_MIGRATE=false` and start again (`docker compose up -d`), so later restarts only validate.
 
 ## Rollback
 

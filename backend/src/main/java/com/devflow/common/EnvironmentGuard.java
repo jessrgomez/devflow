@@ -13,6 +13,7 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.io.ClassPathResource;
 
 /**
  * Which DevFlow environment this backend is (docs/environments/), checked before anything starts:
@@ -20,11 +21,15 @@ import org.springframework.core.env.MapPropertySource;
  *
  * <ul>
  * <li>Exactly one environment profile: {@code dev}, {@code uat} or {@code prod} ({@code it}: the
- * integration tests). None, or two, stops the start: there is no default.</li>
+ * integration tests, only where their settings file is, never in the built jar). None, or two, stops
+ * the start: there is no default.</li>
  * <li>{@code demo} (sample data with public passwords) only with {@code dev} or the tests.</li>
  * <li>{@code uat} and {@code prod}: the database password must be given, and not the development
  * one; never the MySQL root account.</li>
- * <li>{@code prod}: secure cookies, and browser origins that are https:// and not this computer.</li>
+ * <li>{@code prod}: secure cookies (both settings), and browser origins that are https:// and not this
+ * computer.</li>
+ * <li>Flyway's own account (spring.flyway.user) is never root, and its own database address, if any,
+ * passes the same name check.</li>
  * <li>The database's name must not name another environment ({@code devflow_uat} for {@code dev}...).
  * A name is a tripwire, not the isolation: that is each environment's own database account.</li>
  * </ul>
@@ -43,9 +48,13 @@ public class EnvironmentGuard implements EnvironmentPostProcessor, Ordered {
     /** Words in a database name that tie it to an environment. */
     private static final Set<String> NAME_WORDS = Set.of("dev", "uat", "prod", "test", "demo", "capture");
 
+    /** The integration tests' settings (src/test/resources): on the classpath only when they run. */
+    static final String TEST_SETTINGS = "application-it.yml";
+
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
-        String name = check(List.of(environment.getActiveProfiles()), key -> read(environment, key));
+        boolean testClasspath = new ClassPathResource(TEST_SETTINGS).exists();
+        String name = check(List.of(environment.getActiveProfiles()), key -> read(environment, key), testClasspath);
         environment.getPropertySources()
                 .addFirst(new MapPropertySource("devflowEnvironment", Map.of("devflow.environment", name)));
     }
@@ -64,6 +73,11 @@ public class EnvironmentGuard implements EnvironmentPostProcessor, Ordered {
      *                 IllegalArgumentException for one that can't be resolved (a required variable missing)
      */
     static String check(List<String> profiles, Function<String, String> property) {
+        return check(profiles, property, true);
+    }
+
+    /** @param testClasspath whether the integration tests' settings are there (the {@code it} profile needs them) */
+    static String check(List<String> profiles, Function<String, String> property, boolean testClasspath) {
         Set<String> chosen = new TreeSet<>(profiles);
         chosen.retainAll(ENVIRONMENTS.keySet());
         if (chosen.isEmpty()) {
@@ -74,6 +88,9 @@ public class EnvironmentGuard implements EnvironmentPostProcessor, Ordered {
             fail("More than one environment chosen (" + String.join(", ", chosen) + "). Choose one of dev, uat, prod.");
         }
         String profile = chosen.iterator().next();
+        if (profile.equals("it") && !testClasspath) {
+            fail("The it profile is the integration tests' and only runs with them. Choose dev, uat or prod.");
+        }
         String name = ENVIRONMENTS.get(profile);
         boolean deployed = profile.equals("uat") || profile.equals("prod");
 
@@ -95,10 +112,22 @@ public class EnvironmentGuard implements EnvironmentPostProcessor, Ordered {
             }
         }
         checkDatabaseName(name, databaseName(url));
+        // Flyway may connect with its own account, and even its own address (spring.flyway.*).
+        String flywayUser = property.apply("spring.flyway.user");
+        if ("root".equalsIgnoreCase(flywayUser)) {
+            fail("Flyway can't use the MySQL root account (SPRING_FLYWAY_USER). Give it the migration account.");
+        }
+        String flywayUrl = property.apply("spring.flyway.url");
+        if (flywayUrl != null && !flywayUrl.isBlank()) {
+            checkDatabaseName(name, databaseName(flywayUrl));
+        }
 
         if (profile.equals("prod")) {
-            if (!Boolean.parseBoolean(property.apply("devflow.secure-cookies"))) {
-                fail("prod needs DEVFLOW_SECURE_COOKIES=true (it is served over HTTPS).");
+            // Both: devflow.* marks the CSRF cookie, server.* the session cookie.
+            if (!Boolean.parseBoolean(property.apply("devflow.secure-cookies"))
+                    || !Boolean.parseBoolean(property.apply("server.servlet.session.cookie.secure"))) {
+                fail("prod needs DEVFLOW_SECURE_COOKIES=true (it is served over HTTPS), and nothing turning the"
+                        + " session cookie's Secure flag off.");
             }
             String origins = required(property, "devflow.cors-allowed-origins", "DEVFLOW_CORS_ORIGINS");
             for (String origin : origins.split(",")) {

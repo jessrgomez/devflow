@@ -38,7 +38,8 @@ class EnvironmentGuardTest {
     private static final Function<String, String> UAT =
             settings("devflow_uat", "devflow_uat_app", "a-long-uat-password");
     private static final Function<String, String> PROD = settings("devflow", "devflow", "a-long-prod-password",
-            "devflow.secure-cookies", "true", "devflow.cors-allowed-origins", "https://devflow.example.com");
+            "devflow.secure-cookies", "true", "server.servlet.session.cookie.secure", "true",
+            "devflow.cors-allowed-origins", "https://devflow.example.com");
 
     @Test
     void namesTheEnvironmentFromItsProfile() {
@@ -84,7 +85,7 @@ class EnvironmentGuardTest {
         assertThatThrownBy(() -> EnvironmentGuard.check(List.of("uat"), settings("devflow_uat", "devflow_uat_app", "devflow")))
                 .hasMessageContaining("DEVFLOW_DB_PASSWORD");
         assertThatThrownBy(() -> EnvironmentGuard.check(List.of("prod"), settings("devflow", "devflow", "",
-                "devflow.secure-cookies", "true", "devflow.cors-allowed-origins", "https://devflow.example.com")))
+                "devflow.secure-cookies", "true", "server.servlet.session.cookie.secure", "true", "devflow.cors-allowed-origins", "https://devflow.example.com")))
                 .hasMessageContaining("DEVFLOW_DB_PASSWORD");
     }
 
@@ -112,7 +113,7 @@ class EnvironmentGuardTest {
         assertThatThrownBy(() -> EnvironmentGuard.check(List.of("uat"), settings("devflow", "u", "secret-password")))
                 .hasMessageContaining("must be a UAT one");
         assertThatThrownBy(() -> EnvironmentGuard.check(List.of("prod"), settings("devflow_test", "devflow", "secret-pw",
-                "devflow.secure-cookies", "true", "devflow.cors-allowed-origins", "https://devflow.example.com")))
+                "devflow.secure-cookies", "true", "server.servlet.session.cookie.secure", "true", "devflow.cors-allowed-origins", "https://devflow.example.com")))
                 .hasMessageContaining("another environment");
         assertThatThrownBy(() -> EnvironmentGuard.check(List.of("it", "demo"), settings("devflow", "devflow", "devflow")))
                 .hasMessageContaining("must be a test one");
@@ -125,11 +126,36 @@ class EnvironmentGuardTest {
                 "devflow.secure-cookies", "false", "devflow.cors-allowed-origins", "https://devflow.example.com")))
                 .hasMessageContaining("DEVFLOW_SECURE_COOKIES");
         assertThatThrownBy(() -> EnvironmentGuard.check(List.of("prod"), settings("devflow", "devflow", "secret-pw",
-                "devflow.secure-cookies", "true", "devflow.cors-allowed-origins", "http://localhost:5173")))
+                "devflow.secure-cookies", "true", "server.servlet.session.cookie.secure", "true", "devflow.cors-allowed-origins", "http://localhost:5173")))
                 .hasMessageContaining("DEVFLOW_CORS_ORIGINS");
         assertThatThrownBy(() -> EnvironmentGuard.check(List.of("prod"), settings("devflow", "devflow", "secret-pw",
-                "devflow.secure-cookies", "true", "devflow.cors-allowed-origins", "!")))
+                "devflow.secure-cookies", "true", "server.servlet.session.cookie.secure", "true", "devflow.cors-allowed-origins", "!")))
                 .hasMessageContaining("DEVFLOW_CORS_ORIGINS");
+    }
+
+    @Test
+    void theTestProfileNeverRunsOutsideTheTests() {
+        assertThatThrownBy(() -> EnvironmentGuard.check(List.of("it", "demo"),
+                settings("devflow_test", "devflow", "devflow"), false))
+                .hasMessageContaining("only runs with them");
+    }
+
+    @Test
+    void flywaysOwnAccountAndAddressAreCheckedToo() {
+        assertThatThrownBy(() -> EnvironmentGuard.check(List.of("uat"), settings("devflow_uat", "devflow_uat_app",
+                "a-long-uat-password", "spring.flyway.user", "root")))
+                .hasMessageContaining("SPRING_FLYWAY_USER");
+        assertThatThrownBy(() -> EnvironmentGuard.check(List.of("uat"), settings("devflow_uat", "devflow_uat_app",
+                "a-long-uat-password", "spring.flyway.url", URL.formatted("devflow_dev"))))
+                .hasMessageContaining("another environment");
+    }
+
+    @Test
+    void prodsSessionCookieMustBeSecureToo() {
+        assertThatThrownBy(() -> EnvironmentGuard.check(List.of("prod"), settings("devflow", "devflow", "secret-pw",
+                "devflow.secure-cookies", "true", "server.servlet.session.cookie.secure", "false",
+                "devflow.cors-allowed-origins", "https://devflow.example.com")))
+                .hasMessageContaining("Secure flag");
     }
 
     @Test

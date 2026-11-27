@@ -8,12 +8,12 @@ the Android app. The full backend list (with defaults) is in [backend/README.md]
 | Variable | dev | uat | prod |
 |---|---|---|---|
 | `SPRING_PROFILES_ACTIVE` | `dev` (or `dev,demo`) | `uat` | `prod` |
-| `DEVFLOW_DB_HOST` / `DEVFLOW_DB_PORT` | default localhost:3306 | default localhost:3306 | the database server |
-| `DEVFLOW_DB_NAME` | default `devflow`; `devflow_dev` via run-backend | **required**, must contain `uat` | default `devflow`; must not name another environment |
-| `DEVFLOW_DB_USER` | default `devflow`; `devflow_dev_app` via run-backend | **required** | default `devflow` |
+| `DEVFLOW_DB_HOST` / `DEVFLOW_DB_PORT` | default localhost:3306 | default localhost:3306 | **host required**, port default 3306 |
+| `DEVFLOW_DB_NAME` | default `devflow`; `devflow_dev` via run-backend | **required**, must contain `uat` | **required**; must not name another environment |
+| `DEVFLOW_DB_USER` | default `devflow`; `devflow_dev_app` via run-backend | **required** | **required** |
 | `DEVFLOW_DB_PASSWORD` (secret) | default `devflow` | **required**, not `devflow` | **required**, not `devflow` |
 | `SPRING_FLYWAY_USER` / `SPRING_FLYWAY_PASSWORD` (secret) | `devflow_dev_migration` | `devflow_uat_migration` | the migration account (recommended) |
-| `DEVFLOW_DB_MIGRATE` | n/a (always migrates) | n/a (always migrates) | `true` only for a migrating start |
+| `DEVFLOW_DB_MIGRATE` | default true (migrates) | default true (migrates) | `true` only for a migrating start; otherwise validate only |
 | `DEVFLOW_PORT` | 8080 | 8081 | 8080 |
 | `DEVFLOW_ADDRESS` | 127.0.0.1 (LAN address for phones) | 127.0.0.1 (LAN address for QA phones) | 0.0.0.0 in Docker, behind the proxy |
 | `DEVFLOW_CORS_ORIGINS` | `http://localhost:5173` | empty | **required**, `https://` only |

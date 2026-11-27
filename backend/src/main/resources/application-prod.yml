@@ -2,14 +2,10 @@
 # deployed. EnvironmentGuard also requires https:// browser origins and secure cookies here.
 spring:
   datasource:
-    # No development password to fall back on.
+    # No defaults at all: not the development database, account or password.
+    url: jdbc:mysql://${DEVFLOW_DB_HOST}:${DEVFLOW_DB_PORT:3306}/${DEVFLOW_DB_NAME}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8
+    username: ${DEVFLOW_DB_USER}
     password: ${DEVFLOW_DB_PASSWORD}
-  flyway:
-    # Schema changes only when asked for (DEVFLOW_DB_MIGRATE=true for that one start, after a backup),
-    # ideally with a migration account (SPRING_FLYWAY_USER / SPRING_FLYWAY_PASSWORD) while the app's
-    # own account can only read and write rows. Otherwise Hibernate checks the schema matches and the
-    # start stops if it doesn't.
-    enabled: ${DEVFLOW_DB_MIGRATE:false}
 
 server:
   servlet:
@@ -21,3 +17,8 @@ devflow:
   secure-cookies: ${DEVFLOW_SECURE_COOKIES:true}
   # Required: the public https:// address people open DevFlow at.
   cors-allowed-origins: ${DEVFLOW_CORS_ORIGINS}
+  # Schema changes only when asked for (DEVFLOW_DB_MIGRATE=true, after a backup), ideally with a
+  # migration account (SPRING_FLYWAY_USER / SPRING_FLYWAY_PASSWORD) while the app's own account can
+  # only read and write rows. Any other start only validates: a migration not applied yet (schema or
+  # data) stops the start instead of running without it (FlywayStartup).
+  db-migrate: ${DEVFLOW_DB_MIGRATE:false}

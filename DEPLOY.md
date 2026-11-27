@@ -37,9 +37,11 @@ Needs Docker with Compose v2 on the server.
    ```
 
    The database starts empty (the `prod` profile: no demo data; the demo profile is refused). In `prod`,
-   Flyway changes the schema only on a start with `DEVFLOW_DB_MIGRATE=true`; on any other start Hibernate
-   checks the tables match the app and the start stops if they don't. The `prod` profile also refuses to
-   start without its own database password, secure cookies and an `https://` `DEVFLOW_PUBLIC_URL`
+   Flyway changes the database only on a start with `DEVFLOW_DB_MIGRATE=true`; any other start only
+   validates, and stops if a migration (schema or data) hasn't been applied. The value stays in the
+   container's settings, so afterwards set it back to `false` and run `docker compose up -d` again. The
+   `prod` profile also refuses to start without its own database settings and password, secure cookies
+   and an `https://` `DEVFLOW_PUBLIC_URL`
    (see [docs/environments/production-readiness.md](docs/environments/production-readiness.md)).
 
 3. Point the reverse proxy at `127.0.0.1:8080` (the port is only published to the server itself).
@@ -115,7 +117,8 @@ npm ci && npm run build                          # the app, into dist/
 cd backend && ./mvnw package -DskipTests         # the API, into target/devflow-backend-0.1.0.jar
 
 DEVFLOW_STATIC_DIR=/path/to/devflow/dist \
-SPRING_PROFILES_ACTIVE=prod \
+SPRING_PROFILES_ACTIVE=prod DEVFLOW_DB_MIGRATE=true \
+DEVFLOW_DB_HOST=localhost DEVFLOW_DB_NAME=devflow DEVFLOW_DB_USER=devflow \
 DEVFLOW_DB_PASSWORD=... DEVFLOW_SECURE_COOKIES=true DEVFLOW_CORS_ORIGINS=https://devflow.example.com \
 DEVFLOW_ADMIN_EMAIL=... DEVFLOW_ADMIN_PASSWORD=... \
 java -jar target/devflow-backend-0.1.0.jar

@@ -52,10 +52,11 @@ Several layers, so that one mistake isn't enough to mix environments:
 5. **Each app has one server built in and checks it.** The address is fixed at build time and validated
    (`src/platform/serverUrl.js`: https, or plain http to this computer or a private network only).
    The UAT build has no default address: without `DEVFLOW_UAT_API_URL` it doesn't build. Before signing
-   in, and before every sync run, the DEV and UAT apps ask the server its environment
-   (`src/platform/serverIdentity.js`). A different answer, including a production server or a server
-   that doesn't say, blocks the sign-in (the password isn't sent) and the sync (every change stays on
-   the phone, untouched).
+   in, before a token is renewed or the session checked, and before every sync run, the DEV and UAT
+   apps ask the server its environment (`src/platform/serverIdentity.js`; a confirmed answer is kept a
+   minute). A different answer, including a production server or a server that doesn't say, blocks
+   the sign-in (the password isn't sent), sends no token (the phone stays signed in, as if offline) and
+   syncs nothing (every change stays on the phone, untouched).
 6. **Phone data is tied to the server address too** (since Step 4): the sign-in, offline access, every
    row of the phone database and the pending-changes queue carry the server they belong to.
 7. **The UAT app allows plain http only to its own server.** The debug build's "plain http anywhere"
