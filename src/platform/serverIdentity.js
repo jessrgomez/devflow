@@ -25,9 +25,9 @@ export function environmentMismatchMessage(expected, actual) {
  * @param {Object} options
  * @param {string} options.baseUrl   the API's address, as the app has it built in
  * @param {string} options.expected  this build's environment ('' : no check)
- * @param {number} [options.cacheMs]  a confirmed answer is kept this long (no request per renewal);
- *   a refused one is never kept
- * @returns {() => Promise<void>} resolves when the server is this environment's; rejects with an
+ * @param {number} [options.cacheMs]  a confirmed answer is kept this long (no request per session
+ *   check); a refused one is never kept. `verifyServer({ fresh: true })` always asks.
+ * @returns {(options?: { fresh?: boolean }) => Promise<void>} resolves when the server is this environment's; rejects with an
  *   ApiError: status 0 when it can't be reached, status 421 and code environment_mismatch otherwise
  */
 export function createServerCheck({
@@ -39,9 +39,9 @@ export function createServerCheck({
   now = Date.now,
 }) {
   let confirmedAt = null
-  return async function verifyServer() {
+  return async function verifyServer({ fresh = false } = {}) {
     if (!expected) return
-    if (confirmedAt !== null && now() - confirmedAt < cacheMs) return
+    if (!fresh && confirmedAt !== null && now() - confirmedAt < cacheMs) return
     let response
     try {
       response = await fetch(`${baseUrl}/api/health`, {

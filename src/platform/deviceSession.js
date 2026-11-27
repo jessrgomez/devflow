@@ -63,10 +63,12 @@ export function createDeviceSession({
   /**
    * Before a token goes out (renewing, the session check): the wrong environment's server is treated
    * like no server, so the phone keeps its sign-in and offline access, and nothing is sent to it.
+   * Renewing asks afresh, never from the kept answer: it follows a 401, which is what a server swapped
+   * in at the same address answers, and the refresh token must not reach that one.
    */
-  async function verifyServerForTokens() {
+  async function verifyServerForTokens({ fresh = false } = {}) {
     try {
-      await verifyServer()
+      await verifyServer({ fresh })
     } catch (error) {
       if (error?.code === ENVIRONMENT_MISMATCH) throw new ApiError(error.message, { status: 0, code: ENVIRONMENT_MISMATCH })
       throw error
@@ -129,7 +131,7 @@ export function createDeviceSession({
         if (started === generation) access = null
         return false
       }
-      await verifyServerForTokens()
+      await verifyServerForTokens({ fresh: true })
       let response
       try {
         response = await fetch(`${baseUrl}/api/auth/device/refresh`, {

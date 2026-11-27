@@ -118,6 +118,15 @@ describe('Android app sign-in (device tokens)', () => {
     expect(stored()).toEqual({ server: API, refreshToken: 'dfr_before' })
   })
 
+  it('renewing always asks the server afresh (a 401 may come from a server swapped in meanwhile)', async () => {
+    const verifyServer = vi.fn(async () => {})
+    const checked = createDeviceSession({ baseUrl: API, storage: async () => storage, fetch: (...args) => fetchMock(...args), verifyServer })
+    storage.items.set('signIn', JSON.stringify({ server: API, refreshToken: 'dfr_before' }))
+    serve({ 'POST /auth/device/refresh': () => json(200, tokens()) })
+    await checked.renew()
+    expect(verifyServer).toHaveBeenCalledWith({ fresh: true })
+  })
+
   it('sends the access token with every request, to the API\'s address, without cookies or CSRF', async () => {
     serve({
       'POST /auth/device/login': () => json(200, { ...tokens(), session: SESSION }),

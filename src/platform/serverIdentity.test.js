@@ -88,6 +88,17 @@ describe('server check (DEV and UAT apps)', () => {
     expect(fetch).toHaveBeenCalledTimes(3)
   })
 
+  it('a fresh check always asks, even with a confirmed answer kept', async () => {
+    let environment = 'uat'
+    const fetch = vi.fn(async () => answer(200, { environment }))
+    const verify = createServerCheck({ baseUrl: API, expected: 'uat', fetch, now: () => 0 })
+    await verify()
+    environment = 'dev' // another server swapped in at the same address, within the minute
+    await verify() // kept answer
+    await expect(verify({ fresh: true })).rejects.toMatchObject({ code: ENVIRONMENT_MISMATCH })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it('builds without an environment don’t ask', async () => {
     const fetch = vi.fn()
     await createServerCheck({ baseUrl: API, expected: '', fetch })()
