@@ -65,6 +65,13 @@ Several layers, so that one mistake isn't enough to mix environments:
 
 The `DEV`/`UAT` badge, the app names and the database names help people. They don't enforce anything.
 
+**Known limit.** Ordinary requests made with a still-valid access token are not checked one by one;
+only sign-in, renewal (always asked afresh), the session check and sync runs are. If another
+environment's server is swapped in at the same address while the app is open, it can receive that
+access token. The token is useless there, because it only exists in the right environment's database,
+and it expires within 15 minutes. The phone's refresh token and its data stay safe: tested on the
+emulator by swapping a DEV backend onto the UAT port while the UAT app was open.
+
 ## External services
 
 DevFlow sends no email or push notifications, has no analytics and calls no third-party API. Evidence
