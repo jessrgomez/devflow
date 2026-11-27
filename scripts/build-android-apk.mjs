@@ -57,7 +57,16 @@ try {
 }
 
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
-const dirty = git('status', '--porcelain').length > 0
+/** Uncommitted changes: by content, not `git status` (cap sync rewrites two Gradle files with other line endings). */
+function hasChanges() {
+  try {
+    execFileSync('git', ['diff', '--quiet', 'HEAD', '--'], { cwd: root, stdio: 'ignore' })
+  } catch {
+    return true
+  }
+  return git('ls-files', '--others', '--exclude-standard').length > 0
+}
+const dirty = hasChanges()
 const commit = `${git('rev-parse', '--short', 'HEAD')}${dirty ? '-dirty' : ''}`
 
 const artifacts = resolve(process.env.DEVFLOW_ARTIFACTS_DIR || join(homedir(), 'DevFlowArtifacts'))
