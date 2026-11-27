@@ -1,0 +1,5 @@
+# DEV: a developer's own backend on their computer (docs/environments/development-setup.md).
+# SPRING_PROFILES_ACTIVE=dev,demo adds the sample data to a NEW database (demo accounts, public password).
+# The shared settings in application.yml are dev's: database devflow on localhost, port 8080, this
+# computer only. scripts/run-backend.mjs dev starts it on devflow_dev with its own accounts.
+# Nothing to change here: the profile names the environment (EnvironmentGuard, GET /api/health).

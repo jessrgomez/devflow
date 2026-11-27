@@ -4,7 +4,7 @@
  * answers, in its exact shapes, with no test records in it.
  *
  *   1. Create an empty local database and start the API on it, e.g.
- *        DEVFLOW_DB_NAME=devflow_demo_capture DEVFLOW_PORT=18091 ./mvnw spring-boot:run   (in backend/)
+ *        SPRING_PROFILES_ACTIVE=dev,demo DEVFLOW_DB_NAME=devflow_demo_capture DEVFLOW_PORT=18091 ./mvnw spring-boot:run   (in backend/)
  *   2. node scripts/capture-demo-data.mjs http://127.0.0.1:18091
  *
  * Only GET requests (plus signing in and out). Never point it at production: it signs in with the

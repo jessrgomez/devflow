@@ -31,6 +31,8 @@ services:
       DEVFLOW_CORS_ORIGINS: ${DEVFLOW_PUBLIC_URL:?Set DEVFLOW_PUBLIC_URL in .env}
       DEVFLOW_SECURE_COOKIES: ${DEVFLOW_SECURE_COOKIES:-true}
       DEVFLOW_SESSION_TIMEOUT: ${DEVFLOW_SESSION_TIMEOUT:-8h}
+      # Schema changes (Flyway) only on a start with DEVFLOW_DB_MIGRATE=true: the first one, and upgrades.
+      DEVFLOW_DB_MIGRATE: ${DEVFLOW_DB_MIGRATE:-false}
       # First admin of the empty database; remove from .env once you can sign in.
       DEVFLOW_ADMIN_EMAIL: ${DEVFLOW_ADMIN_EMAIL:-}
       DEVFLOW_ADMIN_PASSWORD: ${DEVFLOW_ADMIN_PASSWORD:-}

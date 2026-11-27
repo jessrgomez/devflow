@@ -1,0 +1,2 @@
+# Checked before anything starts: which environment (dev, uat, prod) and whether its settings fit it.
+org.springframework.boot.EnvironmentPostProcessor=com.devflow.common.EnvironmentGuard

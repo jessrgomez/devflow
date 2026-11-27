@@ -1,0 +1,174 @@
+package com.devflow.common;
+
+import java.net.URI;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Function;
+import org.springframework.boot.EnvironmentPostProcessor;
+import org.springframework.boot.SpringApplication;
+import org.springframework.core.Ordered;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.MapPropertySource;
+
+/**
+ * Which DevFlow environment this backend is (docs/environments/), checked before anything starts:
+ * no database connection, no Flyway migration, until the settings make sense for it.
+ *
+ * <ul>
+ * <li>Exactly one environment profile: {@code dev}, {@code uat} or {@code prod} ({@code it}: the
+ * integration tests). None, or two, stops the start: there is no default.</li>
+ * <li>{@code demo} (sample data with public passwords) only with {@code dev} or the tests.</li>
+ * <li>{@code uat} and {@code prod}: the database password must be given, and not the development
+ * one; never the MySQL root account.</li>
+ * <li>{@code prod}: secure cookies, and browser origins that are https:// and not this computer.</li>
+ * <li>The database's name must not name another environment ({@code devflow_uat} for {@code dev}...).
+ * A name is a tripwire, not the isolation: that is each environment's own database account.</li>
+ * </ul>
+ *
+ * The environment is then {@code devflow.environment} (GET /api/health reports it; the Android app
+ * checks it before signing in and sending changes). It is taken from the profiles only: an
+ * environment variable can't claim another one.
+ */
+public class EnvironmentGuard implements EnvironmentPostProcessor, Ordered {
+
+    /** Environment profile → the name the API reports. */
+    static final Map<String, String> ENVIRONMENTS = Map.of("dev", "dev", "uat", "uat", "prod", "prod", "it", "test");
+
+    static final String DEMO = "demo";
+    static final String DEV_PASSWORD = "devflow";
+    /** Words in a database name that tie it to an environment. */
+    private static final Set<String> NAME_WORDS = Set.of("dev", "uat", "prod", "test", "demo", "capture");
+
+    @Override
+    public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+        String name = check(List.of(environment.getActiveProfiles()), key -> read(environment, key));
+        environment.getPropertySources()
+                .addFirst(new MapPropertySource("devflowEnvironment", Map.of("devflow.environment", name)));
+    }
+
+    /** After the application*.yml files are loaded (ConfigDataEnvironmentPostProcessor). */
+    @Override
+    public int getOrder() {
+        return Ordered.LOWEST_PRECEDENCE;
+    }
+
+    /**
+     * The environment's name; throws with what to change when the settings don't fit it.
+     *
+     * @param profiles the active profiles
+     * @param property a setting's value with its placeholders resolved, null if unset; throws
+     *                 IllegalArgumentException for one that can't be resolved (a required variable missing)
+     */
+    static String check(List<String> profiles, Function<String, String> property) {
+        Set<String> chosen = new TreeSet<>(profiles);
+        chosen.retainAll(ENVIRONMENTS.keySet());
+        if (chosen.isEmpty()) {
+            fail("No environment chosen. Set SPRING_PROFILES_ACTIVE to dev (dev,demo for the sample data), uat or prod."
+                    + " Active profiles: " + (profiles.isEmpty() ? "none" : String.join(",", profiles)) + ".");
+        }
+        if (chosen.size() > 1) {
+            fail("More than one environment chosen (" + String.join(", ", chosen) + "). Choose one of dev, uat, prod.");
+        }
+        String profile = chosen.iterator().next();
+        String name = ENVIRONMENTS.get(profile);
+        boolean deployed = profile.equals("uat") || profile.equals("prod");
+
+        if (profiles.contains(DEMO) && deployed) {
+            fail("The demo profile (sample accounts whose password is public) can't run with " + profile
+                    + ". Remove demo from SPRING_PROFILES_ACTIVE.");
+        }
+
+        String url = required(property, "spring.datasource.url", "DEVFLOW_DB_NAME (and DEVFLOW_DB_HOST)");
+        String user = required(property, "spring.datasource.username", "DEVFLOW_DB_USER");
+        if ("root".equalsIgnoreCase(user)) {
+            fail("The " + name + " backend can't use the MySQL root account. Give it its own account (DEVFLOW_DB_USER).");
+        }
+        if (deployed) {
+            String password = required(property, "spring.datasource.password", "DEVFLOW_DB_PASSWORD");
+            if (password.isBlank() || password.equals(DEV_PASSWORD)) {
+                fail("Set DEVFLOW_DB_PASSWORD to this " + name + " database's own password (not empty, not the"
+                        + " development one).");
+            }
+        }
+        checkDatabaseName(name, databaseName(url));
+
+        if (profile.equals("prod")) {
+            if (!Boolean.parseBoolean(property.apply("devflow.secure-cookies"))) {
+                fail("prod needs DEVFLOW_SECURE_COOKIES=true (it is served over HTTPS).");
+            }
+            String origins = required(property, "devflow.cors-allowed-origins", "DEVFLOW_CORS_ORIGINS");
+            for (String origin : origins.split(",")) {
+                String o = origin.trim().toLowerCase(Locale.ROOT);
+                if (o.isEmpty()) {
+                    continue;
+                }
+                if (!o.startsWith("https://") || o.contains("localhost") || o.contains("127.0.0.1")) {
+                    fail("prod's DEVFLOW_CORS_ORIGINS must be the public https:// address, not " + origin.trim() + ".");
+                }
+            }
+        }
+        return name;
+    }
+
+    /** Words of the database's name that belong to another environment stop the start. */
+    static void checkDatabaseName(String environment, String database) {
+        Set<String> words = new TreeSet<>(Arrays.asList(database.toLowerCase(Locale.ROOT).split("[^a-z0-9]+")));
+        words.retainAll(NAME_WORDS);
+        Set<String> allowed = switch (environment) {
+            // devflow_demo_capture: scripts/capture-demo-data.mjs
+            case "dev" -> Set.of("dev", "demo", "capture");
+            case "test" -> Set.of("test", "demo");
+            default -> Set.of(environment);
+        };
+        for (String word : words) {
+            if (!allowed.contains(word)) {
+                fail("The " + environment + " backend is set to the database " + database + ", which looks like"
+                        + " another environment's. Check DEVFLOW_DB_NAME.");
+            }
+        }
+        if (environment.equals("uat") && !words.contains("uat")) {
+            fail("The uat backend's database must be a UAT one (a name with uat, like devflow_uat), not " + database + ".");
+        }
+        // The tests wipe their database: never one that isn't named for them.
+        if (environment.equals("test") && !words.contains("test")) {
+            fail("The integration tests reset their database, so it must be a test one (like devflow_test), not "
+                    + database + ".");
+        }
+    }
+
+    /** The database in a jdbc:mysql://host:port/name?... address. */
+    static String databaseName(String jdbcUrl) {
+        try {
+            String path = URI.create(jdbcUrl.substring("jdbc:".length())).getPath();
+            return path == null ? "" : path.replaceFirst("^/", "");
+        } catch (RuntimeException e) {
+            fail("spring.datasource.url isn't a database address: check DEVFLOW_DB_HOST and DEVFLOW_DB_NAME.");
+            return "";
+        }
+    }
+
+    private static String required(Function<String, String> property, String key, String variable) {
+        String value;
+        try {
+            value = property.apply(key);
+        } catch (IllegalArgumentException e) {
+            value = null;
+        }
+        if (value == null) {
+            fail("Set " + variable + " for this environment (" + key + " has no value).");
+        }
+        return value;
+    }
+
+    private static String read(ConfigurableEnvironment environment, String key) {
+        return environment.getProperty(key);
+    }
+
+    private static void fail(String message) {
+        throw new IllegalStateException("DevFlow environment check: " + message);
+    }
+}
