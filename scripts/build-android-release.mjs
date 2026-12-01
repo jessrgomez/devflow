@@ -142,6 +142,7 @@ if (!/^[0-9a-f]{64}$/.test(expectedCert)) fail(`${signingFile}: certSha256 (the 
 const { env, sdk } = androidSdk(process.env)
 const tools = {
   aapt: findBuildTool(sdk, 'aapt'),
+  aapt2: findBuildTool(sdk, 'aapt2'),
   apksigner: findBuildTool(sdk, 'apksigner'),
   zipalign: findBuildTool(sdk, 'zipalign'),
 }
@@ -205,7 +206,8 @@ function run(command, args, options = {}) {
   console.log(`\n> ${basename(command)} ${args.join(' ')}`)
   execFileSync(command, args, { cwd: root, stdio: 'inherit', shell: windows, ...options })
 }
-const capture = (command, args) => execFileSync(command, args, { encoding: 'utf8', shell: windows && command.endsWith('.bat') })
+const capture = (command, args) =>
+  execFileSync(command, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, shell: windows && command.endsWith('.bat') })
 
 const checks = []
 const check = (name, ok, value) => checks.push([name, Boolean(ok), value])
@@ -351,7 +353,11 @@ function inspectApk(file) {
   const badging = capture(tools.aapt.file, ['dump', 'badging', file])
   const field = (pattern) => pattern.exec(badging)?.[1] ?? null
   const signer = capture(tools.apksigner.file, ['verify', '--verbose', '--print-certs', file])
-  const tree = capture(tools.aapt.file, ['dump', 'xmltree', file, 'res/xml/network_security_config.xml'])
+  // Release builds shorten resource paths (res/xml/... becomes res/Xy.xml): find the file by its name.
+  const resources = capture(tools.aapt2.file, ['dump', 'resources', file])
+  const networkFile = /xml\/network_security_config\s+\(\)\s+\(file\)\s+(\S+)/.exec(resources)?.[1]
+  if (!networkFile) throw new Error('the APK has no network_security_config resource')
+  const tree = capture(tools.aapt.file, ['dump', 'xmltree', file, networkFile])
   const base = /E: base-config[\s\S]*?cleartextTrafficPermitted=\(type 0x12\)(0x[0-9a-f]+)/.exec(tree)?.[1]
   const domains = (tree.match(/E: domain-config/g) ?? []).length
   const httpHosts = environment === 'uat' && new URL(settings.apiUrl).protocol === 'http:' ? 1 : 0
