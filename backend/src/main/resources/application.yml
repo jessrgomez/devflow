@@ -3,10 +3,11 @@
 spring:
   application:
     name: devflow
-  # The "demo" profile loads the demo data (people, projects, tasks, chat...).
-  # Run with another profile, e.g. --spring.profiles.active=prod, for an empty database.
-  profiles:
-    default: demo
+  # No default environment: choose one with SPRING_PROFILES_ACTIVE (EnvironmentGuard stops the start
+  # otherwise). dev: a developer's own backend (add demo for the sample data: dev,demo). uat: the QA
+  # test backend. prod: the live one. See docs/environments/.
+  # These settings are the shared ones and dev's; application-uat.yml and application-prod.yml change
+  # what those need.
 
   datasource:
     # Connections use UTC, so DATETIME columns always hold UTC times.

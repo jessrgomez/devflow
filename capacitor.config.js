@@ -17,6 +17,10 @@
  *                            server, `npm run dev:android`: http://10.0.2.2:5173 from the emulator),
  *                            so changes show up without rebuilding the app. It passes /api on to the
  *                            API like it does for the browser. Unset: the built-in pages.
+ *   DEVFLOW_ENV              dev or uat: the DevFlow DEV / UAT app's pages (dist-android-dev,
+ *                            dist-android-uat; npm run android:dev / android:uat,
+ *                            scripts/build-android-apk.mjs). UAT needs DEVFLOW_ANDROID_API_URL: it never
+ *                            falls back to another server. Unset: the local build (dist-android).
  *   DEVFLOW_DEMO=1           The DevFlow Demo APK (`npm run android:demo`, scripts/build-demo-apk.mjs):
  *                            the demo build of the pages (dist-demo, mock data, no server). Unset:
  *                            the real app.
@@ -24,11 +28,9 @@
  * ES module (package.json "type": "module") exported as module.exports, which the Capacitor CLI
  * loads with require(): this needs Node 22.12 or later (Capacitor 8 needs Node 22 anyway).
  */
-import { checkServerUrl } from './src/platform/serverUrl.js'
+import { androidBuildSettings, checkServerUrl } from './src/platform/serverUrl.js'
 
-const EMULATOR_API_URL = 'http://10.0.2.2:8080'
-
-const apiUrl = checkServerUrl('DEVFLOW_ANDROID_API_URL', process.env.DEVFLOW_ANDROID_API_URL || EMULATOR_API_URL)
+const { apiUrl, webDir } = androidBuildSettings(process.env)
 const devServerUrl = process.env.DEVFLOW_APP_URL ? checkServerUrl('DEVFLOW_APP_URL', process.env.DEVFLOW_APP_URL) : null
 const demo = process.env.DEVFLOW_DEMO === '1'
 
@@ -37,7 +39,7 @@ const config = {
   appName: 'DevFlow',
   // The Android build of the pages (`vite build --mode android`), or the demo's (`--mode demo`).
   // The Demo APK's own package name and label come from Gradle (-PdevflowDemo, android/app/build.gradle).
-  webDir: demo ? 'dist-demo' : 'dist-android',
+  webDir: demo ? 'dist-demo' : webDir,
   ...(devServerUrl && {
     server: {
       url: devServerUrl,

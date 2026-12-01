@@ -24,19 +24,25 @@ Needs Docker with Compose v2 on the server.
    | `DEVFLOW_DB_PASSWORD` | A long random password for the database |
    | `DEVFLOW_PUBLIC_URL` | The address people open, e.g. `https://devflow.example.com` |
    | `DEVFLOW_ADMIN_EMAIL`, `DEVFLOW_ADMIN_PASSWORD` | The first admin (10 to 64 characters). Remove them after signing in |
-   | `DEVFLOW_SECURE_COOKIES` | Keep `true` behind HTTPS |
+   | `DEVFLOW_SECURE_COOKIES` | Keep `true` behind HTTPS (the `prod` profile refuses to start otherwise) |
+   | `DEVFLOW_DB_MIGRATE` | `true` only for a start that should create or change the tables (the first one, an upgrade), after a backup; then back to `false` |
    | `DEVFLOW_GITHUB_WEBHOOK_SECRET`, `DEVFLOW_DEPLOY_TOKEN` | Optional, see [Git integration](#github-integration) and [deployment reporting](#reporting-deployments-from-ci) |
 
 2. Build and start:
 
    ```bash
-   docker compose up -d --build
+   DEVFLOW_DB_MIGRATE=true docker compose up -d --build   # first start: create the tables
    docker compose logs -f app          # wait for "Started DevflowApplication"
-   curl http://127.0.0.1:8080/api/health   # {"status":"up"}
+   curl http://127.0.0.1:8080/api/health   # {"status":"up","environment":"prod"}
    ```
 
-   The database starts empty (the `prod` profile: no demo data). Flyway creates the tables on the first
-   start and applies new migrations on every upgrade.
+   The database starts empty (the `prod` profile: no demo data; the demo profile is refused). In `prod`,
+   Flyway changes the database only on a start with `DEVFLOW_DB_MIGRATE=true`; any other start only
+   validates, and stops if a migration (schema or data) hasn't been applied. The value stays in the
+   container's settings, so afterwards set it back to `false` and run `docker compose up -d` again. The
+   `prod` profile also refuses to start without its own database settings and password, secure cookies
+   and an `https://` `DEVFLOW_PUBLIC_URL`
+   (see [docs/environments/production-readiness.md](docs/environments/production-readiness.md)).
 
 3. Point the reverse proxy at `127.0.0.1:8080` (the port is only published to the server itself).
 
@@ -90,7 +96,8 @@ server {
 
 ```bash
 git pull
-docker compose up -d --build     # migrations run on start; everyone signs in again (sessions are in memory)
+# back up first (below), then: migrations run on this start only; everyone signs in again (sessions are in memory)
+DEVFLOW_DB_MIGRATE=true docker compose up -d --build
 ```
 
 ### Backups
@@ -110,7 +117,8 @@ npm ci && npm run build                          # the app, into dist/
 cd backend && ./mvnw package -DskipTests         # the API, into target/devflow-backend-0.1.0.jar
 
 DEVFLOW_STATIC_DIR=/path/to/devflow/dist \
-SPRING_PROFILES_ACTIVE=prod \
+SPRING_PROFILES_ACTIVE=prod DEVFLOW_DB_MIGRATE=true \
+DEVFLOW_DB_HOST=localhost DEVFLOW_DB_NAME=devflow DEVFLOW_DB_USER=devflow \
 DEVFLOW_DB_PASSWORD=... DEVFLOW_SECURE_COOKIES=true DEVFLOW_CORS_ORIGINS=https://devflow.example.com \
 DEVFLOW_ADMIN_EMAIL=... DEVFLOW_ADMIN_PASSWORD=... \
 java -jar target/devflow-backend-0.1.0.jar

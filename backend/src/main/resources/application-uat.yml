@@ -1,0 +1,18 @@
+# UAT: the backend QA tests the real app against (docs/environments/uat-setup.md). Its own database
+# (a name with "uat", e.g. devflow_uat) and account; no demo data (EnvironmentGuard refuses the demo
+# profile here). Accounts: the first admin (DEVFLOW_ADMIN_*) creates the QA accounts in Team & Roles.
+spring:
+  datasource:
+    # No defaults: a missing setting stops the start instead of reaching another database.
+    url: jdbc:mysql://${DEVFLOW_DB_HOST:localhost}:${DEVFLOW_DB_PORT:3306}/${DEVFLOW_DB_NAME}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8
+    username: ${DEVFLOW_DB_USER}
+    password: ${DEVFLOW_DB_PASSWORD}
+
+server:
+  # Next to a DEV backend on the same computer (8080).
+  port: ${DEVFLOW_PORT:8081}
+
+devflow:
+  # No browser origin calls UAT directly by default: its web pages come from its own address
+  # (DEVFLOW_STATIC_DIR), the Android app uses tokens (app-origins).
+  cors-allowed-origins: ${DEVFLOW_CORS_ORIGINS:}

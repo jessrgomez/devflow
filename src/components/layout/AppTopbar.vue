@@ -5,6 +5,7 @@ import LiveStatus from './LiveStatus.vue'
 import NotificationMenu from './NotificationMenu.vue'
 import ProjectSelector from './ProjectSelector.vue'
 import ConnectionStatus from './ConnectionStatus.vue'
+import EnvironmentBadge from './EnvironmentBadge.vue'
 import SyncStatus from './SyncStatus.vue'
 import UserMenu from './UserMenu.vue'
 
@@ -33,6 +34,7 @@ const emit = defineEmits(['open-nav'])
     <GlobalSearch />
 
     <div class="topbar__actions">
+      <EnvironmentBadge />
       <ConnectionStatus />
       <SyncStatus />
       <LiveStatus />

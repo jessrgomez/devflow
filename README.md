@@ -47,8 +47,9 @@ npm test          # unit tests (Vitest); npm run test:watch while working
 On Windows, run `npm test` from a path with the folder's real capitalization (`C:\Users\...`, not
 `c:\users\...`): from a differently capitalized path, Vitest loads itself twice and reports "0 test" in every file.
 
-Since Phase 7 you sign in, so **start the backend first** (MySQL, then `mvnw spring-boot:run` in `backend/`,
-see [`backend/README.md`](backend/README.md)). The dev server passes every `/api` request to it
+Since Phase 7 you sign in, so **start the backend first** (MySQL, then `SPRING_PROFILES_ACTIVE=dev,demo mvnw spring-boot:run`
+in `backend/`, or `npm run backend:dev`; see [`backend/README.md`](backend/README.md) and
+[`docs/environments/development-setup.md`](docs/environments/development-setup.md)). The dev server passes every `/api` request to it
 (`http://127.0.0.1:8080`, or set `DEVFLOW_API_URL`). The demo accounts (`firstname.lastname@devflow.example`)
 all use the password `DevFlow-demo-2026`. To list them on the sign-in page while developing, create `.env.local`
 with `VITE_SHOW_DEMO_ACCOUNTS=true` and restart `npm run dev` (they never show in a production build).
@@ -64,6 +65,11 @@ DevFlow also runs as an Android app: the same Vue app, in an Android WebView, on
 "Pending sync". Back online, **Sync** sends them to the server (sending changes made offline, below). Other pages
 say they need a connection.
 
+- **Environments (Step 12):** besides this local build and the DevFlow Demo, `npm run android:dev` and
+  `npm run android:uat` build the **DevFlow DEV** and **DevFlow UAT** apps (`com.jessrgomez.devflow.dev` / `.uat`,
+  installable side by side), each tied to its own backend, database and accounts. The backend needs
+  `SPRING_PROFILES_ACTIVE` (`dev`, `uat` or `prod`; no default). See
+  [docs/environments/](docs/environments/environment-architecture.md).
 - **Pages built into the app:** `npm run android:sync` builds the pages (`vite build --mode android`, into
   `dist-android/`) and copies them into the app. The app opens them from `https://localhost` and calls the API at
   the address built into it (`DEVFLOW_ANDROID_API_URL`).
@@ -885,7 +891,8 @@ whole workspace).
 The **backend** in [`backend/`](backend/): a Spring Boot 4.1 REST API (Java 21) that stores everything in
 MySQL 8.4, with Flyway migrations. Setup, settings and the full API reference are in
 [`backend/README.md`](backend/README.md). In short: create a `devflow` database, then run
-`./mvnw spring-boot:run` in `backend/` (only a JDK 21 is needed; the Maven Wrapper downloads Maven).
+`SPRING_PROFILES_ACTIVE=dev,demo ./mvnw spring-boot:run` in `backend/` (only a JDK 21 is needed; the Maven
+Wrapper downloads Maven).
 
 - **Every endpoint the frontend services list** (projects, tasks, the current sprint, activity, QA summary,
   test cases, results, Team Chat, notifications), returning the same JSON shapes as `src/services/` do today.

@@ -8,12 +8,14 @@ vi.mock('@/platform/offlineSync.js', () => ({
   createSyncRunner: () => ({ run: native.run }),
   readSyncQueue: native.readSyncQueue,
 }))
-vi.mock('@/platform/deviceSession.js', () => ({ deviceSession: { signInGeneration: () => 1 } }))
+const device = vi.hoisted(() => ({ verifyServer: vi.fn() }))
+vi.mock('@/platform/deviceSession.js', () => ({ deviceSession: { signInGeneration: () => 1, verifyServer: device.verifyServer } }))
 
 const { useSyncStore } = await import('./syncStore.js')
 const { useAuthStore } = await import('./authStore.js')
 const { useWorkspaceStore } = await import('./workspaceStore.js')
 const { useLiveStore } = await import('./liveStore.js')
+const { useToastStore } = await import('./toastStore.js')
 
 const summary = (extra = {}) => ({ sent: 0, conflicts: 0, blocked: 0, failed: 0, stopped: null, ...extra })
 
@@ -37,6 +39,22 @@ describe('sync store', () => {
     native.run.mockReset()
     native.readSyncQueue.mockReset()
     native.readSyncQueue.mockResolvedValue({ operations: [], mappings: [] })
+    device.verifyServer.mockReset()
+    device.verifyServer.mockResolvedValue(undefined)
+  })
+
+  it('another environment’s server (Step 12): nothing is sent, the queue isn’t touched, and it is said even without Sync now', async () => {
+    signedIn()
+    const mismatch = Object.assign(new Error('This is the DevFlow UAT app, but its server address leads to a DEV server.'), {
+      code: 'environment_mismatch',
+    })
+    device.verifyServer.mockRejectedValue(mismatch)
+    const errors = vi.spyOn(useToastStore(), 'error')
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(await useSyncStore().sync()).toBeNull()
+    expect(native.run).not.toHaveBeenCalled()
+    expect(native.readSyncQueue).not.toHaveBeenCalled()
+    expect(errors).toHaveBeenCalledWith(mismatch.message)
   })
 
   it('doesn’t run offline or signed out', async () => {

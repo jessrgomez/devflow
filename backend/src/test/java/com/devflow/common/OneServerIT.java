@@ -20,7 +20,8 @@ class OneServerIT extends ApiIntegrationTest {
     void healthNeedsNoSignIn() throws Exception {
         mvc.perform(get("/api/health"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("up"));
+                .andExpect(jsonPath("$.status").value("up"))
+                .andExpect(jsonPath("$.environment").value("test"));
     }
 
     @Test

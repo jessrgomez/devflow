@@ -26,11 +26,17 @@ services:
         condition: service_healthy
     environment:
       DEVFLOW_DB_HOST: db
+      # The prod profile has no database defaults: name and account are given here.
+      DEVFLOW_DB_NAME: devflow
+      DEVFLOW_DB_USER: devflow
       DEVFLOW_DB_PASSWORD: ${DEVFLOW_DB_PASSWORD}
       # The address people open DevFlow at (the live connection only accepts pages from it).
       DEVFLOW_CORS_ORIGINS: ${DEVFLOW_PUBLIC_URL:?Set DEVFLOW_PUBLIC_URL in .env}
       DEVFLOW_SECURE_COOKIES: ${DEVFLOW_SECURE_COOKIES:-true}
       DEVFLOW_SESSION_TIMEOUT: ${DEVFLOW_SESSION_TIMEOUT:-8h}
+      # Schema changes (Flyway) only on a start with DEVFLOW_DB_MIGRATE=true: the first one, and upgrades.
+      # Any other start only validates: a migration not applied yet stops it.
+      DEVFLOW_DB_MIGRATE: ${DEVFLOW_DB_MIGRATE:-false}
       # First admin of the empty database; remove from .env once you can sign in.
       DEVFLOW_ADMIN_EMAIL: ${DEVFLOW_ADMIN_EMAIL:-}
       DEVFLOW_ADMIN_PASSWORD: ${DEVFLOW_ADMIN_PASSWORD:-}

@@ -1,7 +1,7 @@
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import { checkServerUrl } from './src/platform/serverUrl.js'
+import { androidBuildSettings } from './src/platform/serverUrl.js'
 
 // The Spring Boot API (backend/). Requests to /api are passed through to it, so the
 // browser sees one origin: the session cookie and CSRF token work without CORS.
@@ -17,10 +17,13 @@ const apiProxy = {
   },
 }
 
-// The Android app's build (`vite build --mode android`, run by `npm run android:sync`): its own
-// folder, with the API's address built in (DEVFLOW_ANDROID_API_URL). Default: the API on this
-// computer as the Android emulator sees it. Other builds: '' (the browser calls /api on its origin).
-const EMULATOR_API_URL = 'http://10.0.2.2:8080'
+// The Android app's build (`vite build --mode android`): its own folder, with the API's address
+// built in (DEVFLOW_ANDROID_API_URL) and its environment (DEVFLOW_ENV): unset for the local build
+// (`npm run android:sync`), dev or uat for the DevFlow DEV / UAT apps (`npm run android:dev`,
+// `android:uat`, scripts/build-android-apk.mjs), each in its own folder (dist-android-dev...). The
+// UAT app must be given its server; the others default to the API on this computer as the Android
+// emulator sees it (src/platform/serverUrl.js). Other builds: '' (the browser calls /api on its
+// origin) and no environment (docs/environments/).
 
 // The DevFlow Demo (`vite build --mode demo`, run by `npm run android:demo`; `vite --mode demo` to try
 // it in a browser): mock data on the device, no server (src/demo/). Every other build gets '' and
@@ -44,34 +47,57 @@ function leaveOutDemo() {
   }
 }
 
-export default defineConfig(({ mode, command }) => ({
-  plugins: [vue(), command === 'build' && mode !== DEMO_MODE && leaveOutDemo()],
-  define: {
-    'import.meta.env.VITE_APP_MODE': JSON.stringify(mode === DEMO_MODE ? DEMO_MODE : ''),
-    'import.meta.env.VITE_ANDROID_API_URL': JSON.stringify(
-      mode === 'android'
-        ? checkServerUrl('DEVFLOW_ANDROID_API_URL', process.env.DEVFLOW_ANDROID_API_URL || EMULATOR_API_URL)
-        : '',
-    ),
-  },
-  build: {
-    outDir: { android: 'dist-android', [DEMO_MODE]: 'dist-demo' }[mode] ?? 'dist',
-  },
-  resolve: {
-    alias: {
-      // Lets us write `@/components/...` instead of long relative paths.
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
+/**
+ * Android builds: devflow-build.json next to index.html, what this build was made for. Read back from
+ * the APK by scripts/build-android-apk.mjs, which checks the right pages were packaged. No secrets:
+ * the server address is in the app's code anyway.
+ */
+function androidBuildInfo(android) {
+  const info = {
+    environment: android.environment || 'local',
+    apiUrl: android.apiUrl,
+    version: process.env.DEVFLOW_APP_VERSION ?? '',
+    commit: process.env.DEVFLOW_BUILD_COMMIT ?? '',
+  }
+  return {
+    name: 'devflow-android-build-info',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'devflow-build.json', source: `${JSON.stringify(info, null, 2)}\n` })
     },
-  },
-  server: {
-    proxy: apiProxy,
-    // `cap sync` copies the build into android/: not a reason to reload open pages.
-    watch: { ignored: ['**/android/**'] },
-  },
-  preview: { proxy: apiProxy },
-  // Unit tests ("npm test"): the pure logic and the services, in Node (no browser needed).
-  test: {
-    environment: 'node',
-    include: ['src/**/*.test.js'],
-  },
-}))
+  }
+}
+
+export default defineConfig(({ mode, command }) => {
+  const android = mode === 'android' ? androidBuildSettings(process.env) : null
+  return {
+    plugins: [vue(), command === 'build' && mode !== DEMO_MODE && leaveOutDemo(), android && androidBuildInfo(android)],
+    define: {
+      'import.meta.env.VITE_APP_MODE': JSON.stringify(mode === DEMO_MODE ? DEMO_MODE : ''),
+      'import.meta.env.VITE_ANDROID_API_URL': JSON.stringify(android ? android.apiUrl : ''),
+      // src/config/environment.js: '' everywhere but the DevFlow DEV and UAT apps.
+      'import.meta.env.VITE_APP_ENV': JSON.stringify(android ? android.environment : ''),
+      'import.meta.env.VITE_APP_VERSION': JSON.stringify(android ? (process.env.DEVFLOW_APP_VERSION ?? '') : ''),
+      'import.meta.env.VITE_BUILD_COMMIT': JSON.stringify(android ? (process.env.DEVFLOW_BUILD_COMMIT ?? '') : ''),
+    },
+    build: {
+      outDir: android ? android.webDir : mode === DEMO_MODE ? 'dist-demo' : 'dist',
+    },
+    resolve: {
+      alias: {
+        // Lets us write `@/components/...` instead of long relative paths.
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
+      },
+    },
+    server: {
+      proxy: apiProxy,
+      // `cap sync` copies the build into android/: not a reason to reload open pages.
+      watch: { ignored: ['**/android/**'] },
+    },
+    preview: { proxy: apiProxy },
+    // Unit tests ("npm test"): the pure logic and the services, in Node (no browser needed).
+    test: {
+      environment: 'node',
+      include: ['src/**/*.test.js'],
+    },
+  }
+})
