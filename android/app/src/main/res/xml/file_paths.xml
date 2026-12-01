@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  What the app's FileProvider may hand to another app: Capacitor uses it for a photo taken from a file
-  input (an attachment or evidence taken with the camera, BridgeWebChromeClient.createImageFile: the
-  camera app writes it into the app's own Pictures folder). Nothing else: not the phone's shared
-  storage, not the app's cache, files or database.
+  What the app's FileProvider may hand to another app: Capacitor uses it only for a photo taken from a
+  file input that asks for the camera (BridgeWebChromeClient.createImageFile: the camera app writes it
+  into the app's own Pictures folder). DevFlow's attachment and evidence inputs open the file picker
+  instead, so today nothing uses it. Nothing else is shared: not the phone's storage, not the app's
+  cache, files or database.
 -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <external-files-path name="my_images" path="Pictures/" />

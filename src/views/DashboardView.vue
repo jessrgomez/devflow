@@ -251,6 +251,10 @@ const workspaceOverview = computed(() => {
   ]
 })
 const canManageUsers = computed(() => auth.can(PERMISSIONS.VIEW_USERS))
+// "No projects yet": only those who may create one are told to, and only those who may open
+// Projects get the link (others would land on "no access").
+const canCreateProjects = computed(() => auth.can(PERMISSIONS.CREATE_PROJECTS))
+const canOpenProjects = computed(() => auth.canOpenModule('projects'))
 
 const firstName = computed(() => workspace.currentUser?.name.split(' ')[0] ?? '')
 
@@ -314,10 +318,12 @@ const todayLabel = formatLongDate()
       v-else-if="hasNoProjects"
       icon="folder"
       title="No projects yet"
-      description="The dashboard shows a project's work. Create a project, or ask a manager to add you to one."
+      :description="canCreateProjects
+        ? 'The dashboard shows a project’s work. Create the first project to get started.'
+        : 'The dashboard shows a project’s work. A manager or admin can add you to a project.'"
       class="dashboard__error"
     >
-      <RouterLink :to="{ name: 'projects' }" class="btn btn--secondary btn--sm">Go to Projects</RouterLink>
+      <RouterLink v-if="canOpenProjects" :to="{ name: 'projects' }" class="btn btn--secondary btn--sm">Go to Projects</RouterLink>
     </StateMessage>
 
     <template v-else>

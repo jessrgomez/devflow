@@ -11,19 +11,22 @@
  *   DEVFLOW_PROD_API_URL / DEVFLOW_UAT_API_URL   the server, required (prod: a public https:// one)
  *   DEVFLOW_SIGNING_PROPERTIES   the signing settings, default %USERPROFILE%\.devflow\signing\release\
  *                                release.properties (prod) or ...\signing\uat\uat.properties (uat):
- *                                storeFile, keyAlias, certSha256 (the certificate the result must carry),
- *                                and only for a key whose passwords may be kept there, storePassword /
- *                                keyPassword (docs/release/signing-key-management.md)
+ *                                storeFile, keyAlias, and only for the UAT key storePassword / keyPassword
+ *                                (docs/release/signing-key-management.md). The certificate a release must
+ *                                carry is pinned in the repo (android/signing-certificates.properties), not
+ *                                taken from this file.
  *   DEVFLOW_SIGNING_STORE_PASSWORD / DEVFLOW_SIGNING_KEY_PASSWORD   otherwise; asked for (hidden) when unset
  *   DEVFLOW_BUNDLETOOL_JAR       bundletool-all, to check the AAB; default the newest
  *                                %USERPROFILE%\.devflow\tools\bundletool-all-*.jar
  *   DEVFLOW_ARTIFACTS_DIR        default %USERPROFILE%\DevFlowArtifacts
- *   DEVFLOW_RELEASE_DRY_RUN=1    prod only: a test of this pipeline (e.g. with a throwaway key): no tag
- *                                needed, written to <artifacts>/pipeline-test/ as
+ *   DEVFLOW_RELEASE_DRY_RUN=1    prod only: a test of this pipeline with a THROWAWAY key (its settings in
+ *                                DEVFLOW_SIGNING_PROPERTIES, with its certSha256; a pinned DevFlow key is
+ *                                refused): no tag needed, written to <artifacts>/pipeline-test/ as
  *                                DevFlow-v<version>-PIPELINE-TEST-<commit>.*, never to production/
  *
- *   1. checks: no uncommitted changes; prod: HEAD is tagged v<version>; the version is higher than
- *      every release kept; the server; the signing settings; the tools; no target file exists
+ *   1. checks: no uncommitted changes, no local .env files, node_modules as package-lock.json says; prod:
+ *      HEAD has the annotated tag v<version>; the version is higher than every release kept; the server;
+ *      the signing settings and the pinned certificate; the tools; no target file exists
  *   2. the pages (vite build --mode android → dist-android-<env>) and cap sync, with DEVFLOW_ENV
  *   3. gradlew --no-daemon assembleRelease (+ bundleRelease for prod) -PdevflowEnv=<env>; the passwords
  *      reach that process only, as environment variables
@@ -42,7 +45,7 @@ import {
   chmodSync, closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import process from 'node:process'
 import { androidBuildSettings } from '../src/platform/serverUrl.js'
 import { android, androidSdk, findBuildTool, git, hasChanges, localSecrets, readVersion, readZip, root, windows } from './android-tools.mjs'
@@ -93,8 +96,20 @@ if (hasChanges()) fail('there are uncommitted changes (or new files): a release 
 const commit = git('rev-parse', '--short', 'HEAD')
 const tag = `v${versionName}`
 const tagged = git('tag', '--points-at', 'HEAD').split(/\r?\n/).includes(tag)
-if (environment === 'prod' && !dryRun && !tagged) {
-  fail(`HEAD (${commit}) isn't tagged ${tag}. Tag the release commit first: git tag -a ${tag} -m "DevFlow ${versionName}"`)
+if (environment === 'prod' && !dryRun) {
+  if (!tagged) fail(`HEAD (${commit}) isn't tagged ${tag}. Tag the release commit first: git tag -a ${tag} -m "DevFlow ${versionName}"`)
+  if (git('cat-file', '-t', `refs/tags/${tag}`) !== 'tag') fail(`${tag} is a lightweight tag: make it annotated (git tag -a ${tag} -m "DevFlow ${versionName}")`)
+}
+
+// What vite reads besides the commit: local .env files (ignored by Git) could switch on development code.
+const envFiles = readdirSync(root).filter((name) => /^\.env(\..+)?$/.test(name) && name !== '.env.example')
+if (envFiles.length) fail(`local settings files would go into the build: ${envFiles.join(', ')}. Move them out of the repo for a release build.`)
+// The dependencies as package-lock.json says (missing, extra or other versions stop it). Packages
+// changed by hand aren't seen: run npm ci before a production release (docs/release/release-checklist.md).
+try {
+  execFileSync('npm', ['ls', '--all'], { cwd: root, stdio: 'ignore', shell: windows })
+} catch {
+  fail('node_modules doesn\'t match package-lock.json (npm ls --all fails): run npm ci, then build again.')
 }
 
 const artifacts = resolve(process.env.DEVFLOW_ARTIFACTS_DIR || join(homedir(), 'DevFlowArtifacts'))
@@ -108,36 +123,64 @@ const targets = { apk: join(targetDir, `${stem}.apk`), ...(build.bundle && { aab
 for (const target of Object.values(targets)) {
   if ((target + sep).startsWith(join(artifacts, 'demo') + sep)) fail(`refusing to write into the demo's folder: ${target}`)
   if (target.startsWith(join(android, 'app', 'build') + sep)) fail('the target must be outside the Gradle build folder')
-  if (existsSync(target)) fail(`${target} exists already; it is never replaced. Raise the version (android/version.properties).`)
+  if (existsSync(target)) {
+    fail(dryRun
+      ? `${target} exists already: delete the earlier pipeline test's files (pipeline-test\\), then run it again.`
+      : `${target} exists already; it is never replaced. Raise the version (android/version.properties).`)
+  }
 }
 
 // versionCode: higher than every release of this app kept in the target folder (Android refuses lower).
+// Every .json in the folder and below it (superseded\ too); one that can't be read stops the build.
 if (!dryRun) {
-  const kept = existsSync(targetDir) ? readdirSync(targetDir).filter((name) => name.endsWith('.json')) : []
-  for (const name of kept) {
+  for (const file of jsonFiles(targetDir)) {
     let info
     try {
-      info = JSON.parse(readFileSync(join(targetDir, name), 'utf8'))
+      info = JSON.parse(readFileSync(file, 'utf8').trimStart())
     } catch {
-      continue
+      fail(`can't read ${file} to compare versions: fix or move it.`)
     }
     if (info.applicationId === build.appId && String(info.buildType ?? '').startsWith('release') && Number(info.versionCode) >= versionCode) {
-      fail(`${name} already has versionCode ${info.versionCode}: raise versionCode in android/version.properties above it.`)
+      fail(`${relative(targetDir, file)} already has versionCode ${info.versionCode}: raise versionCode in android/version.properties above it.`)
     }
   }
 }
 
 // Signing: the settings file, its certificate, the passwords (never printed).
+if (dryRun && !process.env.DEVFLOW_SIGNING_PROPERTIES) {
+  fail('a pipeline test needs DEVFLOW_SIGNING_PROPERTIES: a throwaway key\'s settings, never the release or UAT key')
+}
 const signingFile = resolve(process.env.DEVFLOW_SIGNING_PROPERTIES || build.signing)
 if (!existsSync(signingFile)) fail(`no signing settings at ${signingFile} (docs/release/signing-key-management.md)`)
-if ((signingFile + sep).startsWith(root + sep)) fail('the signing settings must be outside the repo')
+if (isInside(signingFile, root)) fail('the signing settings must be outside the repo')
 const signing = readProperties(signingFile)
 const keystore = signing.storeFile && (isAbsolute(signing.storeFile) ? signing.storeFile : join(dirname(signingFile), signing.storeFile))
 if (!keystore || !existsSync(keystore)) fail(`${signingFile}: storeFile names no keystore`)
-if ((resolve(keystore) + sep).startsWith(root + sep)) fail('the keystore must be outside the repo')
+if (isInside(resolve(keystore), root)) fail('the keystore must be outside the repo')
 if (!signing.keyAlias) fail(`${signingFile}: keyAlias is missing`)
-const expectedCert = String(signing.certSha256 ?? '').replace(/[^0-9a-f]/gi, '').toLowerCase()
-if (!/^[0-9a-f]{64}$/.test(expectedCert)) fail(`${signingFile}: certSha256 (the key's certificate SHA-256) is missing or not 64 hex digits`)
+if (environment === 'prod' && !dryRun && (signing.storePassword || signing.keyPassword)) {
+  fail(`${signingFile} holds a password: the upload key's passwords stay in your password manager (the build asks for them).`)
+}
+// The certificate: pinned in the repo, whatever settings file was given.
+const pins = readProperties(join(android, 'signing-certificates.properties'))
+const pinned = { prod: hex64(pins.prod), uat: hex64(pins.uat), debug: hex64(pins.debug) }
+const fromSettings = hex64(signing.certSha256)
+let expectedCert
+if (dryRun) {
+  if (!fromSettings) fail(`${signingFile}: certSha256 (the throwaway key's certificate SHA-256) is missing or not 64 hex digits`)
+  if (Object.values(pinned).includes(fromSettings)) fail('a pipeline test is signed with a throwaway key, not one of DevFlow\'s keys')
+  expectedCert = fromSettings
+} else {
+  expectedCert = pinned[environment]
+  if (!expectedCert) {
+    fail(`no ${environment} certificate in android/signing-certificates.properties: record the key's SHA-256 there and commit it first`)
+  }
+  if (fromSettings && fromSettings !== expectedCert) {
+    fail(`${signingFile}: its certSha256 isn't the ${environment} certificate pinned in android/signing-certificates.properties`)
+  }
+  const others = Object.entries(pinned).filter(([name, value]) => name !== environment && value === expectedCert)
+  if (others.length) fail(`the ${environment} certificate is the same as the ${others[0][0]} one: each key signs one kind of build`)
+}
 
 const { env, sdk } = androidSdk(process.env)
 const tools = {
@@ -173,15 +216,25 @@ try {
 } catch {
   fail(`another Android build seems to be running (${lock}). If none is, delete that file.`)
 }
+const releaseOutputs = [join(android, 'app', 'build', 'outputs', 'apk', 'release'), join(android, 'app', 'build', 'outputs', 'bundle', 'release')]
+// Ctrl+C skips the finally below: no signed files left in the build folder, no lock left behind. (The
+// next Gradle build stops on the wrong pages until npm run android:sync runs: checkDevflowPages.)
+process.on('SIGINT', () => {
+  for (const dir of releaseOutputs) rmSync(dir, { recursive: true, force: true })
+  closeSync(lockFd)
+  rmSync(lock, { force: true })
+  console.error('\nbuild-android-release: stopped. Run npm run android:sync before the next Android build.')
+  process.exit(130)
+})
 
 console.log(`${build.label} ${dryRun ? 'PIPELINE TEST' : environment === 'prod' ? 'release' : 'release candidate'}: ` +
   `${build.appId} ${appVersion} (${versionCode}), server ${settings.apiUrl}, commit ${commit}${tagged ? ` (${tag})` : ''}`)
 
 // The original variables, minus the ones that pick an environment or turn on development code.
-const localEnv = { ...env }
-for (const name of ['DEVFLOW_ENV', 'DEVFLOW_DEMO', 'DEVFLOW_APP_URL', 'NODE_ENV', 'DEVFLOW_SIGNING_STORE_PASSWORD', 'DEVFLOW_SIGNING_KEY_PASSWORD']) {
-  delete localEnv[name]
-}
+// (Windows variable names are case-insensitive: devflow_signing_store_password goes too.)
+const dropped = new Set(['DEVFLOW_ENV', 'DEVFLOW_DEMO', 'DEVFLOW_APP_URL', 'NODE_ENV', 'DEVFLOW_SIGNING_PROPERTIES',
+  'DEVFLOW_SIGNING_STORE_PASSWORD', 'DEVFLOW_SIGNING_KEY_PASSWORD'])
+const localEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !dropped.has(name.toUpperCase())))
 const pagesEnv = {
   ...localEnv,
   DEVFLOW_ENV: environment,
@@ -215,8 +268,7 @@ const check = (name, ok, value) => checks.push([name, Boolean(ok), value])
 let report
 try {
   // Nothing from an earlier build can be taken for this one.
-  rmSync(join(android, 'app', 'build', 'outputs', 'apk', 'release'), { recursive: true, force: true })
-  rmSync(join(android, 'app', 'build', 'outputs', 'bundle', 'release'), { recursive: true, force: true })
+  for (const dir of releaseOutputs) rmSync(dir, { recursive: true, force: true })
 
   // ---------- 2–3. Build ----------
   run('npx', ['vite', 'build', '--mode', 'android'], { env: pagesEnv })
@@ -232,10 +284,13 @@ try {
   check('APK label', apk.label === build.label, apk.label)
   check('APK version', apk.versionName === appVersion && apk.versionCode === String(versionCode), `${apk.versionName} (${apk.versionCode})`)
   check('APK not debuggable', !apk.debuggable, apk.debuggable ? 'DEBUGGABLE' : 'release')
-  check('APK signature verifies', apk.signer.verified, apk.signer.verified ? `v2 ${apk.signer.v2}, v3 ${apk.signer.v3}` : 'DOES NOT VERIFY')
+  check('APK signature verifies (v2 and v3)', apk.signer.verified && apk.signer.v2 && apk.signer.v3,
+    apk.signer.verified ? `v2 ${apk.signer.v2}, v3 ${apk.signer.v3}` : 'DOES NOT VERIFY')
   check('APK signed with the expected key', apk.signer.certSha256 === expectedCert, apk.signer.certSha256 ?? 'none')
   check('APK not debug-signed', apk.signer.dn && !/CN=Android Debug/i.test(apk.signer.dn), apk.signer.dn ?? 'no signer')
-  check('APK 16 KB aligned', apk.aligned, apk.aligned ? 'ok' : 'NOT ALIGNED')
+  check('APK 16 KB aligned (zip)', apk.aligned, apk.aligned ? 'ok' : 'NOT ALIGNED')
+  const apkElf = elfAlignment(apk.entries, 'lib/')
+  check('APK native libraries 16 KB aligned (ELF)', apkElf.ok, apkElf.text)
   checkContents('APK', apk.entries, 'assets/')
   check('APK network rules', apk.network.ok, apk.network.text)
 
@@ -247,7 +302,10 @@ try {
     check('AAB version', aab.versionName === appVersion && aab.versionCode === String(versionCode), `${aab.versionName} (${aab.versionCode})`)
     check('AAB not debuggable', !aab.debuggable, aab.debuggable ? 'DEBUGGABLE' : 'release')
     check('AAB signature verifies (jarsigner)', aab.verified, aab.verified ? 'jar verified' : 'DOES NOT VERIFY')
+    check('AAB exactly one signer', aab.signers === 1, `${aab.signers}`)
     check('AAB signed with the expected key', aab.certSha256 === expectedCert, aab.certSha256 ?? 'none')
+    const aabElf = elfAlignment(aab.entries, 'base/lib/')
+    check('AAB native libraries 16 KB aligned (ELF)', aabElf.ok, aabElf.text)
     checkContents('AAB', aab.entries, 'base/assets/')
   }
 
@@ -260,8 +318,13 @@ try {
   const toolchain = {
     node: process.version,
     java: firstLine(spawnSync(javaBin('java'), ['-version'], { encoding: 'utf8' }).stderr ?? '') || 'unknown',
+    gradle: /gradle-([\d.]+)-/.exec(readFileSync(join(android, 'gradle', 'wrapper', 'gradle-wrapper.properties'), 'utf8'))?.[1] ?? 'unknown',
+    androidGradlePlugin: /com\.android\.tools\.build:gradle:([\d.]+)/.exec(readFileSync(join(android, 'build.gradle'), 'utf8'))?.[1] ?? 'unknown',
     buildTools: tools.apksigner.version,
-    ...(bundletool && { bundletool: basename(bundletool) }),
+    ...(bundletool && {
+      bundletool: basename(bundletool),
+      bundletoolSha256: createHash('sha256').update(readFileSync(bundletool)).digest('hex'),
+    }),
   }
   const common = {
     applicationId: build.appId,
@@ -276,30 +339,41 @@ try {
     tag: tagged ? tag : null,
     buildType: environment === 'prod' ? 'release' : 'release (UAT release candidate, not production)',
     purpose: dryRun
-      ? 'PIPELINE TEST ONLY: signed with a throwaway key, never to be installed, distributed or uploaded'
+      ? 'PIPELINE TEST ONLY: signed with a throwaway key (none of DevFlow\'s pinned keys), never to be installed, distributed or uploaded'
       : environment === 'prod' ? 'production release (distribution needs the owner’s approval)' : 'internal QA release candidate (UAT server)',
     signingCertSha256: expectedCert,
     builtAt: new Date().toISOString(),
     toolchain,
     checks: Object.fromEntries(checks.map(([name, , value]) => [name, value])),
   }
-  report = {}
-  for (const [kind, target] of Object.entries(targets)) {
-    copyFileSync(outputs[kind], target, constants.COPYFILE_EXCL)
-    const sha256 = createHash('sha256').update(readFileSync(target)).digest('hex')
-    report[kind] = { file: basename(target), path: target, sizeBytes: statSync(target).size, sha256, format: kind.toUpperCase(), ...common }
-    if (kind === 'apk') report[kind].signatureSchemes = { v2: apk.signer.v2, v3: apk.signer.v3 }
-    writeFileSync(`${target}.json`, `${JSON.stringify(report[kind], null, 2)}\n`, { flag: 'wx' })
-    chmodSync(target, 0o444)
-    chmodSync(`${target}.json`, 0o444)
+  // All or nothing: if keeping one file fails, the others kept by this run go too.
+  const kept = []
+  const kinds = {}
+  try {
+    for (const [kind, target] of Object.entries(targets)) {
+      copyFileSync(outputs[kind], target, constants.COPYFILE_EXCL)
+      kept.push(target)
+      const sha256 = createHash('sha256').update(readFileSync(target)).digest('hex')
+      kinds[kind] = { file: basename(target), sizeBytes: statSync(target).size, sha256, format: kind.toUpperCase(), ...common }
+      if (kind === 'apk') kinds[kind].signatureSchemes = { v2: apk.signer.v2, v3: apk.signer.v3 }
+      writeFileSync(`${target}.json`, `${JSON.stringify(kinds[kind], null, 2)}\n`, { flag: 'wx' })
+      kept.push(`${target}.json`)
+    }
+    for (const file of kept) chmodSync(file, 0o444)
+  } catch (error) {
+    for (const file of kept) {
+      chmodSync(file, 0o644)
+      rmSync(file, { force: true })
+    }
+    throw error
   }
+  report = Object.fromEntries(Object.entries(kinds).map(([kind, item]) => [kind, { ...item, path: targets[kind] }]))
 } catch (error) {
   console.error(`\nbuild-android-release: ${error.message}`)
   process.exitCode = 1
 } finally {
   // Signed files only where they were kept, not in the build folder.
-  rmSync(join(android, 'app', 'build', 'outputs', 'apk', 'release'), { recursive: true, force: true })
-  rmSync(join(android, 'app', 'build', 'outputs', 'bundle', 'release'), { recursive: true, force: true })
+  for (const dir of releaseOutputs) rmSync(dir, { recursive: true, force: true })
   // ---------- 6. The local build's pages back in the Android project ----------
   try {
     run('npm', ['run', 'android:sync'], { env: localEnv })
@@ -315,7 +389,7 @@ if (report) {
     console.log(`  ${item.sizeBytes} bytes, SHA-256 ${item.sha256}`)
     console.log(`  ${item.applicationId} ${item.versionName} (${item.versionCode}), signing certificate SHA-256 ${item.signingCertSha256}`)
   }
-  if (dryRun) console.log('\nPIPELINE TEST: these files are signed with the test key. Never install, distribute or upload them.')
+  if (dryRun) console.log('\nPIPELINE TEST: these files are signed with a throwaway key. Never install, distribute or upload them; delete them after checking.')
   console.log('Nothing was distributed or uploaded. The Android project is back to the local build (DevFlow Local).')
 }
 
@@ -422,6 +496,7 @@ function inspectAab(file) {
     verified = false
   }
   const printed = capture(javaBin('keytool'), ['-printcert', '-jarfile', file])
+  const signers = (printed.match(/^Signer #\d+:/gm) ?? []).length
   const certSha256 = /SHA256:\s*([0-9A-F:]+)/i.exec(printed)?.[1]?.replace(/:/g, '').toLowerCase() ?? null
   return {
     valid,
@@ -431,6 +506,7 @@ function inspectAab(file) {
     versionName: attr('android:versionName'),
     debuggable: attr('android:debuggable') === 'true',
     verified,
+    signers,
     certSha256,
     entries: readZip(file),
   }
@@ -443,9 +519,64 @@ function readProperties(file) {
     const text = line.trim()
     if (!text || text.startsWith('#') || text.startsWith('!')) continue
     const at = text.search(/[=:]/)
-    if (at > 0) values[text.slice(0, at).trim()] = text.slice(at + 1).trim()
+    // Backslash escapes as Java reads them (Gradle reads the same file): C:\\keys\\x.jks is C:\keys\x.jks.
+    const unescape = (value) => value.replace(/\\(.)/g, (_, c) => ({ t: '\t', n: '\n', r: '\r', f: '\f' })[c] ?? c)
+    if (at > 0) values[text.slice(0, at).trim()] = unescape(text.slice(at + 1).trim())
   }
   return values
+}
+
+/** A certificate SHA-256 as 64 lower-case hex digits (colons and spaces dropped), or '' when it isn't one. */
+function hex64(value) {
+  const hex = String(value ?? '').replace(/[^0-9a-f]/gi, '').toLowerCase()
+  return /^[0-9a-f]{64}$/.test(hex) ? hex : ''
+}
+
+/** Whether a path is inside a folder (case-insensitive on Windows, where C:\Users and c:\users are one). */
+function isInside(path, folder) {
+  const norm = (value) => (windows ? resolve(value).toLowerCase() : resolve(value))
+  return (norm(path) + sep).startsWith(norm(folder) + sep)
+}
+
+/** Every .json file in a folder and its subfolders. */
+function jsonFiles(dir) {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? jsonFiles(join(dir, entry.name)) : entry.name.endsWith('.json') ? [join(dir, entry.name)] : [])
+}
+
+/**
+ * The native libraries' LOAD segments (ELF program headers): all aligned to 16 KB or more, as Google
+ * Play requires for Android 15+ devices with 16 KB pages. The zip check alone doesn't see this.
+ */
+function elfAlignment(entries, prefix) {
+  const libs = [...entries.keys()].filter((name) => name.startsWith(prefix) && name.endsWith('.so'))
+  const bad = []
+  for (const name of libs) {
+    const elf = entries.get(name)()
+    if (elf.readUInt32BE(0) !== 0x7f454c46) {
+      bad.push(`${name} (not ELF)`)
+      continue
+    }
+    const is64 = elf[4] === 2
+    const little = elf[5] === 1
+    const u16 = (at) => (little ? elf.readUInt16LE(at) : elf.readUInt16BE(at))
+    const u32 = (at) => (little ? elf.readUInt32LE(at) : elf.readUInt32BE(at))
+    const u64 = (at) => Number(little ? elf.readBigUInt64LE(at) : elf.readBigUInt64BE(at))
+    const phoff = is64 ? u64(0x20) : u32(0x1c)
+    const phentsize = u16(is64 ? 0x36 : 0x2a)
+    const phnum = u16(is64 ? 0x38 : 0x2c)
+    for (let i = 0; i < phnum; i += 1) {
+      const at = phoff + i * phentsize
+      if (u32(at) !== 1) continue // PT_LOAD only
+      const align = is64 ? u64(at + 0x30) : u32(at + 0x1c)
+      if (align < 16384) {
+        bad.push(`${name} (${align})`)
+        break
+      }
+    }
+  }
+  return { ok: bad.length === 0, text: bad.length ? `NOT ALIGNED: ${bad.join(', ')}` : `${libs.length} librar${libs.length === 1 ? 'y' : 'ies'} ok` }
 }
 
 function newest(dir, pattern) {

@@ -30,7 +30,13 @@ import process from 'node:process'
 import { androidBuildSettings } from '../src/platform/serverUrl.js'
 import { android, androidSdk, findBuildTool, git, hasChanges, localSecrets, readVersion, readZip, root, windows } from './android-tools.mjs'
 
-const VERSION = readVersion().versionName
+let VERSION
+try {
+  VERSION = readVersion().versionName
+} catch (error) {
+  console.error(`build-android-apk: ${error.message}`)
+  process.exit(1)
+}
 const ENVIRONMENTS = { dev: 'DEVFLOW_DEV_API_URL', uat: 'DEVFLOW_UAT_API_URL' }
 
 function fail(message) {

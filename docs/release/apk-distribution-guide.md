@@ -44,7 +44,7 @@ Android refuses an APK signed with a different key ("App not installed", or
 |---|---|---|
 | DevFlow UAT (debug, `npm run android:uat`) | UAT release candidate | Sync, then uninstall DevFlow UAT, then install. |
 | UAT release candidate | A newer UAT release candidate | Install over it (`adb install -r`): same key, higher versionCode. |
-| "DevFlow" debug (`com.jessrgomez.devflow`, 1.0, from before Step 13's local build change) | Production release | Uninstall the old one first. The local build is now "DevFlow Local" (`.local`) and never takes the production package. |
+| "DevFlow" debug (`com.jessrgomez.devflow`, 1.0, from before Step 13's local build change) | Production release, or the new "DevFlow Local" | Sync the old one, then uninstall it. The local build is now "DevFlow Local" (`.local`), a separate, empty app that never takes the production package. |
 | DevFlow Demo | anything else | Nothing: different packages install side by side. |
 
 ## Never

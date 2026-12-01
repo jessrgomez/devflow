@@ -30,6 +30,36 @@ export function isDevelopmentHost(host) {
 }
 
 /**
+ * Names that never belong to a public server: local, private-network and reserved ones. (.invalid
+ * isn't here: it never resolves, so the release pipeline test uses it for an app that reaches nothing.)
+ */
+const LOCAL_NAMES = /(^|\.)(localhost|local|internal|intranet|lan|home|corp|private|home\.arpa|test|example)$/
+
+/**
+ * A host the production app may use (`new URL(...).hostname`): a public name with a dot in it, or a
+ * public IPv4 address. Not this computer, a private, shared, link-local, multicast or reserved address,
+ * a single-label or local name, or any IPv6 literal (a production server has a name; its certificate
+ * is for that name).
+ */
+export function isPublicHost(hostname) {
+  const host = String(hostname ?? '').toLowerCase().replace(/\.$/, '')
+  if (!host || host.startsWith('[') || host.includes(':')) return false
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (ipv4) {
+    const [a, b] = ipv4.slice(1).map(Number)
+    return !(
+      a === 0 || a === 10 || a === 127 || a >= 224 || // this network, private, loopback, multicast/reserved
+      (a === 100 && b >= 64 && b <= 127) || // shared (carrier-grade NAT)
+      (a === 169 && b === 254) || // link-local
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && (b === 168 || b === 0)) ||
+      (a === 198 && (b === 18 || b === 19)) // benchmarking
+    )
+  }
+  return host.includes('.') && !LOCAL_NAMES.test(host)
+}
+
+/**
  * Android builds by environment: their own pages folder, whether the server must be given, and
  * whether it must be a public https:// one.
  */
@@ -70,7 +100,7 @@ export function androidBuildSettings(variables) {
   const apiUrl = checkServerUrl('DEVFLOW_ANDROID_API_URL', given || EMULATOR_API_URL)
   if (publicHttps) {
     const { protocol, hostname } = new URL(apiUrl)
-    if (protocol !== 'https:' || isDevelopmentHost(hostname)) {
+    if (protocol !== 'https:' || !isPublicHost(hostname)) {
       throw new Error(`The ${app} app’s server must be a public https:// address, not ${apiUrl}.`)
     }
     if (String(variables.DEVFLOW_APP_URL ?? '').trim()) {

@@ -22,6 +22,12 @@ keystore.properties
 signing*.properties
 release.properties
 uat.properties
+key.properties
+*.key
+*service-account*.json
+play-store*.json
+# The public certificate fingerprints (no keys, no passwords): kept in the repo on purpose.
+!signing-certificates.properties
 
 # Local environment files (never commit secrets)
 .env

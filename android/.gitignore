@@ -60,6 +60,12 @@ captures/
 *.pfx
 keystore.properties
 signing*.properties
+key.properties
+*.key
+*service-account*.json
+play-store*.json
+# The public certificate fingerprints (no keys, no passwords): kept in the repo on purpose.
+!signing-certificates.properties
 
 # External native build folder generated in Android Studio 2.2 and later
 .externalNativeBuild

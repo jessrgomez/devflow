@@ -53,8 +53,11 @@ if (!(devflowVersionCode ==~ /[1-9]\d{0,9}/) || (devflowVersionCode as long) > 2
 //   storePassword / keyPassword   only if the passwords may be kept in that file (the UAT key); for the
 //                production upload key they come from DEVFLOW_SIGNING_STORE_PASSWORD /
 //                DEVFLOW_SIGNING_KEY_PASSWORD (asked for by the script, never on a command line)
-// Nothing is read for debug builds. A release build without it stops (see the check at the end).
-def devflowSigningPath = System.getenv('DEVFLOW_SIGNING_PROPERTIES')
+// It is read only when a release task was asked for (assembleRelease, bundleRelease...), so a variable
+// left set in a shell doesn't touch debug, DEV, UAT or Demo builds. A release build without it stops
+// (see the check at the end).
+def devflowWantsRelease = gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }
+def devflowSigningPath = devflowWantsRelease ? System.getenv('DEVFLOW_SIGNING_PROPERTIES') : null
 def devflowSigning = null
 if (devflowSigningPath) {
     def signingFile = new File(devflowSigningPath)
@@ -107,6 +110,12 @@ android {
     // The UAT app doesn't get the debug build's "plain http to anywhere": its own network rules, HTTPS
     // only, plus plain http to its one server when given (-PdevflowHttpHost). DEV keeps the debug rules.
     if (devflowEnv == 'uat') {
+        // Written now, while Gradle configures the project: a `clean` in the same run would delete it
+        // again before it's used, and the app would silently get HTTPS-only rules. Run clean on its own.
+        if (gradle.startParameter.taskNames.any { it == 'clean' || it.endsWith(':clean') }) {
+            throw new GradleException('-PdevflowEnv=uat with clean in the same run loses the UAT network rules: ' +
+                'run gradlew clean on its own first.')
+        }
         def uatRes = layout.buildDirectory.dir('generated/devflow/uat/res').get().asFile
         def config = new File(uatRes, 'xml/network_security_config.xml')
         config.parentFile.mkdirs()
@@ -165,6 +174,11 @@ gradle.taskGraph.whenReady { graph ->
     if (release && devflowSigning == null) {
         throw new GradleException('A release build must be signed: set DEVFLOW_SIGNING_PROPERTIES ' +
             '(docs/release/signing-key-management.md). It is never left unsigned or debug-signed.')
+    }
+    // Android Studio's "Generate Signed Bundle / APK" passes its own key, which would replace this one.
+    if (release && project.hasProperty('android.injected.signing.store.file')) {
+        throw new GradleException('Release builds are signed by npm run android:release / android:release:uat, ' +
+            'not by Android Studio\'s "Generate Signed Bundle / APK" (its key would replace DevFlow\'s).')
     }
     if (debug && devflowProd) {
         throw new GradleException('-PdevflowEnv=prod is for release builds only (npm run android:release).')

@@ -1,5 +1,5 @@
 /*
- * The DevFlow DEV and UAT apps only talk to the server of their own environment: before signing in
+ * The DevFlow DEV, UAT and production apps only talk to the server of their own environment: before signing in
  * and before sending changes made offline, the server is asked which one it is (GET /api/health,
  * `environment`). Another answer (a DEV server at the UAT app's address, a production one, an older
  * server that doesn't say) stops there: nothing is signed in, nothing is sent, and the changes stay on

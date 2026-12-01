@@ -16,7 +16,8 @@ phone database, sign-in and pending changes. The version comes from `android/ver
 The first four are debug-signed test builds. The last two are release builds, not debuggable, signed with
 their own keys; see [android-release-build.md](../release/android-release-build.md). The plain package
 `com.jessrgomez.devflow` belongs to production alone. Before Step 13 the local build used it (as
-"DevFlow" 1.0); uninstall such an install before installing a production release.
+"DevFlow" 1.0). On a phone or emulator with that install, sync it, then uninstall it: the new "DevFlow
+Local" is a separate app and starts empty.
 
 ## How the DEV and UAT builds work
 

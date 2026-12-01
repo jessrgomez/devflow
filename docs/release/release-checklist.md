@@ -15,15 +15,19 @@ ticked only with evidence (a log, a file, a signed note), never from memory or b
 
 - [ ] `main` has everything. CI is green on the exact commit (frontend lint/test/build, backend verify, image).
 - [ ] `npm test` and `npm run lint` pass locally (from PowerShell; Git Bash can't run vitest).
+- [ ] Production: `npm ci` (dependencies exactly as the lockfile, nothing changed by hand), and no
+      `.env*` files in the repo folder.
 - [ ] `android/version.properties` raised: versionName per [versioning-policy.md](versioning-policy.md),
       versionCode higher than every build already handed out.
-- [ ] Production: tagged `git tag -a v<version> -m "DevFlow <version>"`, and the tag pushed.
+- [ ] Production: tagged `git tag -a v<version> -m "DevFlow <version>"` (annotated), and the tag pushed.
+- [ ] Production: the upload key's certificate is pinned (`prod=` in `android/signing-certificates.properties`).
 
 ## 3. Build ([android-release-build.md](android-release-build.md))
 
 - [ ] UAT candidate: `npm run android:release:uat`. Production: `npm run android:release`.
 - [ ] Every check printed `ok`, and the `.json` exists beside each file.
-- [ ] The signing certificate SHA-256 matches the one recorded for that key (release record below).
+- [ ] The signing certificate SHA-256 is the pinned one for that key (the script checks it; write it
+      in the release record).
 
 ## 4. Test on devices
 
@@ -33,7 +37,8 @@ On at least one **physical** phone, plus the emulator. Write down the model and 
 - [ ] Sign in online. Wrong password. Sign out (offline data wiped).
 - [ ] Each role (Admin, Manager, Member, Viewer): what they see and can do matches Team & Roles.
 - [ ] Modules:
-  - [ ] Dashboard (including a workspace with no projects)
+  - [ ] Dashboard (including a workspace with no projects; then create the first project and go back:
+        the dashboard fills in)
   - [ ] Projects, Project Board
   - [ ] My Tasks, Issues & Bugs, QA Center
   - [ ] Team Chat, Releases, Team & Roles
@@ -46,7 +51,8 @@ On at least one **physical** phone, plus the emulator. Write down the model and 
 - [ ] A role removed while the phone was offline: sync shows "Access changed", nothing applied.
 - [ ] Wrong server (e.g. the UAT app pointed at a DEV backend): sign-in blocked, nothing synced.
 - [ ] Android back button, keyboard covering fields, rotation, 320 px wide screen.
-- [ ] Camera photo as an attachment or QA evidence.
+- [ ] Attach a file and a photo (from the gallery) to a bug and to a QA result. The inputs open the
+      file picker. The camera flow isn't used today.
 
 ## 5. Sign-off and hand over
 
@@ -67,7 +73,7 @@ Keys:
 
 | Key | Certificate SHA-256 |
 |---|---|
-| Upload key `devflow-upload` | not created yet |
-| UAT key `devflow-uat` | see `%USERPROFILE%\.devflow\signing\uat\uat.properties` (`certSha256`) |
+| Upload key `devflow-upload` | not created yet (then: `prod=` in `android/signing-certificates.properties`) |
+| UAT key `devflow-uat` | `eda81b8f6da6cbe16b26c0a665ac21716dd2434e9a13e6c05b6edff3e78bbc1d` |
 | Debug key (Demo, debug builds) | `953e6c268a3082446f87ba8726c974b3ef7e967c340b514e9500aa76d5b8eb92` |
 | Google Play app signing key | after the first Play upload |

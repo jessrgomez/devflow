@@ -1,7 +1,8 @@
 # Known limitations
 
 What a release of DevFlow 1.0.0 does **not** do or guarantee, as of Step 13 (2026-12-01). Each row is
-either accepted by the owner or a blocker, as marked. Add to it when a release finds new ones.
+either a blocker or accepted for now as a known limitation, as the owner decided for Step 13. Add to it
+when a release finds new ones.
 
 ## Release blockers (production)
 
@@ -30,10 +31,14 @@ either accepted by the owner or a blocker, as marked. Add to it when a release f
 | Limitation | Notes |
 |---|---|
 | Code shrinking (R8) is off | Approved for the first releases: R8 needs keep rules for the plugins and a full regression run. The APK is ~14 MB. |
-| No automated UI, end-to-end or device tests | 467 unit tests (frontend) and the backend unit and integration tests run in CI. Screens are tested by hand. |
+| No automated UI, end-to-end or device tests | The frontend unit tests and the backend unit and integration tests run in CI on every pull request. Screens are tested by hand. |
+| The release script and the Gradle build guards have no automated tests | Checked by hand in Step 13: a pipeline test (throwaway key) passed all checks for the APK and the AAB, a wrong certificate was caught, and each refusal was tried. Repeat a pipeline test after changing them. |
+| The release script checks `node_modules` with `npm ls --all` | That doesn't see files changed by hand inside a package. Run `npm ci` before a production release (checklist). |
 | `npm test` fails 42/42 in Git Bash on Windows (vitest loads twice through the lowercase `c:` path) | Run it from PowerShell or cmd. CI on Linux is unaffected. |
 | The `uat` and `prod` backend profiles never start in a test | Their start-up checks have unit tests (`EnvironmentGuardTest`) |
-| CI doesn't build the Android app | Release builds are made on the owner's PC with the release script |
+| CI doesn't build the Android app | Release builds are made on the owner's PC with the release script. A broken `android/version.properties` would only show in a local Android build. |
+| The local build moved to `com.jessrgomez.devflow.local` ("DevFlow Local") | A phone or emulator with the old local "DevFlow" (`com.jessrgomez.devflow`, 1.0) keeps that app, its sign-in and its unsent changes. Sync it, then uninstall it. The new local app starts empty. |
+| The FileProvider's camera path isn't used today | DevFlow's attachment and evidence inputs open the file picker, not the camera |
 | Release approvals (Releases module, step 4c) aren't built | A release is planned and tracked, not approved in the app |
 | Member Schedule / Gantt chart doesn't exist | Not part of 1.0.0 |
 | UAT runs on one PC (DHCP address 10.28.3.72) | If the address changes, rebuild the UAT app and update `uat.env` and the firewall rule |
@@ -41,8 +46,18 @@ either accepted by the owner or a blocker, as marked. Add to it when a release f
 
 ## Fixed in Step 13
 
-- The dashboard no longer stays on loading placeholders when the workspace has no projects.
+- The dashboard no longer stays on loading placeholders when the workspace has no projects. It says
+  "No projects yet": "Create the first project" for those who may create one, and "A manager or admin
+  can add you" for others, with the Projects link only for those who may open it. The first project to
+  appear (created, or someone adds you) becomes the selected one, so the dashboard fills in without a
+  reload.
+- The production app's Settings > Profile shows "About this app" (version and build) for support.
 - The shared demo password is only in the development server's build, not in any built app.
 - The FileProvider shares only the app's camera photo folder.
-- The production backend refuses an empty `DEVFLOW_CORS_ORIGINS`, and refuses the demo data in UAT or production.
+- The production backend refuses an empty `DEVFLOW_CORS_ORIGINS`. UAT and production accept only
+  `classpath:db/migration` as Flyway location (read as Spring binds it, lists included), so the demo
+  data can't be migrated into them.
+- The production app refuses any non-public server address (private, local, link-local, IPv6 literals,
+  single-label names).
+- Release signing is pinned to the repo's certificate list.
 - The local build no longer uses the production package.

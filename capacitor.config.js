@@ -37,8 +37,8 @@ const { apiUrl, webDir, environment } = androidBuildSettings(process.env)
 const devServerUrl = process.env.DEVFLOW_APP_URL ? checkServerUrl('DEVFLOW_APP_URL', process.env.DEVFLOW_APP_URL) : null
 const demo = process.env.DEVFLOW_DEMO === '1'
 
-// The same package Gradle gives this build (android/app/build.gradle), so `npx cap run android` starts
-// the app it installed. The plain one is production's alone. The demo build keeps what it always had
+// The same package Gradle gives this build (android/app/build.gradle decides it; this copy only keeps
+// capacitor.config.json from naming another app). The plain one is production's alone. The demo build keeps what it always had
 // (it is never rebuilt as what QA has; its package comes from Gradle).
 const suffix = demo || environment === 'prod' ? '' : `.${environment || 'local'}`
 

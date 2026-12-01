@@ -18,8 +18,13 @@ the password to the whole app.
 | **UAT key** (`devflow-uat`) | UAT release candidates for QA (`npm run android:release:uat`) | `%USERPROFILE%\.devflow\signing\uat\devflow-uat.jks` | In `uat.properties` beside it (an internal test key) |
 | Debug key | Demo, DEV, UAT debug builds | `%USERPROFILE%\.android\debug.keystore` (made by Android Studio) | Android's standard public ones |
 
-The certificate fingerprints (SHA-256) are not secret. They are recorded in each settings file
-(`certSha256`) and in every artifact's `.json`.
+The certificate fingerprints (SHA-256) are not secret. They are **pinned in the repo** in
+`android/signing-certificates.properties` (`prod`, `uat`, `debug`). The release script checks every
+release against the pin for its kind, whichever settings file it was given:
+- A production release can't be signed with the UAT or debug key, or the other way round.
+- A production release is refused until `prod` is filled in.
+
+Each artifact's `.json` also records the certificate.
 
 ### Upload key vs Google Play app signing key (approved: Play App Signing)
 
@@ -63,20 +68,27 @@ Then read its fingerprint (it asks for the password again):
 keytool -list -v -keystore "$env:USERPROFILE\.devflow\signing\release\devflow-upload.jks" -alias devflow-upload
 ```
 
-Copy the `SHA256:` line into the settings file
-`%USERPROFILE%\.devflow\signing\release\release.properties`. It holds **no passwords**:
+Then do two things with it:
+
+1. **Pin it.** Put the `SHA256:` value after `prod=` in `android/signing-certificates.properties` (colons
+   are fine), and commit that file. It's public information. Production releases are refused until
+   this is done.
+2. **Write the settings file** `%USERPROFILE%\.devflow\signing\release\release.properties`. It holds
+   **no passwords**: the release script refuses one that does.
 
 ```properties
 storeFile=devflow-upload.jks
 keyAlias=devflow-upload
-certSha256=<the SHA256 value, colons are fine>
 ```
 
 Restrict the folder to your Windows account:
 
 ```powershell
-icacls "$env:USERPROFILE\.devflow\signing" /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F"
+icacls "$env:USERPROFILE\.devflow\signing" /inheritance:r /grant:r "$($env:USERDOMAIN)\$($env:USERNAME):(OI)(CI)F"
 ```
+
+Run it on the folder only, never with `/T`. The files inside then inherit "your account only". With
+`/T`, each file loses its inherited access and nobody can read it until access is restored.
 
 Then record the fingerprint (not the password) in [release-checklist.md](release-checklist.md)'s
 release record.
@@ -90,9 +102,11 @@ release record.
    backup must not also find the password.
 3. Back up `%USERPROFILE%\.android\debug.keystore` the same way (the Demo and debug builds depend on
    it), and the UAT key folder.
-4. **Test a restore once a year** and after any PC change: copy a backup to a new folder, point
-   `DEVFLOW_SIGNING_PROPERTIES` at a copy of the settings file there, and run a pipeline test
-   (`DEVFLOW_RELEASE_DRY_RUN=1`). The certificate check proves it's the same key. Delete the test output.
+4. **Test a restore once a year** and after any PC change. Copy a backup to a new folder, then list it:
+   `keytool -list -v -keystore <copy>\devflow-upload.jks -alias devflow-upload`. It asks for the password
+   from your password manager. The `SHA256:` must equal `prod` in `android/signing-certificates.properties`.
+   Then delete the copy. (The release pipeline test refuses DevFlow's own keys on purpose; it's only for
+   throwaway keys.)
 5. **If the upload key is lost:** in Play Console, request an upload key reset (Setup > App signing).
    Make a new key as above and give Google its certificate (`keytool -export -rfc …`).
 6. **If the upload key leaks:** reset it the same way at once, and change the password manager entry.
@@ -106,19 +120,49 @@ only internal QA builds), and the folder is restricted like the release one. If 
 uninstalls and reinstalls the UAT app. Unsynced test changes on those phones are lost, so make sure
 QA syncs first.
 
-Settings file `%USERPROFILE%\.devflow\signing\uat\uat.properties`:
+Settings file `%USERPROFILE%\.devflow\signing\uat\uat.properties` (created in Step 13):
 
 ```properties
 storeFile=devflow-uat.jks
 keyAlias=devflow-uat
 storePassword=<random, generated>
 keyPassword=<same>
-certSha256=<its fingerprint>
+certSha256=<its fingerprint, the same as uat= in android/signing-certificates.properties>
 ```
 
 ## How the build reads it
 
-`android/app/build.gradle` reads the file named by `DEVFLOW_SIGNING_PROPERTIES`. It takes the passwords
-from `DEVFLOW_SIGNING_STORE_PASSWORD` / `DEVFLOW_SIGNING_KEY_PASSWORD` when set (the release script
-asks for them and passes them only to Gradle). Release builds without signing settings stop with an
-error: never unsigned, never debug-signed. Error messages name missing settings, never their values.
+`android/app/build.gradle` reads the file named by `DEVFLOW_SIGNING_PROPERTIES`, and only when a
+release task was asked for. It takes the passwords from `DEVFLOW_SIGNING_STORE_PASSWORD` /
+`DEVFLOW_SIGNING_KEY_PASSWORD` when set (the release script asks for them and passes them only to
+Gradle).
+
+Gradle stops with an error:
+- on a release build without signing settings. Releases are never unsigned or debug-signed.
+- on Android Studio's "Generate Signed Bundle / APK", whose key would replace DevFlow's.
+
+Error messages name missing settings, never their values.
+
+Let the script ask for the password. Don't type `$env:DEVFLOW_SIGNING_STORE_PASSWORD = '...'`:
+PowerShell keeps typed commands in its history file (PSReadLine), password included.
+
+## Pipeline test (throwaway key)
+
+To test the release pipeline without DevFlow's keys, make a throwaway key in a temporary folder:
+
+```powershell
+$t = "$env:TEMP\devflow-throwaway"; New-Item -ItemType Directory -Force $t | Out-Null
+keytool -genkeypair -keystore "$t\throwaway.jks" -storetype PKCS12 -alias throwaway -keyalg RSA -keysize 2048 -validity 2 -dname "CN=DevFlow PIPELINE TEST, O=NOT FOR USE"
+keytool -list -v -keystore "$t\throwaway.jks" -alias throwaway   # copy its SHA256
+```
+
+Write `$t\throwaway.properties` with `storeFile=throwaway.jks`, `keyAlias=throwaway`, `storePassword=`,
+`keyPassword=` and `certSha256=`. A throwaway key's password may go in the file. Then:
+
+```powershell
+$env:DEVFLOW_RELEASE_DRY_RUN = '1'; $env:DEVFLOW_PROD_API_URL = 'https://devflow.invalid'
+$env:DEVFLOW_SIGNING_PROPERTIES = "$t\throwaway.properties"; npm run android:release
+```
+
+Then delete `$t`, the `pipeline-test` artifacts folder, and the three variables. The script refuses a
+pipeline test signed with any pinned DevFlow key.
