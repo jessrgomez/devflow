@@ -102,7 +102,8 @@ const notice = computed(() => NOTICES[route.query.reason] ?? null)
  * shown in a production build, where import.meta.env.DEV is false.
  */
 const showDemoAccounts = import.meta.env.DEV && import.meta.env.VITE_SHOW_DEMO_ACCOUNTS === 'true'
-const DEMO_PASSWORD = 'DevFlow-demo-2026'
+// Only in the development server: a built app (import.meta.env.DEV false) doesn't even contain it.
+const DEMO_PASSWORD = import.meta.env.DEV ? 'DevFlow-demo-2026' : ''
 const DEMO_ACCOUNTS = [
   { name: 'Daniel Okafor', email: 'daniel.okafor@devflow.example', role: 'admin' },
   { name: 'Sofia Alvarez', email: 'sofia.alvarez@devflow.example', role: 'manager' },

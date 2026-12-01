@@ -68,6 +68,10 @@ useLiveEvents((event) => {
   else if (DASHBOARD_EVENTS.has(event.type) && event.projectId === workspace.currentProjectId) refreshSoon()
 })
 
+// A workspace with no project (a new one, or someone not in any yet): nothing to load, so the panels
+// would otherwise stay on their placeholders ('idle').
+const hasNoProjects = computed(() => workspace.status === 'ready' && workspace.projects.length === 0)
+
 // 'idle' means the workspace (and so the project id) is still loading.
 const isLoading = computed(() => status.value === 'idle' || status.value === 'loading')
 
@@ -305,6 +309,16 @@ const todayLabel = formatLongDate()
       class="dashboard__error"
       @retry="reload"
     />
+
+    <StateMessage
+      v-else-if="hasNoProjects"
+      icon="folder"
+      title="No projects yet"
+      description="The dashboard shows a project's work. Create a project, or ask a manager to add you to one."
+      class="dashboard__error"
+    >
+      <RouterLink :to="{ name: 'projects' }" class="btn btn--secondary btn--sm">Go to Projects</RouterLink>
+    </StateMessage>
 
     <template v-else>
       <section class="stat-grid" aria-label="Project summary">

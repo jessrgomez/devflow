@@ -29,36 +29,53 @@ export function isDevelopmentHost(host) {
   return /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)
 }
 
-/** Android builds by environment: their own pages folder, and whether the server must be given. */
+/**
+ * Android builds by environment: their own pages folder, whether the server must be given, and
+ * whether it must be a public https:// one.
+ */
 const ANDROID_BUILDS = {
   // npm run android:sync: the local build, as before Step 12 (no label, no server check).
   '': { webDir: 'dist-android', needsUrl: false },
   dev: { webDir: 'dist-android-dev', needsUrl: false },
   uat: { webDir: 'dist-android-uat', needsUrl: true },
+  // npm run android:release (scripts/build-android-release.mjs): the production app. No default, no
+  // development address, no plain http: it can only reach the server it was built for.
+  prod: { webDir: 'dist-android-prod', needsUrl: true, publicHttps: true },
 }
 
 export const EMULATOR_API_URL = 'http://10.0.2.2:8080'
 
 /**
- * The Android build's settings from its variables (process.env): DEVFLOW_ENV (dev, uat, or unset),
- * DEVFLOW_ANDROID_API_URL, DEVFLOW_DEMO. Throws a readable error for a build that could reach the
- * wrong server: an unknown environment, the UAT app without its server (it never falls back to
- * another), the demo and an environment at once.
+ * The Android build's settings from its variables (process.env): DEVFLOW_ENV (dev, uat, prod, or
+ * unset), DEVFLOW_ANDROID_API_URL, DEVFLOW_DEMO, DEVFLOW_APP_URL. Throws a readable error for a build
+ * that could reach the wrong server: an unknown environment, the UAT or production app without its
+ * server (they never fall back to another), the production app with a development or plain-http
+ * address or a development server's pages, the demo and an environment at once.
  */
 export function androidBuildSettings(variables) {
   const environment = String(variables.DEVFLOW_ENV ?? '').trim()
   if (!Object.hasOwn(ANDROID_BUILDS, environment)) {
-    throw new Error(`DEVFLOW_ENV must be dev or uat (or unset for the local build), not "${environment}"` +
-      (environment === 'prod' ? ': production builds are not made yet.' : '.'))
+    throw new Error(`DEVFLOW_ENV must be dev, uat or prod (or unset for the local build), not "${environment}".`)
   }
   if (environment && variables.DEVFLOW_DEMO === '1') {
     throw new Error('DEVFLOW_DEMO=1 and DEVFLOW_ENV can’t be used together: the demo has no server.')
   }
-  const { webDir, needsUrl } = ANDROID_BUILDS[environment]
+  const { webDir, needsUrl, publicHttps } = ANDROID_BUILDS[environment]
   const given = String(variables.DEVFLOW_ANDROID_API_URL ?? '').trim()
+  const app = environment === 'prod' ? 'production' : environment.toUpperCase()
   if (needsUrl && !given) {
-    throw new Error(`The ${environment.toUpperCase()} app needs DEVFLOW_ANDROID_API_URL, its server’s address. ` +
+    throw new Error(`The ${app} app needs DEVFLOW_ANDROID_API_URL, its server’s address. ` +
       'It never falls back to another server.')
   }
-  return { environment, webDir, apiUrl: checkServerUrl('DEVFLOW_ANDROID_API_URL', given || EMULATOR_API_URL) }
+  const apiUrl = checkServerUrl('DEVFLOW_ANDROID_API_URL', given || EMULATOR_API_URL)
+  if (publicHttps) {
+    const { protocol, hostname } = new URL(apiUrl)
+    if (protocol !== 'https:' || isDevelopmentHost(hostname)) {
+      throw new Error(`The ${app} app’s server must be a public https:// address, not ${apiUrl}.`)
+    }
+    if (String(variables.DEVFLOW_APP_URL ?? '').trim()) {
+      throw new Error(`The ${app} app has its pages built in: unset DEVFLOW_APP_URL (a development server).`)
+    }
+  }
+  return { environment, webDir, apiUrl }
 }

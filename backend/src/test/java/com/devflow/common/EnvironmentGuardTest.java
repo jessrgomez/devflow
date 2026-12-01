@@ -131,6 +131,27 @@ class EnvironmentGuardTest {
         assertThatThrownBy(() -> EnvironmentGuard.check(List.of("prod"), settings("devflow", "devflow", "secret-pw",
                 "devflow.secure-cookies", "true", "server.servlet.session.cookie.secure", "true", "devflow.cors-allowed-origins", "!")))
                 .hasMessageContaining("DEVFLOW_CORS_ORIGINS");
+        // Given but empty (DEVFLOW_CORS_ORIGINS= or only commas) is not an address either.
+        for (String empty : List.of("", " , ")) {
+            assertThatThrownBy(() -> EnvironmentGuard.check(List.of("prod"), settings("devflow", "devflow", "secret-pw",
+                    "devflow.secure-cookies", "true", "server.servlet.session.cookie.secure", "true", "devflow.cors-allowed-origins", empty)))
+                    .hasMessageContaining("DEVFLOW_CORS_ORIGINS");
+        }
+    }
+
+    @Test
+    void theDemoDataNeverReachesUatOrProd() {
+        String demo = "classpath:db/migration,classpath:db/demo";
+        assertThatThrownBy(() -> EnvironmentGuard.check(List.of("prod"), settings("devflow", "devflow", "a-long-prod-password",
+                "devflow.secure-cookies", "true", "server.servlet.session.cookie.secure", "true",
+                "devflow.cors-allowed-origins", "https://devflow.example.com", "spring.flyway.locations", demo)))
+                .hasMessageContaining("db/demo");
+        assertThatThrownBy(() -> EnvironmentGuard.check(List.of("uat"), settings("devflow_uat", "devflow_uat_app",
+                "a-long-uat-password", "spring.flyway.locations", demo)))
+                .hasMessageContaining("db/demo");
+        // DEV (dev,demo) and the tests keep it.
+        assertThat(EnvironmentGuard.check(List.of("dev", "demo"), settings("devflow_dev", "devflow_dev_app", "x",
+                "spring.flyway.locations", demo))).isEqualTo("dev");
     }
 
     @Test

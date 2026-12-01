@@ -42,9 +42,28 @@ describe('Android builds by environment', () => {
     expect(() => androidBuildSettings({ DEVFLOW_ENV: 'uat', DEVFLOW_ANDROID_API_URL: '  ' })).toThrow(/needs/)
   })
 
-  it('refuses unknown environments, production, plain http to the internet, and the demo with an environment', () => {
-    expect(() => androidBuildSettings({ DEVFLOW_ENV: 'staging' })).toThrow(/must be dev or uat/)
-    expect(() => androidBuildSettings({ DEVFLOW_ENV: 'prod' })).toThrow(/production builds are not made yet/)
+  it('the production app: its own folder, a public https:// server it must be given', () => {
+    expect(androidBuildSettings({ DEVFLOW_ENV: 'prod', DEVFLOW_ANDROID_API_URL: 'https://devflow.example.com/' })).toEqual({
+      environment: 'prod',
+      webDir: 'dist-android-prod',
+      apiUrl: 'https://devflow.example.com',
+    })
+  })
+
+  it('the production app never gets a default, a development address, plain http or a dev server', () => {
+    const prod = (url, more = {}) => () => androidBuildSettings({ DEVFLOW_ENV: 'prod', DEVFLOW_ANDROID_API_URL: url, ...more })
+    expect(prod('')).toThrow(/production app needs DEVFLOW_ANDROID_API_URL/)
+    for (const url of ['http://10.0.2.2:8080', 'https://10.0.2.2', 'https://192.168.1.20', 'https://localhost', 'https://127.0.0.1:8443']) {
+      expect(prod(url)).toThrow(/public https:\/\/ address/)
+    }
+    expect(prod('http://devflow.example.com')).toThrow(/must be https/)
+    expect(prod('https://devflow.example.com', { DEVFLOW_APP_URL: 'http://10.0.2.2:5173' })).toThrow(/unset DEVFLOW_APP_URL/)
+    expect(prod('https://devflow.example.com', { DEVFLOW_DEMO: '1' })).toThrow(/can’t be used together/)
+  })
+
+  it('refuses unknown environments, plain http to the internet, and the demo with an environment', () => {
+    expect(() => androidBuildSettings({ DEVFLOW_ENV: 'staging' })).toThrow(/must be dev, uat or prod/)
+    expect(() => androidBuildSettings({ DEVFLOW_ENV: 'production' })).toThrow(/must be dev, uat or prod/)
     expect(() => androidBuildSettings({ DEVFLOW_ENV: 'uat', DEVFLOW_ANDROID_API_URL: 'http://uat.example.com' })).toThrow(
       /must be https/,
     )

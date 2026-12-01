@@ -5,7 +5,9 @@
  *   ''     web builds (they always use the server that serves them) and the local Android build
  *          (npm run android:sync): no label, no server check
  *   'dev'  the "DevFlow DEV" app (npm run android:dev)
- *   'uat'  the "DevFlow UAT" app (npm run android:uat)
+ *   'uat'  the "DevFlow UAT" app (npm run android:uat, and its release candidate)
+ *   'prod' the production app "DevFlow" (npm run android:release): no label, but the server check
+ *          (it only talks to a server that says it is production)
  *
  * The DevFlow Demo is IS_DEMO (src/demo/demoMode.js), not one of these. The label is information
  * only: what keeps environments apart is each one's own server, database and app ID, and the
@@ -16,6 +18,7 @@ const ENVIRONMENTS = {
   '': { label: '', appName: 'DevFlow' },
   dev: { label: 'DEV', appName: 'DevFlow DEV' },
   uat: { label: 'UAT', appName: 'DevFlow UAT' },
+  prod: { label: '', appName: 'DevFlow' },
 }
 
 /**

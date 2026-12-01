@@ -23,11 +23,12 @@ import org.springframework.core.io.ClassPathResource;
  * <li>Exactly one environment profile: {@code dev}, {@code uat} or {@code prod} ({@code it}: the
  * integration tests, only where their settings file is, never in the built jar). None, or two, stops
  * the start: there is no default.</li>
- * <li>{@code demo} (sample data with public passwords) only with {@code dev} or the tests.</li>
+ * <li>{@code demo} (sample data with public passwords) only with {@code dev} or the tests; its
+ * migrations ({@code db/demo} in the Flyway locations) never in {@code uat} or {@code prod}.</li>
  * <li>{@code uat} and {@code prod}: the database password must be given, and not the development
  * one; never the MySQL root account.</li>
- * <li>{@code prod}: secure cookies (both settings), and browser origins that are https:// and not this
- * computer.</li>
+ * <li>{@code prod}: secure cookies (both settings), and at least one browser origin, all https:// and
+ * not this computer.</li>
  * <li>Flyway's own account (spring.flyway.user) is never root, and its own database address, if any,
  * passes the same name check.</li>
  * <li>The database's name must not name another environment ({@code devflow_uat} for {@code dev}...).
@@ -98,6 +99,12 @@ public class EnvironmentGuard implements EnvironmentPostProcessor, Ordered {
             fail("The demo profile (sample accounts whose password is public) can't run with " + profile
                     + ". Remove demo from SPRING_PROFILES_ACTIVE.");
         }
+        // The same sample accounts, asked for directly (SPRING_FLYWAY_LOCATIONS=...,classpath:db/demo).
+        String locations = property.apply("spring.flyway.locations");
+        if (deployed && locations != null && locations.toLowerCase(Locale.ROOT).contains("db/demo")) {
+            fail("The demo data (sample accounts whose password is public) can't be migrated into " + profile
+                    + ". Remove db/demo from SPRING_FLYWAY_LOCATIONS.");
+        }
 
         String url = required(property, "spring.datasource.url", "DEVFLOW_DB_NAME (and DEVFLOW_DB_HOST)");
         String user = required(property, "spring.datasource.username", "DEVFLOW_DB_USER");
@@ -130,6 +137,7 @@ public class EnvironmentGuard implements EnvironmentPostProcessor, Ordered {
                         + " session cookie's Secure flag off.");
             }
             String origins = required(property, "devflow.cors-allowed-origins", "DEVFLOW_CORS_ORIGINS");
+            int given = 0;
             for (String origin : origins.split(",")) {
                 String o = origin.trim().toLowerCase(Locale.ROOT);
                 if (o.isEmpty()) {
@@ -138,6 +146,10 @@ public class EnvironmentGuard implements EnvironmentPostProcessor, Ordered {
                 if (!o.startsWith("https://") || o.contains("localhost") || o.contains("127.0.0.1")) {
                     fail("prod's DEVFLOW_CORS_ORIGINS must be the public https:// address, not " + origin.trim() + ".");
                 }
+                given++;
+            }
+            if (given == 0) {
+                fail("Set DEVFLOW_CORS_ORIGINS to the public https:// address people open DevFlow at (it is empty).");
             }
         }
         return name;

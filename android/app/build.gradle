@@ -5,23 +5,77 @@ apply plugin: 'com.android.application'
 // Without it, nothing here changes.
 def devflowDemo = project.hasProperty('devflowDemo')
 
-// -PdevflowEnv=dev|uat (npm run android:dev / android:uat, scripts/build-android-apk.mjs): the "DevFlow
-// DEV" / "DevFlow UAT" app, each with its own package (com.jessrgomez.devflow.dev / .uat) so it installs
-// next to DevFlow and the demo, with its own storage, sign-in and offline data. The plain package is
-// kept for production. Without it, nothing here changes (docs/environments/android-build-guide.md).
+// -PdevflowEnv=dev|uat|prod (docs/environments/android-build-guide.md, docs/release/android-release-build.md):
+//   dev, uat  the "DevFlow DEV" / "DevFlow UAT" app (npm run android:dev / android:uat,
+//             scripts/build-android-apk.mjs), each with its own package (com.jessrgomez.devflow.dev / .uat)
+//             so it installs next to the others, with its own storage, sign-in and offline data. UAT can
+//             also be built as a release candidate (npm run android:release:uat).
+//   prod      the production app "DevFlow", com.jessrgomez.devflow: release builds only
+//             (npm run android:release, scripts/build-android-release.mjs), HTTPS only, release-signed.
+// Unset: the local build (npm run android:sync, Android Studio), "DevFlow Local",
+// com.jessrgomez.devflow.local, debug only. The plain package belongs to production alone, so a
+// development build is never on a phone in its place.
 def devflowEnv = project.findProperty('devflowEnv')
-if (devflowEnv != null && !(devflowEnv in ['dev', 'uat'])) {
-    throw new GradleException("-PdevflowEnv must be dev or uat, not '${devflowEnv}'")
+if (devflowEnv != null && !(devflowEnv in ['dev', 'uat', 'prod'])) {
+    throw new GradleException("-PdevflowEnv must be dev, uat or prod, not '${devflowEnv}'")
 }
 if (devflowEnv != null && devflowDemo) {
     throw new GradleException("-PdevflowDemo and -PdevflowEnv can't be used together: the demo has no server")
 }
-def devflowEnvLabel = devflowEnv == null ? null : "DevFlow ${devflowEnv.toUpperCase()}"
+def devflowProd = devflowEnv == 'prod'
+def devflowEnvLabel = devflowEnv == null ? 'DevFlow Local' : devflowProd ? 'DevFlow' : "DevFlow ${devflowEnv.toUpperCase()}"
 // UAT over plain http (a server on this computer or the local network): the one host allowed.
-// Unset: HTTPS only, debug build or not.
+// Unset: HTTPS only, debug build or not. Never for production.
 def devflowHttpHost = project.findProperty('devflowHttpHost')
 if (devflowHttpHost != null && !(devflowHttpHost ==~ /[A-Za-z0-9.-]+/)) {
     throw new GradleException("-PdevflowHttpHost must be a host name or address, not '${devflowHttpHost}'")
+}
+if (devflowHttpHost != null && devflowEnv != 'uat') {
+    throw new GradleException("-PdevflowHttpHost is for the UAT app only: ${devflowEnv ?: 'this build'} is HTTPS only")
+}
+
+// The version: android/version.properties, the one place it is set (docs/release/versioning-policy.md).
+def devflowVersion = new Properties()
+rootProject.file('version.properties').withInputStream { devflowVersion.load(it) }
+def devflowVersionName = devflowVersion.getProperty('versionName', '')
+def devflowVersionCode = devflowVersion.getProperty('versionCode', '')
+if (!(devflowVersionName ==~ /\d+\.\d+\.\d+/)) {
+    throw new GradleException("android/version.properties: versionName must be MAJOR.MINOR.PATCH, not '${devflowVersionName}'")
+}
+if (!(devflowVersionCode ==~ /[1-9]\d{0,9}/) || (devflowVersionCode as long) > 2100000000L) {
+    throw new GradleException("android/version.properties: versionCode must be a whole number from 1 to 2100000000, not '${devflowVersionCode}'")
+}
+
+// Release signing (docs/release/signing-key-management.md): a properties file OUTSIDE the repo, named
+// by DEVFLOW_SIGNING_PROPERTIES (scripts/build-android-release.mjs sets it), with
+//   storeFile    the keystore (.jks), absolute or relative to the properties file
+//   keyAlias     the key in it
+//   storePassword / keyPassword   only if the passwords may be kept in that file (the UAT key); for the
+//                production upload key they come from DEVFLOW_SIGNING_STORE_PASSWORD /
+//                DEVFLOW_SIGNING_KEY_PASSWORD (asked for by the script, never on a command line)
+// Nothing is read for debug builds. A release build without it stops (see the check at the end).
+def devflowSigningPath = System.getenv('DEVFLOW_SIGNING_PROPERTIES')
+def devflowSigning = null
+if (devflowSigningPath) {
+    def signingFile = new File(devflowSigningPath)
+    if (!signingFile.isFile()) {
+        throw new GradleException("DEVFLOW_SIGNING_PROPERTIES names no file: ${devflowSigningPath}")
+    }
+    def signingProps = new Properties()
+    signingFile.withInputStream { signingProps.load(it) }
+    def storeFile = signingProps.getProperty('storeFile', '')
+    def keystore = new File(storeFile).isAbsolute() ? new File(storeFile) : new File(signingFile.parentFile, storeFile)
+    devflowSigning = [
+        storeFile    : keystore,
+        keyAlias     : signingProps.getProperty('keyAlias', ''),
+        storePassword: System.getenv('DEVFLOW_SIGNING_STORE_PASSWORD') ?: signingProps.getProperty('storePassword', ''),
+        keyPassword  : System.getenv('DEVFLOW_SIGNING_KEY_PASSWORD') ?: signingProps.getProperty('keyPassword', ''),
+    ]
+    def missing = devflowSigning.findAll { k, v -> k == 'storeFile' ? !v.isFile() : !v }.keySet()
+    if (missing) {
+        // Names only: never a value.
+        throw new GradleException("Release signing (${devflowSigningPath}) is missing: ${missing.join(', ')}")
+    }
 }
 
 android {
@@ -29,16 +83,20 @@ android {
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId devflowDemo ? "com.jessrgomez.devflow.demo"
-            : devflowEnv != null ? "com.jessrgomez.devflow.${devflowEnv}" : "com.jessrgomez.devflow"
+            : devflowProd ? "com.jessrgomez.devflow"
+            : devflowEnv != null ? "com.jessrgomez.devflow.${devflowEnv}" : "com.jessrgomez.devflow.local"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName devflowDemo ? "1.0.0-demo" : devflowEnv != null ? "1.0.0-${devflowEnv}" : "1.0"
+        // The DevFlow Demo distributed to QA is 1 / 1.0.0-demo and stays so (scripts/build-demo-apk.mjs).
+        versionCode devflowDemo ? 1 : (devflowVersionCode as int)
+        versionName devflowDemo ? "1.0.0-demo"
+            : devflowProd ? devflowVersionName
+            : "${devflowVersionName}-${devflowEnv ?: 'local'}"
         manifestPlaceholders = devflowDemo
             ? [appLabel: "DevFlow Demo", activityLabel: "DevFlow Demo"]
-            : devflowEnv != null
-                ? [appLabel: devflowEnvLabel, activityLabel: devflowEnvLabel]
-                : [appLabel: "@string/app_name", activityLabel: "@string/title_activity_main"]
+            : devflowProd
+                ? [appLabel: "@string/app_name", activityLabel: "@string/title_activity_main"]
+                : [appLabel: devflowEnvLabel, activityLabel: devflowEnvLabel]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -63,12 +121,53 @@ android {
 </network-security-config>
 """
         sourceSets.debug.res.srcDirs = [uatRes]
+        // The UAT release candidate: the same rules (the main ones would refuse its plain-http server).
+        sourceSets.release.res.srcDirs = [uatRes]
+    }
+    signingConfigs {
+        if (devflowSigning != null) {
+            release {
+                storeFile devflowSigning.storeFile
+                storePassword devflowSigning.storePassword
+                keyAlias devflowSigning.keyAlias
+                keyPassword devflowSigning.keyPassword
+                // v1 for nothing (minSdk 24 reads v2); v2 for Android 7–8, v3 for key rotation later.
+                enableV1Signing false
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
     }
     buildTypes {
         release {
+            // Off for the first releases (docs/release/known-limitations.md): R8 needs keep rules for the
+            // plugins (SQLCipher, secure storage, biometrics) and a full regression run before it's on.
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            debuggable false
+            if (devflowSigning != null) {
+                signingConfig signingConfigs.release
+            }
         }
+    }
+}
+
+// What may be built, checked once Gradle knows which tasks run (an IDE sync builds nothing, so it isn't
+// stopped): release builds only for prod or uat and only signed; prod only as a release build.
+gradle.taskGraph.whenReady { graph ->
+    def tasks = graph.allTasks.findAll { it.project == project }*.name
+    def release = tasks.any { it in ['packageRelease', 'packageReleaseBundle', 'signReleaseBundle'] }
+    def debug = tasks.any { it in ['packageDebug', 'packageDebugBundle'] }
+    if (release && !(devflowEnv in ['prod', 'uat'])) {
+        throw new GradleException("Release builds are only made for -PdevflowEnv=prod or uat (npm run android:release / " +
+            "android:release:uat), not for ${devflowDemo ? 'the demo' : devflowEnv ?: 'the local build'}.")
+    }
+    if (release && devflowSigning == null) {
+        throw new GradleException('A release build must be signed: set DEVFLOW_SIGNING_PROPERTIES ' +
+            '(docs/release/signing-key-management.md). It is never left unsigned or debug-signed.')
+    }
+    if (debug && devflowProd) {
+        throw new GradleException('-PdevflowEnv=prod is for release builds only (npm run android:release).')
     }
 }
 

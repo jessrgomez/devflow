@@ -53,9 +53,13 @@ captures/
 .idea/navEditor.xml
 
 # Keystore files
-# Uncomment the following lines if you do not want to check your keystore files in.
-#*.jks
-#*.keystore
+# Never in the repo (docs/release/signing-key-management.md): they live in %USERPROFILE%\.devflow\signing\.
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties
+signing*.properties
 
 # External native build folder generated in Android Studio 2.2 and later
 .externalNativeBuild
