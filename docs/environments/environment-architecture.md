@@ -11,10 +11,10 @@ another: not the Android app, not a sign-in, not a database account.
 | Data | Mock fixtures | Demo dataset (public password) | Real accounts made by the UAT admin; no demo data | Real data |
 | Sign-in | Mock | Real (DEV accounts) | Real (UAT accounts) | Real |
 | RBAC | Simulated | Server-enforced | Server-enforced | Server-enforced |
-| Android app | DevFlow Demo, `com.jessrgomez.devflow.demo` | DevFlow DEV, `com.jessrgomez.devflow.dev` | DevFlow UAT, `com.jessrgomez.devflow.uat` | DevFlow, `com.jessrgomez.devflow` (reserved) |
+| Android app | DevFlow Demo, `com.jessrgomez.devflow.demo` | DevFlow DEV, `com.jessrgomez.devflow.dev` | DevFlow UAT, `com.jessrgomez.devflow.uat` | DevFlow, `com.jessrgomez.devflow` (release builds only) |
 | Phone database, sync | None | Yes, with DEV only | Yes, with UAT only | Yes (future) |
 | Label in the app | Demo banner | `DEV` badge | `UAT` badge | None |
-| Build | `npm run android:demo` | `npm run android:dev` | `npm run android:uat` | Not made in Step 12 |
+| Build | `npm run android:demo` | `npm run android:dev` (debug) | `npm run android:uat` (debug), `npm run android:release:uat` (release candidate) | `npm run android:release`, once a production server exists ([docs/release/](../release/android-release-build.md)) |
 
 The web app has no environment setting: it always calls `/api` on the server that serves it, so a DEV
 server's pages can only talk to DEV.

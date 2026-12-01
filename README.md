@@ -70,6 +70,10 @@ say they need a connection.
   installable side by side), each tied to its own backend, database and accounts. The backend needs
   `SPRING_PROFILES_ACTIVE` (`dev`, `uat` or `prod`; no default). See
   [docs/environments/](docs/environments/environment-architecture.md).
+- **Release builds (Step 13):** `npm run android:release` builds the signed production APK and AAB
+  (`com.jessrgomez.devflow`, a public https server required), `npm run android:release:uat` a signed UAT release
+  candidate for QA. The version is `android/version.properties`. Nothing is distributed or uploaded by a build. See
+  [docs/release/](docs/release/release-checklist.md).
 - **Pages built into the app:** `npm run android:sync` builds the pages (`vite build --mode android`, into
   `dist-android/`) and copies them into the app. The app opens them from `https://localhost` and calls the API at
   the address built into it (`DEVFLOW_ANDROID_API_URL`).
@@ -275,7 +279,8 @@ say they need a connection.
 - **Not in the app yet: files** (QA evidence, bug attachments). Their links show "open DevFlow in a browser"
   instead of replacing DevFlow in the app's only window, and image previews don't load (they need the browser's
   session). Viewing and saving files needs extra plugins (a later step).
-- **App:** `com.jessrgomez.devflow`, "DevFlow", Android 7.0 (API 24) and up, built for Android 16 (API 36).
+- **App:** this local build is "DevFlow Local", `com.jessrgomez.devflow.local` (the plain `com.jessrgomez.devflow` is
+  the production release's alone), Android 7.0 (API 24) and up, built for Android 16 (API 36).
   App data (including the kept sign-in) is left out of backups and of transfers to a new phone
   (`allowBackup="false"`, `res/xml/data_extraction_rules.xml`): a reinstalled or new phone signs in again. Release
   builds allow HTTPS only; plain http is allowed in debug builds only
