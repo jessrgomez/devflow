@@ -234,7 +234,7 @@ try {
   check('APK not debuggable', !apk.debuggable, apk.debuggable ? 'DEBUGGABLE' : 'release')
   check('APK signature verifies', apk.signer.verified, apk.signer.verified ? `v2 ${apk.signer.v2}, v3 ${apk.signer.v3}` : 'DOES NOT VERIFY')
   check('APK signed with the expected key', apk.signer.certSha256 === expectedCert, apk.signer.certSha256 ?? 'none')
-  check('APK not debug-signed', !/CN=Android Debug/i.test(apk.signer.dn ?? ''), apk.signer.dn ?? 'none')
+  check('APK not debug-signed', apk.signer.dn && !/CN=Android Debug/i.test(apk.signer.dn), apk.signer.dn ?? 'no signer')
   check('APK 16 KB aligned', apk.aligned, apk.aligned ? 'ok' : 'NOT ALIGNED')
   checkContents('APK', apk.entries, 'assets/')
   check('APK network rules', apk.network.ok, apk.network.text)
@@ -375,20 +375,29 @@ function inspectApk(file) {
     minSdk: field(/sdkVersion:'([^']+)'/),
     targetSdk: field(/targetSdkVersion:'([^']+)'/),
     debuggable: /application-debuggable/.test(badging),
-    signer: {
-      verified: /^Verifies$/m.test(signer),
-      v2: /Verified using v2 scheme \(APK Signature Scheme v2\): true/.test(signer),
-      v3: /Verified using v3 scheme \(APK Signature Scheme v3\): true/.test(signer),
-      dn: /Signer #1 certificate DN: (.+)/.exec(signer)?.[1]?.trim() ?? null,
-      certSha256: /Signer #1 certificate SHA-256 digest: ([0-9a-f]+)/.exec(signer)?.[1] ?? null,
-      count: (signer.match(/^Signer #\d+ certificate DN/gm) ?? []).length,
-    },
+    signer: signerOf(signer),
     aligned,
     network: {
       ok: base === '0x0' && domains === httpHosts,
       text: `base cleartext ${base === '0x0' ? 'off' : (base ?? 'missing')}, ${domains} plain-http host(s)`,
     },
     entries: readZip(file),
+  }
+}
+
+/**
+ * apksigner verify --verbose --print-certs: "V2 Signer: certificate SHA-256 digest: ..." per scheme
+ * (or "Signer #1 ..."). Exactly one signer, the same certificate in every scheme, or certSha256 is null.
+ */
+function signerOf(text) {
+  const digests = [...new Set([...text.matchAll(/Signer[^:\n]*: certificate SHA-256 digest: ([0-9a-f]{64})/g)].map((m) => m[1]))]
+  const signers = Number(/Number of signers: (\d+)/.exec(text)?.[1] ?? 0)
+  return {
+    verified: /^Verifies\s*$/m.test(text),
+    v2: /Verified using v2 scheme \(APK Signature Scheme v2\): true/.test(text),
+    v3: /Verified using v3 scheme \(APK Signature Scheme v3\): true/.test(text),
+    dn: /Signer[^:\n]*: certificate DN: (.+)/.exec(text)?.[1]?.trim() ?? null,
+    certSha256: signers === 1 && digests.length === 1 ? digests[0] : null,
   }
 }
 
@@ -403,9 +412,12 @@ function inspectAab(file) {
   }
   const manifest = capture(javaBin('java'), ['-jar', bundletool, 'dump', 'manifest', `--bundle=${file}`])
   const attr = (name) => new RegExp(`${name}="([^"]*)"`).exec(manifest)?.[1] ?? null
+  // Not -strict: that turns "the signer's certificate is self-signed" into an error, and every Android
+  // signing certificate is self-signed. Which certificate it is gets checked below (keytool).
   let verified
   try {
-    verified = /jar verified/.test(capture(javaBin('jarsigner'), ['-verify', '-strict', file]))
+    const output = capture(javaBin('jarsigner'), ['-verify', file])
+    verified = /jar verified\./.test(output) && !/unsigned/i.test(output)
   } catch {
     verified = false
   }
