@@ -20,9 +20,10 @@ const apiProxy = {
 // The Android app's build (`vite build --mode android`): its own folder, with the API's address
 // built in (DEVFLOW_ANDROID_API_URL) and its environment (DEVFLOW_ENV): unset for the local build
 // (`npm run android:sync`), dev or uat for the DevFlow DEV / UAT apps (`npm run android:dev`,
-// `android:uat`, scripts/build-android-apk.mjs), each in its own folder (dist-android-dev...). The
-// UAT app must be given its server; the others default to the API on this computer as the Android
-// emulator sees it (src/platform/serverUrl.js). Other builds: '' (the browser calls /api on its
+// `android:uat`, scripts/build-android-apk.mjs), prod for the production app (`npm run android:release`,
+// scripts/build-android-release.mjs), each in its own folder (dist-android-dev...). The UAT and
+// production apps must be given their server (production: a public https:// one); the others default
+// to the API on this computer as the Android emulator sees it (src/platform/serverUrl.js). Other builds: '' (the browser calls /api on its
 // origin) and no environment (docs/environments/).
 
 // The DevFlow Demo (`vite build --mode demo`, run by `npm run android:demo`; `vite --mode demo` to try
@@ -74,7 +75,7 @@ export default defineConfig(({ mode, command }) => {
     define: {
       'import.meta.env.VITE_APP_MODE': JSON.stringify(mode === DEMO_MODE ? DEMO_MODE : ''),
       'import.meta.env.VITE_ANDROID_API_URL': JSON.stringify(android ? android.apiUrl : ''),
-      // src/config/environment.js: '' everywhere but the DevFlow DEV and UAT apps.
+      // src/config/environment.js: '' everywhere but the DevFlow DEV, UAT and production apps.
       'import.meta.env.VITE_APP_ENV': JSON.stringify(android ? android.environment : ''),
       'import.meta.env.VITE_APP_VERSION': JSON.stringify(android ? (process.env.DEVFLOW_APP_VERSION ?? '') : ''),
       'import.meta.env.VITE_BUILD_COMMIT': JSON.stringify(android ? (process.env.DEVFLOW_BUILD_COMMIT ?? '') : ''),

@@ -1,7 +1,8 @@
 # Production readiness
 
-**Status: configuration prepared, nothing deployed.** No server, domain, database or signing key has
-been created or bought. Everything here needs the project owner's approval before it happens.
+**Status: configuration prepared, nothing deployed.** No server, domain, database or production signing
+key has been created or bought. Everything here needs the project owner's approval before it happens.
+The Android release process is ready (Step 13): [docs/release/](../release/release-checklist.md).
 
 ## What is ready
 
@@ -12,7 +13,8 @@ been created or bought. Everything here needs the project owner's approval befor
   - `DEVFLOW_SECURE_COOKIES=true`
   - `DEVFLOW_CORS_ORIGINS` / `DEVFLOW_PUBLIC_URL`: the public `https://` address, not localhost
 
-  It also refuses the `demo` profile and a database named for another environment.
+  It also refuses the `demo` profile, the demo data (`db/demo` in the Flyway locations), an empty
+  `DEVFLOW_CORS_ORIGINS`, and a database named for another environment.
 - **Migrations only when asked.** In `prod`, Flyway changes the database only on a start with
   `DEVFLOW_DB_MIGRATE=true`. Any other start only validates (`FlywayStartup`): a migration not applied yet,
   schema or data, stops the start instead of letting the app run without it.
@@ -22,6 +24,8 @@ been created or bought. Everything here needs the project owner's approval befor
   (MySQL 8.4, API only on 127.0.0.1) as described in [DEPLOY.md](../../DEPLOY.md).
 - `GET /api/health`: `{"status":"up","environment":"prod"}`, for uptime checks (no sign-in, no details).
 - Android release builds allow HTTPS only; Capacitor logging is off; `allowBackup=false`.
+- The Android release build: `npm run android:release` builds and checks a signed APK and AAB of
+  `com.jessrgomez.devflow` for a given https server ([android-release-build.md](../release/android-release-build.md)).
 
 ## Required before going live
 
@@ -35,7 +39,7 @@ been created or bought. Everything here needs the project owner's approval befor
 | Backups | A nightly `mysqldump` (or the managed service's backups) copied off the server, kept 14+ days. Do a test restore before launch. |
 | Monitoring | An external uptime check on `/api/health`, plus disk space alerts. |
 | Logging | Spring Boot's default INFO logs to the container log, with rotation (Docker's `max-size`). No request bodies or passwords are logged. |
-| Android release | A release signing key made and kept by the owner (never committed), a release build of the plain package `com.jessrgomez.devflow`, versionCode raised for each release, the production https address built in. Not part of Step 12. |
+| Android release | The owner's upload key ([signing-key-management.md](../release/signing-key-management.md)), the production https address, a Play Console account ([google-play-preparation.md](../release/google-play-preparation.md)), UAT signed off ([release-checklist.md](../release/release-checklist.md)). |
 
 ## Migration procedure (each release that changes the schema)
 
@@ -68,6 +72,6 @@ reporting (`DEVFLOW_DEPLOY_TOKEN`), a CDN.
 
 - Owner decision on hosting and budget; a card or other payment method for any paid service.
 - A domain (or a decision to use an sslip.io address for a pilot).
-- Release signing key and Play Console account (if publishing).
+- The upload key (the owner creates it) and a Play Console account (approved channel: Play App Signing).
 - Hosted UAT first, so QA can test remotely before production.
 - Completion of physical-device UAT (Step 11 is still pending).

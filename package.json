@@ -21,6 +21,8 @@
     "android:demo": "node scripts/build-demo-apk.mjs",
     "android:dev": "node scripts/build-android-apk.mjs dev",
     "android:uat": "node scripts/build-android-apk.mjs uat",
+    "android:release": "node scripts/build-android-release.mjs prod",
+    "android:release:uat": "node scripts/build-android-release.mjs uat",
     "backend:dev": "node scripts/run-backend.mjs dev",
     "backend:uat": "node scripts/run-backend.mjs uat",
     "dev:demo": "vite --mode demo"

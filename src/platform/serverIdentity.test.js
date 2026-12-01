@@ -26,9 +26,24 @@ describe('which environment a build is for', () => {
     expect(environmentInfo(undefined).name).toBe('')
   })
 
+  it('the production app: plain "DevFlow", no label, but a name the server check uses', () => {
+    expect(environmentInfo('prod')).toMatchObject({ name: 'prod', label: '', appName: 'DevFlow' })
+  })
+
   it('refuses a name it doesn’t know instead of guessing', () => {
-    expect(() => environmentInfo('prod')).toThrow('Unknown DevFlow environment')
+    expect(() => environmentInfo('production')).toThrow('Unknown DevFlow environment')
     expect(() => environmentInfo('staging')).toThrow('Unknown DevFlow environment')
+  })
+})
+
+describe('server check (production app)', () => {
+  it('only a server that says it is production', async () => {
+    const check = (environment) =>
+      createServerCheck({ baseUrl: 'https://devflow.example.com', expected: 'prod', fetch: async () => answer(200, { status: 'up', environment }) })()
+    await expect(check('prod')).resolves.toBeUndefined()
+    for (const other of ['uat', 'dev', 'test', undefined]) {
+      await expect(check(other)).rejects.toMatchObject({ status: 421, code: ENVIRONMENT_MISMATCH })
+    }
   })
 })
 

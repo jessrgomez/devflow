@@ -10,6 +10,8 @@ import java.util.TreeSet;
 import java.util.function.Function;
 import org.springframework.boot.EnvironmentPostProcessor;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
@@ -23,11 +25,12 @@ import org.springframework.core.io.ClassPathResource;
  * <li>Exactly one environment profile: {@code dev}, {@code uat} or {@code prod} ({@code it}: the
  * integration tests, only where their settings file is, never in the built jar). None, or two, stops
  * the start: there is no default.</li>
- * <li>{@code demo} (sample data with public passwords) only with {@code dev} or the tests.</li>
+ * <li>{@code demo} (sample data with public passwords) only with {@code dev} or the tests; its
+ * migrations never in {@code uat} or {@code prod}, which migrate {@code classpath:db/migration} only.</li>
  * <li>{@code uat} and {@code prod}: the database password must be given, and not the development
  * one; never the MySQL root account.</li>
- * <li>{@code prod}: secure cookies (both settings), and browser origins that are https:// and not this
- * computer.</li>
+ * <li>{@code prod}: secure cookies (both settings), and at least one browser origin, all https:// and
+ * not this computer.</li>
  * <li>Flyway's own account (spring.flyway.user) is never root, and its own database address, if any,
  * passes the same name check.</li>
  * <li>The database's name must not name another environment ({@code devflow_uat} for {@code dev}...).
@@ -44,6 +47,8 @@ public class EnvironmentGuard implements EnvironmentPostProcessor, Ordered {
     static final Map<String, String> ENVIRONMENTS = Map.of("dev", "dev", "uat", "uat", "prod", "prod", "it", "test");
 
     static final String DEMO = "demo";
+    /** The schema's migrations (application.yml): the only Flyway location uat and prod may use. */
+    static final String SCHEMA_MIGRATIONS = "classpath:db/migration";
     static final String DEV_PASSWORD = "devflow";
     /** Words in a database name that tie it to an environment. */
     private static final Set<String> NAME_WORDS = Set.of("dev", "uat", "prod", "test", "demo", "capture");
@@ -54,7 +59,13 @@ public class EnvironmentGuard implements EnvironmentPostProcessor, Ordered {
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         boolean testClasspath = new ClassPathResource(TEST_SETTINGS).exists();
-        String name = check(List.of(environment.getActiveProfiles()), key -> read(environment, key), testClasspath);
+        // Flyway's locations as Spring binds them (a list, indexed variables like SPRING_FLYWAY_LOCATIONS_0,
+        // or a comma-separated value), not only the plain key.
+        String locations = String.join(",", Binder.get(environment)
+                .bind("spring.flyway.locations", Bindable.listOf(String.class)).orElse(List.of()));
+        Function<String, String> property = key -> key.equals("spring.flyway.locations")
+                ? (locations.isEmpty() ? null : locations) : read(environment, key);
+        String name = check(List.of(environment.getActiveProfiles()), property, testClasspath);
         environment.getPropertySources()
                 .addFirst(new MapPropertySource("devflowEnvironment", Map.of("devflow.environment", name)));
     }
@@ -98,7 +109,6 @@ public class EnvironmentGuard implements EnvironmentPostProcessor, Ordered {
             fail("The demo profile (sample accounts whose password is public) can't run with " + profile
                     + ". Remove demo from SPRING_PROFILES_ACTIVE.");
         }
-
         String url = required(property, "spring.datasource.url", "DEVFLOW_DB_NAME (and DEVFLOW_DB_HOST)");
         String user = required(property, "spring.datasource.username", "DEVFLOW_DB_USER");
         if ("root".equalsIgnoreCase(user)) {
@@ -121,6 +131,17 @@ public class EnvironmentGuard implements EnvironmentPostProcessor, Ordered {
         if (flywayUrl != null && !flywayUrl.isBlank()) {
             checkDatabaseName(name, databaseName(flywayUrl));
         }
+        // The same sample accounts asked for directly (SPRING_FLYWAY_LOCATIONS=...,classpath:db/demo, a
+        // parent like classpath:db that Flyway scans down into, a copy on disk): uat and prod migrate the
+        // schema's own folder and nothing else. Unset is Flyway's own default, the same folder.
+        String locations = deployed ? property.apply("spring.flyway.locations") : null;
+        if (locations != null) {
+            List<String> given = Arrays.stream(locations.split(",")).map(String::trim).filter(l -> !l.isEmpty()).toList();
+            if (given.isEmpty() || !given.stream().allMatch(l -> l.equalsIgnoreCase(SCHEMA_MIGRATIONS))) {
+                fail(profile + " migrates only " + SCHEMA_MIGRATIONS + " (no demo data, no other folder), not "
+                        + locations + ". Unset SPRING_FLYWAY_LOCATIONS.");
+            }
+        }
 
         if (profile.equals("prod")) {
             // Both: devflow.* marks the CSRF cookie, server.* the session cookie.
@@ -130,6 +151,7 @@ public class EnvironmentGuard implements EnvironmentPostProcessor, Ordered {
                         + " session cookie's Secure flag off.");
             }
             String origins = required(property, "devflow.cors-allowed-origins", "DEVFLOW_CORS_ORIGINS");
+            int given = 0;
             for (String origin : origins.split(",")) {
                 String o = origin.trim().toLowerCase(Locale.ROOT);
                 if (o.isEmpty()) {
@@ -138,6 +160,10 @@ public class EnvironmentGuard implements EnvironmentPostProcessor, Ordered {
                 if (!o.startsWith("https://") || o.contains("localhost") || o.contains("127.0.0.1")) {
                     fail("prod's DEVFLOW_CORS_ORIGINS must be the public https:// address, not " + origin.trim() + ".");
                 }
+                given++;
+            }
+            if (given == 0) {
+                fail("Set DEVFLOW_CORS_ORIGINS to the public https:// address people open DevFlow at (it is empty).");
             }
         }
         return name;

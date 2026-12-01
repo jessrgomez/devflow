@@ -6,7 +6,8 @@
  *   npm run android:uat    DevFlow UAT, com.jessrgomez.devflow.uat, server DEVFLOW_UAT_API_URL (required)
  *
  * Each environment reads only its own address variable (a DEV address set in this shell can't end up
- * in the UAT app). The APK goes to <artifacts>/<env>/DevFlow-<ENV>-v1.0.0-debug-<commit>.apk, where
+ * in the UAT app). The version is android/version.properties. The APK goes to
+ * <artifacts>/<env>/DevFlow-<ENV>-v<version>-debug-<commit>.apk, where
  * <artifacts> is DEVFLOW_ARTIFACTS_DIR or %USERPROFILE%\DevFlowArtifacts: outside the repo and the
  * Gradle build folder, never over an existing file, never in the demo's folder.
  *
@@ -21,20 +22,22 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync,
+  closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve, sep } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
-import { inflateRawSync } from 'node:zlib'
 import { androidBuildSettings } from '../src/platform/serverUrl.js'
+import { android, androidSdk, findBuildTool, git, hasChanges, localSecrets, readVersion, readZip, root, windows } from './android-tools.mjs'
 
-const VERSION = '1.0.0'
+let VERSION
+try {
+  VERSION = readVersion().versionName
+} catch (error) {
+  console.error(`build-android-apk: ${error.message}`)
+  process.exit(1)
+}
 const ENVIRONMENTS = { dev: 'DEVFLOW_DEV_API_URL', uat: 'DEVFLOW_UAT_API_URL' }
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const android = join(root, 'android')
-const windows = process.platform === 'win32'
 
 function fail(message) {
   console.error(`\nbuild-android-apk: ${message}`)
@@ -56,16 +59,6 @@ try {
   fail(error.message.replace('DEVFLOW_ANDROID_API_URL', ENVIRONMENTS[environment]))
 }
 
-const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
-/** Uncommitted changes: by content, not `git status` (cap sync rewrites two Gradle files with other line endings). */
-function hasChanges() {
-  try {
-    execFileSync('git', ['diff', '--quiet', 'HEAD', '--'], { cwd: root, stdio: 'ignore' })
-  } catch {
-    return true
-  }
-  return git('ls-files', '--others', '--exclude-standard').length > 0
-}
 const dirty = hasChanges()
 const commit = `${git('rev-parse', '--short', 'HEAD')}${dirty ? '-dirty' : ''}`
 
@@ -76,13 +69,8 @@ if ((target + sep).startsWith(join(artifacts, 'demo') + sep)) fail(`refusing to 
 if (target.startsWith(join(android, 'app', 'build') + sep)) fail('the target must be outside the Gradle build folder')
 if (existsSync(target)) fail(`${target} exists already; it is never replaced. Move it away to build this commit again.`)
 
-const env = { ...process.env }
-if (!env.ANDROID_HOME && !env.ANDROID_SDK_ROOT) {
-  const sdk = windows ? join(env.LOCALAPPDATA ?? '', 'Android', 'Sdk') : join(env.HOME ?? '', 'Android', 'Sdk')
-  if (existsSync(sdk)) env.ANDROID_HOME = sdk
-}
-const sdk = env.ANDROID_HOME || env.ANDROID_SDK_ROOT
-const aapt = findAapt(sdk)
+const { env, sdk } = androidSdk(process.env)
+const aapt = findBuildTool(sdk, 'aapt')?.file
 if (!aapt) fail('aapt not found in the Android SDK build-tools (needed to check the APK)')
 
 // One Android build at a time: they share android/app/src/main/assets/public.
@@ -204,61 +192,5 @@ if (report) {
   console.log(`\nDevFlow ${ENV} APK: ${report.file}`)
   console.log(`  ${report.sizeBytes} bytes, SHA-256 ${report.sha256}`)
   console.log(`  ${report.applicationId} ${report.versionName} (${report.versionCode}), SDK ${report.minSdk}–${report.targetSdk}`)
-  console.log('The Android project is back to the local build; rebuild it before installing DevFlow itself.')
-}
-
-/** The newest build-tools' aapt, or null. */
-function findAapt(sdkDir) {
-  const tools = sdkDir && join(sdkDir, 'build-tools')
-  if (!tools || !existsSync(tools)) return null
-  const versions = readdirSync(tools).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
-  for (const version of versions) {
-    const file = join(tools, version, windows ? 'aapt.exe' : 'aapt')
-    if (existsSync(file)) return file
-  }
-  return null
-}
-
-/** Password, secret and token values in ~/.devflow/env/*.env (never printed), 8+ characters. */
-function localSecrets() {
-  const dir = join(homedir(), '.devflow', 'env')
-  if (!existsSync(dir)) return []
-  const values = []
-  for (const name of readdirSync(dir).filter((f) => f.endsWith('.env'))) {
-    for (const line of readFileSync(join(dir, name), 'utf8').split(/\r?\n/)) {
-      const match = /^\s*([A-Z0-9_]*(PASSWORD|SECRET|TOKEN)[A-Z0-9_]*)\s*=\s*(.+?)\s*$/.exec(line)
-      if (match && match[3].length >= 8) values.push(match[3])
-    }
-  }
-  return values
-}
-
-/** The files in a zip (an APK): name → () => contents. Stored and deflated entries; no zip64 (APKs are small). */
-function readZip(file) {
-  const data = readFileSync(file)
-  let end = data.length - 22
-  while (end >= 0 && data.readUInt32LE(end) !== 0x06054b50) end -= 1
-  if (end < 0) throw new Error(`${file} is not a zip file`)
-  const count = data.readUInt16LE(end + 10)
-  let at = data.readUInt32LE(end + 16)
-  const entries = new Map()
-  for (let i = 0; i < count; i += 1) {
-    if (data.readUInt32LE(at) !== 0x02014b50) throw new Error('damaged zip directory')
-    const method = data.readUInt16LE(at + 10)
-    const size = data.readUInt32LE(at + 20)
-    const nameLength = data.readUInt16LE(at + 28)
-    const extraLength = data.readUInt16LE(at + 30)
-    const commentLength = data.readUInt16LE(at + 32)
-    const local = data.readUInt32LE(at + 42)
-    const name = data.toString('utf8', at + 46, at + 46 + nameLength)
-    entries.set(name, () => {
-      const start = local + 30 + data.readUInt16LE(local + 26) + data.readUInt16LE(local + 28)
-      const body = data.subarray(start, start + size)
-      if (method === 0) return body
-      if (method === 8) return inflateRawSync(body)
-      throw new Error(`${name}: compression ${method} not supported`)
-    })
-    at += 46 + nameLength + extraLength + commentLength
-  }
-  return entries
+  console.log('The Android project is back to the local build (DevFlow Local); rebuild it before installing that one.')
 }

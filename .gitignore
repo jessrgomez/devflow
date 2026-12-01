@@ -11,6 +11,24 @@ backend/target/
 # One Android build at a time (scripts/build-android-apk.mjs)
 android/.devflow-build.lock
 
+# Signing keys and their settings: never in the repo (docs/release/signing-key-management.md).
+# They live in %USERPROFILE%\.devflow\signing\.
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+keystore.properties
+signing*.properties
+release.properties
+uat.properties
+key.properties
+*.key
+*service-account*.json
+play-store*.json
+# The public certificate fingerprints (no keys, no passwords): kept in the repo on purpose.
+!signing-certificates.properties
+
 # Local environment files (never commit secrets)
 .env
 .env.*

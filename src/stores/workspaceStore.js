@@ -306,6 +306,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       // Members, project roles and restrictions may have changed, yours included: if you lost a
       // module there, pages reload without its data.
       projects.value = upsertById(projects.value, event.data)
+      selectIfNone(event.data)
       refreshPermissions().then((lost) => lost && resyncPages())
     } else if (event.type === 'workspace.saved') {
       settings.value = event.data
@@ -341,6 +342,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  /**
+   * The first project to appear (the workspace's first, or the first you're added to) becomes the
+   * selected one, as loading the workspace would have chosen it: the dashboard and the other
+   * per-project pages otherwise wait for a selection that never comes.
+   */
+  function selectIfNone(project) {
+    if (currentProjectId.value === null && project?.id != null) selectProject(project.id)
+  }
+
   function findProjectByKey(key) {
     const normalizedKey = String(key ?? '').toUpperCase()
     return projects.value.find((project) => project.key === normalizedKey) ?? null
@@ -350,6 +360,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   async function createProject(input) {
     const project = await apiCreateProject(input)
     projects.value = upsertById(projects.value, project) // the live update may have added it already
+    selectIfNone(project)
     return project
   }
 

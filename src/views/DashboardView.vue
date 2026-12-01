@@ -68,6 +68,10 @@ useLiveEvents((event) => {
   else if (DASHBOARD_EVENTS.has(event.type) && event.projectId === workspace.currentProjectId) refreshSoon()
 })
 
+// A workspace with no project (a new one, or someone not in any yet): nothing to load, so the panels
+// would otherwise stay on their placeholders ('idle').
+const hasNoProjects = computed(() => workspace.status === 'ready' && workspace.projects.length === 0)
+
 // 'idle' means the workspace (and so the project id) is still loading.
 const isLoading = computed(() => status.value === 'idle' || status.value === 'loading')
 
@@ -247,6 +251,10 @@ const workspaceOverview = computed(() => {
   ]
 })
 const canManageUsers = computed(() => auth.can(PERMISSIONS.VIEW_USERS))
+// "No projects yet": only those who may create one are told to, and only those who may open
+// Projects get the link (others would land on "no access").
+const canCreateProjects = computed(() => auth.can(PERMISSIONS.CREATE_PROJECTS))
+const canOpenProjects = computed(() => auth.canOpenModule('projects'))
 
 const firstName = computed(() => workspace.currentUser?.name.split(' ')[0] ?? '')
 
@@ -305,6 +313,18 @@ const todayLabel = formatLongDate()
       class="dashboard__error"
       @retry="reload"
     />
+
+    <StateMessage
+      v-else-if="hasNoProjects"
+      icon="folder"
+      title="No projects yet"
+      :description="canCreateProjects
+        ? 'The dashboard shows a project’s work. Create the first project to get started.'
+        : 'The dashboard shows a project’s work. A manager or admin can add you to a project.'"
+      class="dashboard__error"
+    >
+      <RouterLink v-if="canOpenProjects" :to="{ name: 'projects' }" class="btn btn--secondary btn--sm">Go to Projects</RouterLink>
+    </StateMessage>
 
     <template v-else>
       <section class="stat-grid" aria-label="Project summary">

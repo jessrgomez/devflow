@@ -20,7 +20,10 @@
  *   DEVFLOW_ENV              dev or uat: the DevFlow DEV / UAT app's pages (dist-android-dev,
  *                            dist-android-uat; npm run android:dev / android:uat,
  *                            scripts/build-android-apk.mjs). UAT needs DEVFLOW_ANDROID_API_URL: it never
- *                            falls back to another server. Unset: the local build (dist-android).
+ *                            falls back to another server. prod: the production app's pages
+ *                            (dist-android-prod; npm run android:release, scripts/build-android-release.mjs),
+ *                            a public https:// server required, DEVFLOW_APP_URL refused. Unset: the local
+ *                            build (dist-android, "DevFlow Local", com.jessrgomez.devflow.local).
  *   DEVFLOW_DEMO=1           The DevFlow Demo APK (`npm run android:demo`, scripts/build-demo-apk.mjs):
  *                            the demo build of the pages (dist-demo, mock data, no server). Unset:
  *                            the real app.
@@ -30,12 +33,17 @@
  */
 import { androidBuildSettings, checkServerUrl } from './src/platform/serverUrl.js'
 
-const { apiUrl, webDir } = androidBuildSettings(process.env)
+const { apiUrl, webDir, environment } = androidBuildSettings(process.env)
 const devServerUrl = process.env.DEVFLOW_APP_URL ? checkServerUrl('DEVFLOW_APP_URL', process.env.DEVFLOW_APP_URL) : null
 const demo = process.env.DEVFLOW_DEMO === '1'
 
+// The same package Gradle gives this build (android/app/build.gradle decides it; this copy only keeps
+// capacitor.config.json from naming another app). The plain one is production's alone. The demo build keeps what it always had
+// (it is never rebuilt as what QA has; its package comes from Gradle).
+const suffix = demo || environment === 'prod' ? '' : `.${environment || 'local'}`
+
 const config = {
-  appId: 'com.jessrgomez.devflow',
+  appId: `com.jessrgomez.devflow${suffix}`,
   appName: 'DevFlow',
   // The Android build of the pages (`vite build --mode android`), or the demo's (`--mode demo`).
   // The Demo APK's own package name and label come from Gradle (-PdevflowDemo, android/app/build.gradle).

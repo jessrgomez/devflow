@@ -131,6 +131,53 @@ class EnvironmentGuardTest {
         assertThatThrownBy(() -> EnvironmentGuard.check(List.of("prod"), settings("devflow", "devflow", "secret-pw",
                 "devflow.secure-cookies", "true", "server.servlet.session.cookie.secure", "true", "devflow.cors-allowed-origins", "!")))
                 .hasMessageContaining("DEVFLOW_CORS_ORIGINS");
+        // Given but empty (DEVFLOW_CORS_ORIGINS= or only commas) is not an address either.
+        for (String empty : List.of("", " , ")) {
+            assertThatThrownBy(() -> EnvironmentGuard.check(List.of("prod"), settings("devflow", "devflow", "secret-pw",
+                    "devflow.secure-cookies", "true", "server.servlet.session.cookie.secure", "true", "devflow.cors-allowed-origins", empty)))
+                    .hasMessageContaining("DEVFLOW_CORS_ORIGINS");
+        }
+    }
+
+    @Test
+    void uatAndProdMigrateTheSchemaFolderOnly() {
+        // The demo data, a parent Flyway scans down into, a copy on disk, nothing at all.
+        for (String locations : List.of("classpath:db/migration,classpath:db/demo", "classpath:db",
+                "classpath:db/migration,filesystem:/srv/demo-sql", "classpath:db/./demo", " , ")) {
+            assertThatThrownBy(() -> EnvironmentGuard.check(List.of("prod"), settings("devflow", "devflow",
+                    "a-long-prod-password", "devflow.secure-cookies", "true", "server.servlet.session.cookie.secure", "true",
+                    "devflow.cors-allowed-origins", "https://devflow.example.com", "spring.flyway.locations", locations)))
+                    .as(locations).hasMessageContaining("migrates only classpath:db/migration");
+            assertThatThrownBy(() -> EnvironmentGuard.check(List.of("uat"), settings("devflow_uat", "devflow_uat_app",
+                    "a-long-uat-password", "spring.flyway.locations", locations)))
+                    .as(locations).hasMessageContaining("migrates only classpath:db/migration");
+        }
+        // The default (application.yml), or unset (Flyway's default, the same folder).
+        assertThat(EnvironmentGuard.check(List.of("uat"), settings("devflow_uat", "devflow_uat_app", "a-long-uat-password",
+                "spring.flyway.locations", "classpath:db/migration"))).isEqualTo("uat");
+        assertThat(EnvironmentGuard.check(List.of("uat"), UAT)).isEqualTo("uat");
+        // DEV (dev,demo) keeps the demo data.
+        assertThat(EnvironmentGuard.check(List.of("dev", "demo"), settings("devflow_dev", "devflow_dev_app", "x",
+                "spring.flyway.locations", "classpath:db/migration,classpath:db/demo"))).isEqualTo("dev");
+    }
+
+    @Test
+    void readsTheLocationsAsSpringBindsThem() {
+        // Indexed variables (SPRING_FLYWAY_LOCATIONS_0/_1) never show under the plain key; the binder sees them.
+        StandardEnvironment environment = new StandardEnvironment();
+        environment.setActiveProfiles("uat");
+        // application.yml's plain value, and above it (like environment variables) an indexed list.
+        environment.getPropertySources().addLast(new MapPropertySource("applicationYml", Map.of(
+                "spring.datasource.url", URL.formatted("devflow_uat"),
+                "spring.datasource.username", "devflow_uat_app",
+                "spring.datasource.password", "a-long-uat-password",
+                "spring.flyway.locations", "classpath:db/migration")));
+        environment.getPropertySources().addFirst(new MapPropertySource("variables", Map.of(
+                "spring.flyway.locations[0]", "classpath:db/migration",
+                "spring.flyway.locations[1]", "classpath:db/demo")));
+        assertThat(environment.getProperty("spring.flyway.locations")).isEqualTo("classpath:db/migration");
+        assertThatThrownBy(() -> new EnvironmentGuard().postProcessEnvironment(environment, new SpringApplication()))
+                .hasMessageContaining("migrates only classpath:db/migration");
     }
 
     @Test

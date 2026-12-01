@@ -1,17 +1,23 @@
 # Android builds by environment
 
-One Android project (`android/`) builds four apps. They install side by side; each has its own storage,
-phone database, sign-in and pending changes.
+One Android project (`android/`) builds these apps. They install side by side; each has its own storage,
+phone database, sign-in and pending changes. The version comes from `android/version.properties`
+([versioning-policy.md](../release/versioning-policy.md)).
 
 | App | Command | Package | Version | Server |
 |---|---|---|---|---|
 | DevFlow Demo | `npm run android:demo` | `com.jessrgomez.devflow.demo` | `1.0.0-demo` | None (mock data) |
 | DevFlow DEV | `npm run android:dev` | `com.jessrgomez.devflow.dev` | `1.0.0-dev` | `DEVFLOW_DEV_API_URL`, default `http://10.0.2.2:8080` |
 | DevFlow UAT | `npm run android:uat` | `com.jessrgomez.devflow.uat` | `1.0.0-uat` | `DEVFLOW_UAT_API_URL`, **required** |
-| DevFlow (local build) | `npm run android:sync`, then Android Studio / `gradlew assembleDebug` | `com.jessrgomez.devflow` | `1.0` | `DEVFLOW_ANDROID_API_URL`, default `http://10.0.2.2:8080` |
+| DevFlow Local (local build) | `npm run android:sync`, then Android Studio / `gradlew assembleDebug` | `com.jessrgomez.devflow.local` | `1.0.0-local` | `DEVFLOW_ANDROID_API_URL`, default `http://10.0.2.2:8080` |
+| DevFlow UAT release candidate | `npm run android:release:uat` | `com.jessrgomez.devflow.uat` | `1.0.0-uat` | `DEVFLOW_UAT_API_URL`, **required** |
+| DevFlow (production) | `npm run android:release` | `com.jessrgomez.devflow` | `1.0.0` | `DEVFLOW_PROD_API_URL`, a public https address, **required** |
 
-All four are debug-signed test builds. No production APK or AAB is built yet: the plain package is
-reserved for it, and it will need its own signing key ([production-readiness.md](production-readiness.md)).
+The first four are debug-signed test builds. The last two are release builds, not debuggable, signed with
+their own keys; see [android-release-build.md](../release/android-release-build.md). The plain package
+`com.jessrgomez.devflow` belongs to production alone. Before Step 13 the local build used it (as
+"DevFlow" 1.0). On a phone or emulator with that install, sync it, then uninstall it: the new "DevFlow
+Local" is a separate app and starts empty.
 
 ## How the DEV and UAT builds work
 
@@ -32,7 +38,7 @@ reserved for it, and it will need its own signing key ([production-readiness.md]
    target SDK, and the packaged `devflow-build.json` (environment, server, commit). It also checks that
    no password, secret or token from `~/.devflow/env/*.env` appears in the app's files. Any mismatch,
    and the APK is not kept.
-5. **Keeps it** at `%USERPROFILE%\DevFlowArtifacts\<env>\DevFlow-<ENV>-v1.0.0-debug-<commit>.apk`
+5. **Keeps it** at `%USERPROFILE%\DevFlowArtifacts\<env>\DevFlow-<ENV>-v<version>-debug-<commit>.apk`
    (or under `DEVFLOW_ARTIFACTS_DIR`), with a `.json` beside it holding the SHA-256 and what was
    checked. It never overwrites a file, never writes into the demo's folder, and never keeps APKs in
    the Gradle build folder (`gradlew clean` would delete them). A build from uncommitted changes is
@@ -44,8 +50,9 @@ Builds share `android/app/src/main/assets/public`, so run one at a time. The loc
 for DEV and UAT; don't run `npm run android:demo` alongside them (the demo script doesn't use the lock).
 As a last line, every non-demo Gradle build first runs `checkDevflowPages`: the pages in the project
 must be this build's environment (their `devflow-build.json`). A `DEVFLOW_ENV` left set in a shell,
-or a DEV/UAT build stopped half-way, therefore stops the next build instead of producing "DevFlow"
-with UAT pages.
+or a DEV/UAT build stopped half-way, therefore stops the next build instead of producing "DevFlow Local"
+with UAT pages. Gradle also refuses release builds of anything but `prod` and `uat`, and unsigned
+release builds.
 
 ## Installing
 
