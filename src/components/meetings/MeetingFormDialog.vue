@@ -34,6 +34,8 @@ const props = defineProps({
   /** The project's members (users), who can be invited. */
   members: { type: Array, default: () => [] },
   currentUserId: { type: String, default: null },
+  /** A new meeting's title to start with (a meeting about a ticket: "WEB-147: ..."). */
+  suggestedTitle: { type: String, default: '' },
   submit: { type: Function, required: true },
 })
 
@@ -88,7 +90,7 @@ watch(
     const zone = meeting?.timeZone ?? localTimeZone()
     const { date, time } = dateAndTimeIn(meeting?.startsAt ?? nextHalfHour(), zone)
     Object.assign(form, {
-      title: meeting?.title ?? '',
+      title: meeting?.title ?? props.suggestedTitle,
       agenda: meeting?.agenda ?? '',
       date,
       time,

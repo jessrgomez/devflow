@@ -1,28 +1,46 @@
 <script setup>
 /*
- * The strip under a Team Chat conversation's header: the project's next meeting ("Next: Daily
- * standup · 9:30 AM", or "Now: ..." while it's on), who last started a call and when, and
- * "Join call" / "Start call". Updates live (meeting.saved, call.started) and every 30 seconds.
- * Hidden offline and without Meetings in the project.
+ * The strip under a Team Chat conversation's header (a channel's or a ticket discussion's): the
+ * project's next meeting ("Next: Daily standup · 9:30 AM", or "Now: ..." while it's on), who last
+ * started a call and when, "Join call" / "Start call", and "Schedule meeting" for those who may
+ * schedule (meetings.manage), in the same dialog as the Meetings page; from a ticket discussion the
+ * title starts as the ticket's ("WEB-147: ..."). Updates live (meeting.saved, call.started) and
+ * every 30 seconds. Hidden offline and without Meetings in the project.
  */
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import CallActions from '@/components/meetings/CallActions.vue'
+import MeetingFormDialog from '@/components/meetings/MeetingFormDialog.vue'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { usePermissions } from '@/composables/usePermissions.js'
-import { fetchLatestCall, fetchProjectMeetings } from '@/services/meetingService.js'
+import { createMeeting, fetchLatestCall, fetchProjectMeetings } from '@/services/meetingService.js'
 import { useAuthStore } from '@/stores/authStore.js'
+import { useToastStore } from '@/stores/toastStore.js'
+import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { isSafeMeetingLink } from '@/utils/meetingLink.js'
-import { callStartedLabel, currentOrNext, flattenOccurrences, formatMeetingTime, isLive, startsIn } from '@/utils/meetings.js'
+import {
+  callStartedLabel,
+  currentOrNext,
+  flattenOccurrences,
+  formatMeetingTime,
+  isLive,
+  startsIn,
+  ticketMeetingTitle,
+} from '@/utils/meetings.js'
 
 const props = defineProps({
   project: { type: Object, required: true },
+  /** The task when this is its ticket discussion: a meeting scheduled here is titled after it. */
+  task: { type: Object, default: null },
 })
 
 const auth = useAuthStore()
+const toast = useToastStore()
+const workspace = useWorkspaceStore()
 const perms = usePermissions(computed(() => props.project))
 const visible = computed(() => !auth.isOffline && perms.canIn(PROJECT_PERMISSIONS.VIEW_MEETINGS))
+const canSchedule = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEETINGS))
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 const now = ref(Date.now())
@@ -73,6 +91,18 @@ const meetingsLink = computed(() => ({
   params: { projectKey: props.project.key },
   query: next.value ? { meeting: next.value.meeting.id } : {},
 }))
+
+// ---------- Schedule a meeting from the chat ----------
+const dialog = reactive({ open: false })
+const members = computed(() => (props.project.memberIds ?? []).map((id) => workspace.usersById[id]).filter(Boolean))
+const suggestedTitle = computed(() => (props.task ? ticketMeetingTitle(props.task) : ''))
+
+/** Called by MeetingFormDialog. Throws on failure so the form can show the error. */
+async function scheduleMeeting(payload) {
+  const created = await createMeeting(props.project.id, payload)
+  toast.success(`Scheduled “${created.title}”. The people invited were notified.`)
+  load()
+}
 </script>
 
 <template>
@@ -106,9 +136,32 @@ const meetingsLink = computed(() => ({
         <AppIcon name="video" :size="16" />
         Join {{ next.meeting.title }}
       </a>
+      <button
+        v-if="canSchedule"
+        type="button"
+        class="btn btn--secondary btn--sm call-bar__schedule"
+        aria-label="Schedule meeting"
+        title="Schedule meeting"
+        @click="dialog.open = true"
+      >
+        <AppIcon name="calendar" :size="16" />
+        <span class="call-bar__schedule-label">Schedule meeting</span>
+      </button>
       <CallActions :project="project" compact @started="latestCall = $event" />
     </div>
   </div>
+
+  <!-- Outside the strip, so it doesn't take on the strip's smaller text. -->
+  <MeetingFormDialog
+    v-if="visible && canSchedule"
+    :open="dialog.open"
+    :project="project"
+    :members="members"
+    :current-user-id="auth.user?.id ?? null"
+    :suggested-title="suggestedTitle"
+    :submit="scheduleMeeting"
+    @close="dialog.open = false"
+  />
 </template>
 
 <style scoped>
@@ -183,6 +236,11 @@ const meetingsLink = computed(() => ({
 
   .call-bar__actions {
     margin-left: 0;
+  }
+
+  /* Just the calendar on a phone, so the three buttons fit on one line. */
+  .call-bar__schedule-label {
+    display: none;
   }
 }
 </style>

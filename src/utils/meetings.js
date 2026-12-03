@@ -13,6 +13,7 @@
  * there is added ("9:30 AM in Asia/Manila"), since that is the time the meeting keeps.
  */
 import { LOCALE } from './dates.js'
+import { MEETING_TITLE_MAX } from './meetingValidation.js'
 
 const MINUTE_MS = 60 * 1000
 const DAY_MS = 24 * 60 * MINUTE_MS
@@ -142,6 +143,15 @@ export function callStartedLabel(call, { userId = null, now = Date.now() } = {})
   const who = call.startedBy === userId ? 'You' : call.startedByName || 'Someone'
   const when = minutes === 0 ? 'just now' : `${minutes} min ago`
   return `${who} started a call ${when}`
+}
+
+/**
+ * The title suggested for a meeting about a ticket (scheduled from its Team Chat discussion):
+ * "WEB-147: Billing address autocomplete returns duplicate entries", cut to fit with "…".
+ */
+export function ticketMeetingTitle(task) {
+  const full = `${task.key}: ${task.title}`.replace(/\s+/g, ' ').trim()
+  return full.length <= MEETING_TITLE_MAX ? full : `${full.slice(0, MEETING_TITLE_MAX - 1).trimEnd()}…`
 }
 
 /** Who is invited: "Everyone on the project" or "3 people". */

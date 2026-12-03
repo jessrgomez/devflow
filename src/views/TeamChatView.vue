@@ -474,7 +474,7 @@ function dropChannel(channelId) {
               @back="backToList"
               @members="membersDialog.open = true"
             />
-            <ProjectCallBar v-if="activeChannel" :project="project" />
+            <ProjectCallBar v-if="activeChannel || activeTask" :project="project" :task="activeTask" />
 
             <StateMessage
               v-if="conversation.status.value === 'error'"
