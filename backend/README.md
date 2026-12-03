@@ -495,9 +495,9 @@ src/main/resources/
   db/migration/V11__role_permissions.sql  role_permissions: the role permission matrix (scope, role, permission), the defaults
   db/migration/V12__task_versions.sql  tasks.version (optimistic concurrency, If-Match; existing tasks start at 0)
   db/migration/V13__idempotency_keys.sql  idempotency_keys: kept answers to changes sent with Idempotency-Key (30 days)
-  db/migration/V16__project_meetings.sql  projects.meeting_url, messages.link_url, notifications.subject_meeting_id,
+  db/migration/V15__project_meetings.sql  projects.meeting_url, messages.link_url, notifications.subject_meeting_id,
                                        notification_preferences.meetings; project_calls, meetings, meeting_attendees,
-                                       meeting_reminders; the meetings.* permissions' default rows (V15 is delivery tracking's)
+                                       meeting_reminders; the meetings.* permissions' default rows
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links
@@ -506,7 +506,7 @@ src/main/resources/
   db/demo/V5_1__demo_bug_details.sql   Steps, results and environments for the demo bugs; WEB-131 triaged
   db/demo/V6_1__demo_project_roles.sql Project roles for the demo people, from their job titles
   db/demo/V7_1__demo_private_channel.sql #leads in the Customer Portal, private to Sofia and Daniel
-  db/demo/V16_1__demo_meetings.sql     Call links (Customer Portal: Meet, Payments API: Zoom) and three repeating meetings
+  db/demo/V15_1__demo_meetings.sql     Call links (Customer Portal: Meet, Payments API: Zoom) and three repeating meetings
 ```
 
 Each feature has an entity per table, a Spring Data repository, a service holding the rules (transactions,

@@ -19,7 +19,7 @@ import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.ResultActions;
 
 /**
- * Scheduled meetings. Demo data (V16_1): Customer Portal's "Daily standup" (weekdays at 9:30 in
+ * Scheduled meetings. Demo data (V15_1): Customer Portal's "Daily standup" (weekdays at 9:30 in
  * Manila, the whole project) and "Sprint review prep" (Thursdays at 14:00 in Berlin, for Sofia, Alex
  * and Priya, on its own link); Payments API's "Payments weekly sync" (Mondays at 10:00 in Manila).
  * Dates are in 2030 so they're always in the future: Monday 7 January 2030 is a weekday.

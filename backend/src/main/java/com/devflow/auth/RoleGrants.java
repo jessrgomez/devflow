@@ -52,7 +52,7 @@ import java.util.Set;
  * workspace role has projects.work_in_own or projects.work_in_any); elsewhere (a viewer, by default)
  * they keep the view keys only. Restrictions on a membership then take permissions away.
  *
- * {@link #defaults()} is the matrix DevFlow shipped with (the V11 and V16 migrations store the same
+ * {@link #defaults()} is the matrix DevFlow shipped with (the V11 and V15 migrations store the same
  * rows, checked by PermissionMatrixIT); behaviour is unchanged until an admin edits it.
  *
  * Guardrails ({@link #lockedViolations()}): the admin role always keeps the permissions to manage
@@ -131,7 +131,7 @@ public record RoleGrants(Map<Role, Set<Permission>> workspace, Map<Role, Set<Pro
 
     private static final Set<ProjectPermission> VIEWS = EnumSet.of(VIEW, VIEW_BUGS, VIEW_QA, VIEW_CHAT, VIEW_RELEASES,
             VIEW_MEETINGS);
-    /** Every role, viewers too (V16): starting a call on the project's call link. */
+    /** Every role, viewers too (V15): starting a call on the project's call link. */
     private static final Set<ProjectPermission> CALLS = EnumSet.of(START_CALLS);
     private static final Set<ProjectPermission> WORK = EnumSet.of(CREATE_TASKS, UPDATE_TASKS, CREATE_BUGS, UPDATE_BUGS,
             REOPEN_BUGS, CHAT, MANAGE_CHANNELS, MANAGE_MEETINGS);
