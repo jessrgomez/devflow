@@ -12,6 +12,7 @@ import AppIcon from '@/components/base/AppIcon.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import ConfirmDialog from '@/components/base/ConfirmDialog.vue'
 import ToastRegion from '@/components/base/ToastRegion.vue'
+import MeetingAlerts from '@/components/meetings/MeetingAlerts.vue'
 import { getModule } from '@/constants/modules.js'
 import { IS_DEMO } from '@/demo/demoMode.js'
 import { MEDIA_QUERIES, useMediaQuery } from '@/composables/useMediaQuery.js'
@@ -223,6 +224,7 @@ onBeforeUnmount(() => {
     </div>
 
     <ToastRegion />
+    <MeetingAlerts />
     <ConfirmDialog />
   </div>
 </template>

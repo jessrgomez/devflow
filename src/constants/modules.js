@@ -103,6 +103,21 @@ export const MODULES = [
     ],
   },
   {
+    // Calls and scheduled meetings (the video is in Meet, Teams, Zoom or Jitsi). Online only: the
+    // Android app shows "needs a connection" here (no `offline` route meta).
+    name: 'meetings',
+    view: 'meetings.view',
+    access: 'projects',
+    path: '/meetings',
+    label: 'Meetings',
+    icon: 'video',
+    section: 'main',
+    phase: 11,
+    available: true,
+    summary: 'A call link per project, one-click calls and scheduled meetings with reminders.',
+    planned: ['Project call link', 'Start and join calls', 'Scheduled meetings', 'Reminders'],
+  },
+  {
     name: 'releases',
     view: 'releases.view',
     access: 'projects',

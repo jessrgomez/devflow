@@ -1,0 +1,569 @@
+<script setup>
+/*
+ * Meetings of one project: /meetings/:projectKey (/meetings opens the project selected in the top
+ * bar); ?meeting=<id> highlights one (notifications and Team Chat link to it).
+ *
+ * Top: the project's call link with "Join call" and "Start call" (the video is in Google Meet,
+ * Teams, Zoom or Jitsi; DevFlow announces calls but can't see who is in one). Below: the next two
+ * weeks of meetings, by day, in your own time zone. Whoever may schedule meetings (meetings.manage)
+ * schedules, edits and cancels them. Everything updates live; the Android app needs the server here.
+ */
+import { computed, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import AppIcon from '@/components/base/AppIcon.vue'
+import BaseBadge from '@/components/base/BaseBadge.vue'
+import PageHeader from '@/components/base/PageHeader.vue'
+import StateMessage from '@/components/base/StateMessage.vue'
+import CallActions from '@/components/meetings/CallActions.vue'
+import MeetingFormDialog from '@/components/meetings/MeetingFormDialog.vue'
+import { useAsyncData } from '@/composables/useAsyncData.js'
+import { useLiveEvents } from '@/composables/useLiveEvents.js'
+import { usePermissions } from '@/composables/usePermissions.js'
+import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
+import { cancelMeeting, createMeeting, fetchMeeting, fetchProjectMeetings, updateMeeting } from '@/services/meetingService.js'
+import { useAuthStore } from '@/stores/authStore.js'
+import { useConfirmStore } from '@/stores/confirmStore.js'
+import { useToastStore } from '@/stores/toastStore.js'
+import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+import { isSafeMeetingLink, meetingProvider } from '@/utils/meetingLink.js'
+import { localTimeZone } from '@/utils/meetingValidation.js'
+import {
+  flattenOccurrences,
+  formatDuration,
+  formatMeetingDay,
+  formatMeetingTime,
+  groupByDay,
+  invitedLabel,
+  isLive,
+  repeatLabel,
+  zoneNote,
+} from '@/utils/meetings.js'
+
+const DAYS_SHOWN = 14
+const DAY_MS = 24 * 60 * 60 * 1000
+
+const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
+const workspace = useWorkspaceStore()
+const toast = useToastStore()
+const confirm = useConfirmStore()
+const viewerZone = localTimeZone()
+
+// ---------- Project (from the URL) ----------
+const project = computed(() => workspace.findProjectByKey(route.params.projectKey))
+const isWorkspaceLoading = computed(() => workspace.status === 'idle' || workspace.status === 'loading')
+const hasNoProjects = computed(() => workspace.status === 'ready' && workspace.projects.length === 0)
+const projectNotFound = computed(
+  () => workspace.status === 'ready' && Boolean(route.params.projectKey) && !project.value,
+)
+
+const perms = usePermissions(project)
+const canManage = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEETINGS))
+const canEditSettings = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_PROJECT_SETTINGS))
+const callLink = computed(() => (isSafeMeetingLink(project.value?.meetingUrl) ? project.value.meetingUrl : ''))
+
+watch(
+  () => [workspace.status, route.params.projectKey],
+  () => {
+    if (workspace.status !== 'ready' || route.params.projectKey || !workspace.currentProject) return
+    router.replace({ name: 'meetings', params: { projectKey: workspace.currentProject.key }, query: route.query })
+  },
+  { immediate: true },
+)
+
+watch(
+  project,
+  (current) => {
+    if (!current) return
+    workspace.selectProject(current.id)
+    document.title = `Meetings · ${current.name} · DevFlow`
+  },
+  { immediate: true },
+)
+
+// ---------- Data: the next two weeks, from the start of today ----------
+const now = ref(Date.now())
+function range() {
+  const today = new Date()
+  const from = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  return { from, to: new Date(from.getTime() + DAYS_SHOWN * DAY_MS) }
+}
+const data = useAsyncData(
+  () => project.value?.id,
+  (projectId) => fetchProjectMeetings(projectId, range()),
+)
+const meetings = computed(() => data.data.value ?? [])
+const occurrences = computed(() => flattenOccurrences(meetings.value))
+const days = computed(() => groupByDay(occurrences.value))
+const isLoading = computed(
+  () => isWorkspaceLoading.value || data.status.value === 'idle' || data.status.value === 'loading',
+)
+const members = computed(() =>
+  (project.value?.memberIds ?? []).map((id) => workspace.usersById[id]).filter(Boolean),
+)
+
+useLiveEvents((event) => {
+  if (event.type === 'resync') data.refreshSoon()
+  if (event.projectId !== project.value?.id) return
+  if (event.type === 'meeting.saved') {
+    data.refreshSoon()
+    if (event.data?.id === highlighted.value?.id) highlighted.value = event.data
+  }
+})
+
+// ---------- ?meeting=<id>: highlight it; when it isn't in the next two weeks, show it on its own ----------
+const requestedId = computed(() => (typeof route.query.meeting === 'string' ? route.query.meeting : ''))
+const highlighted = ref(null)
+watch(
+  () => [requestedId.value, data.status.value],
+  async () => {
+    highlighted.value = null
+    if (!requestedId.value || data.status.value !== 'success') return
+    if (meetings.value.some((meeting) => meeting.id === requestedId.value)) return
+    try {
+      const meeting = await fetchMeeting(requestedId.value)
+      if (meeting.projectId === project.value?.id) highlighted.value = meeting
+    } catch {
+      highlighted.value = null
+    }
+  },
+  { immediate: true },
+)
+
+function nameOf(userId) {
+  return workspace.usersById[userId]?.name ?? 'Someone'
+}
+
+function joinUrlOf(meeting) {
+  return isSafeMeetingLink(meeting.joinUrl) ? meeting.joinUrl : ''
+}
+
+function isPast(occurrence) {
+  return new Date(occurrence.endsAt).getTime() <= now.value
+}
+
+// ---------- Schedule, edit, cancel ----------
+const dialog = reactive({ open: false, meeting: null })
+
+function openSchedule() {
+  dialog.meeting = null
+  dialog.open = true
+}
+
+function openEdit(meeting) {
+  dialog.meeting = meeting
+  dialog.open = true
+}
+
+/** Called by MeetingFormDialog. Throws on failure so the form can show the error. */
+async function saveMeeting(payload) {
+  if (dialog.meeting) {
+    const saved = await updateMeeting(dialog.meeting.id, payload, dialog.meeting.version)
+    toast.success(`Saved “${saved.title}”.`)
+  } else {
+    const created = await createMeeting(project.value.id, payload)
+    toast.success(`Scheduled “${created.title}”. The people invited were notified.`)
+  }
+  data.refresh()
+}
+
+async function cancel(meeting) {
+  const repeats = meeting.repeat !== 'none'
+  const ok = await confirm.ask({
+    title: `Cancel “${meeting.title}”?`,
+    message: repeats
+      ? 'Every occurrence of it is cancelled, and everyone invited is told. This can’t be undone.'
+      : 'Everyone invited is told. This can’t be undone.',
+    confirmLabel: 'Cancel meeting',
+    cancelLabel: 'Keep it',
+    tone: 'danger',
+  })
+  if (!ok) return
+  try {
+    await cancelMeeting(meeting.id, meeting.version)
+    toast.success(`Cancelled “${meeting.title}”.`)
+    data.refresh()
+  } catch (err) {
+    toast.error(err.message)
+    data.refresh()
+  }
+}
+</script>
+
+<template>
+  <div class="meetings-page">
+    <div
+      v-if="isWorkspaceLoading || (!route.params.projectKey && !hasNoProjects)"
+      class="meetings-page__header-skeleton"
+      aria-label="Loading meetings"
+    >
+      <span class="skeleton" style="width: 200px; height: 30px" />
+      <span class="skeleton" style="width: 320px; height: 14px" />
+    </div>
+
+    <StateMessage
+      v-else-if="hasNoProjects"
+      icon="folder"
+      title="No projects yet"
+      description="Meetings belong to a project. Create one to schedule its meetings."
+      class="meetings-page__state"
+    >
+      <RouterLink to="/projects" class="btn btn--secondary btn--sm">Go to Projects</RouterLink>
+    </StateMessage>
+
+    <StateMessage
+      v-else-if="projectNotFound"
+      icon="folder"
+      title="Project not found"
+      :description="`There's no project with the key “${route.params.projectKey}”.`"
+      class="meetings-page__state"
+    >
+      <RouterLink to="/meetings" class="btn btn--secondary btn--sm">Open Meetings</RouterLink>
+    </StateMessage>
+
+    <template v-else-if="project">
+      <PageHeader title="Meetings">
+        <template #subtitle>
+          <span>Calls and scheduled meetings of <strong>{{ project.name }}</strong>, in your time zone.</span>
+        </template>
+        <template v-if="canManage" #actions>
+          <button type="button" class="btn btn--primary" @click="openSchedule">
+            <AppIcon name="plus" :size="18" />
+            Schedule meeting
+          </button>
+        </template>
+      </PageHeader>
+
+      <section class="call-card" aria-labelledby="call-card-title">
+        <div class="call-card__text">
+          <h2 id="call-card-title" class="call-card__title">
+            <AppIcon name="video" :size="18" />
+            Project call
+          </h2>
+          <p v-if="callLink" class="call-card__meta">
+            {{ meetingProvider(callLink) }} ·
+            <span class="call-card__link">{{ callLink }}</span>
+          </p>
+          <p v-else class="call-card__meta">
+            {{ project.name }} has no call link yet.
+            <RouterLink v-if="canEditSettings" :to="{ name: 'settings', query: { section: 'projects' } }">
+              Add one in Settings.
+            </RouterLink>
+            <template v-else>Its Project Manager, a manager or an admin can add one in Settings.</template>
+          </p>
+          <p class="call-card__note">
+            The call opens in {{ meetingProvider(callLink) || 'its app' }}. DevFlow tells the team who started a call
+            and when, but can’t see who is in it.
+          </p>
+        </div>
+        <CallActions :project="project" />
+      </section>
+
+      <section
+        v-if="highlighted"
+        class="meeting-card meeting-card--single"
+        :class="{ 'is-cancelled': highlighted.cancelledAt }"
+        aria-label="The meeting you opened"
+      >
+        <div class="meeting-card__body">
+          <p class="meeting-card__title">
+            {{ highlighted.title }}
+            <BaseBadge v-if="highlighted.cancelledAt" tone="red">Cancelled</BaseBadge>
+          </p>
+          <p class="meeting-card__meta">
+            {{ repeatLabel(highlighted) }} · {{ formatMeetingDay(highlighted.occurrences[0] ?? highlighted.startsAt) }},
+            {{ formatMeetingTime(highlighted.occurrences[0] ?? highlighted.startsAt) }} ·
+            {{ formatDuration(highlighted.durationMinutes) }} · {{ invitedLabel(highlighted) }}
+          </p>
+          <p v-if="highlighted.agenda" class="meeting-card__agenda">{{ highlighted.agenda }}</p>
+        </div>
+      </section>
+
+      <StateMessage
+        v-if="data.status.value === 'error'"
+        variant="error"
+        title="Couldn't load meetings"
+        :description="data.error.value?.message"
+        retryable
+        @retry="data.reload()"
+      />
+
+      <div v-else-if="isLoading" class="meetings-list" aria-busy="true" aria-label="Loading meetings">
+        <span v-for="n in 3" :key="n" class="skeleton" style="height: 76px; border-radius: 8px" />
+      </div>
+
+      <StateMessage
+        v-else-if="days.length === 0"
+        icon="calendar"
+        title="No meetings in the next two weeks"
+        :description="
+          canManage
+            ? 'Schedule a standup, a planning session or a review. Everyone invited gets a reminder 10 minutes before.'
+            : 'Meetings scheduled for this project will be listed here.'
+        "
+        class="meetings-page__state"
+      >
+        <button v-if="canManage" type="button" class="btn btn--primary btn--sm" @click="openSchedule">
+          Schedule meeting
+        </button>
+      </StateMessage>
+
+      <div v-else class="meetings-list">
+        <section v-for="day in days" :key="day.day" class="meetings-day" :aria-label="day.day">
+          <h2 class="meetings-day__title">{{ day.day }}</h2>
+          <ul role="list" class="meetings-day__items">
+            <li
+              v-for="item in day.items"
+              :key="item.key"
+              class="meeting-card"
+              :class="{
+                'is-live': isLive(item, now),
+                'is-past': isPast(item),
+                'is-highlighted': item.meeting.id === requestedId,
+              }"
+            >
+              <div class="meeting-card__time">
+                <strong>{{ formatMeetingTime(item.startsAt) }}</strong>
+                <span>{{ formatMeetingTime(item.endsAt) }}</span>
+              </div>
+              <div class="meeting-card__body">
+                <p class="meeting-card__title">
+                  {{ item.meeting.title }}
+                  <BaseBadge v-if="isLive(item, now)" tone="teal" dot>Now</BaseBadge>
+                </p>
+                <p class="meeting-card__meta">
+                  {{ repeatLabel(item.meeting) }} · {{ formatDuration(item.meeting.durationMinutes) }} ·
+                  {{ invitedLabel(item.meeting) }}
+                  <template v-if="zoneNote(item.meeting, item.startsAt, viewerZone)">
+                    · {{ zoneNote(item.meeting, item.startsAt, viewerZone) }}
+                  </template>
+                </p>
+                <p v-if="item.meeting.agenda" class="meeting-card__agenda">{{ item.meeting.agenda }}</p>
+                <p class="meeting-card__by">Scheduled by {{ nameOf(item.meeting.createdBy) }}</p>
+              </div>
+              <div class="meeting-card__actions">
+                <a
+                  v-if="joinUrlOf(item.meeting) && !isPast(item) && !auth.isOffline"
+                  :href="joinUrlOf(item.meeting)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn btn--sm"
+                  :class="isLive(item, now) ? 'btn--primary' : 'btn--secondary'"
+                >
+                  <AppIcon name="video" :size="16" />
+                  Join
+                </a>
+                <template v-if="canManage">
+                  <button
+                    type="button"
+                    class="btn btn--ghost btn--sm"
+                    :aria-label="`Edit ${item.meeting.title}`"
+                    @click="openEdit(item.meeting)"
+                  >
+                    <AppIcon name="pencil" :size="16" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn--ghost btn--sm"
+                    :aria-label="`Cancel ${item.meeting.title}`"
+                    @click="cancel(item.meeting)"
+                  >
+                    <AppIcon name="ban" :size="16" />
+                    Cancel
+                  </button>
+                </template>
+              </div>
+            </li>
+          </ul>
+        </section>
+      </div>
+
+      <MeetingFormDialog
+        :open="dialog.open"
+        :meeting="dialog.meeting"
+        :project="project"
+        :members="members"
+        :current-user-id="auth.user?.id ?? null"
+        :submit="saveMeeting"
+        @close="dialog.open = false"
+      />
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.meetings-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-width: 960px;
+}
+
+.meetings-page__header-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.call-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+}
+
+.call-card__text {
+  display: flex;
+  flex: 1 1 280px; /* on phones the text takes the row and the buttons wrap below it */
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.call-card__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.call-card__meta {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.call-card__link {
+  color: var(--color-text-muted);
+}
+
+.call-card__note {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.meetings-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.meetings-day__title {
+  margin-bottom: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.meetings-day__items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.meeting-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+}
+
+.meeting-card.is-live {
+  border-color: var(--tone-teal-fg);
+}
+
+.meeting-card.is-past {
+  opacity: 0.65;
+}
+
+.meeting-card.is-highlighted {
+  box-shadow: 0 0 0 2px var(--tone-blue-fg);
+}
+
+.meeting-card.is-cancelled .meeting-card__title {
+  text-decoration: line-through;
+}
+
+.meeting-card__time {
+  display: flex;
+  flex-direction: column;
+  min-width: 72px;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.meeting-card__time strong {
+  color: var(--color-text);
+}
+
+.meeting-card__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 200px;
+}
+
+.meeting-card__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--weight-semibold);
+}
+
+.meeting-card__meta,
+.meeting-card__by {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.meeting-card__by {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.meeting-card__agenda {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.meeting-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.meeting-card__actions .btn {
+  text-decoration: none;
+}
+
+@media (max-width: 559px) {
+  .call-card {
+    padding: var(--space-4);
+  }
+
+  .meeting-card__actions {
+    width: 100%;
+  }
+}
+</style>

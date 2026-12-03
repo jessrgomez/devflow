@@ -4,6 +4,7 @@
  * Notification shape (GET /api/notifications, and "notification.created" live updates):
  *   id, userId (recipient), projectId, actorId, actor (the user, embedded), createdAt (ISO), read
  *   type: mention | discussion | assigned | review_requested | test_failed | deploy | bug_status
+ *         | meeting_invite | meeting_reminder ("<target> <message>": "Daily standup starts in 10 minutes")
  *   message + target  rendered as "<actor> <message> <target>", e.g. "mentioned you in #general"
  *   excerpt           optional quote (the message text for mentions and discussions)
  *   subject           what the notification opens, or null:
@@ -12,6 +13,7 @@
  *     { type: 'task', taskKey }
  *     { type: 'bug', taskKey }           (the bug's page in Issues & Bugs)
  *     { type: 'test_case', caseKey }
+ *     { type: 'meeting', meetingId }     (the meeting in Meetings)
  */
 
 /** The page a notification opens, as a router location, or null if it has none (e.g. deploys). */
@@ -41,6 +43,9 @@ export function notificationLink(notification, projectKey) {
   }
   if (subject.type === 'test_case') {
     return { name: 'qa', params: { projectKey }, query: { case: subject.caseKey } }
+  }
+  if (subject.type === 'meeting') {
+    return { name: 'meetings', params: { projectKey }, query: { meeting: subject.meetingId } }
   }
   return null
 }

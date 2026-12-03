@@ -2,7 +2,7 @@
  * Permission checks for the UI (pure functions). These only decide what to
  * show; the API enforces the same rules on every request (AccessPolicy.java).
  */
-import { PERMISSIONS, PROJECT_PERMISSIONS, REQUIRED_VIEW, VIEW_KEYS } from '@/constants/roles.js'
+import { KEPT_WHEN_READ_ONLY, PERMISSIONS, PROJECT_PERMISSIONS, REQUIRED_VIEW, VIEW_KEYS } from '@/constants/roles.js'
 
 /** @param {string[]} permissions  From the session. */
 export function hasPermission(permissions, permission) {
@@ -109,14 +109,17 @@ export function canBeGivenWork(user) {
   return user?.canWork ?? user?.role !== 'viewer'
 }
 
-const WORK =['tasks.create', 'tasks.update', 'bugs.create', 'bugs.update', 'bugs.reopen', 'chat.send', 'chat.manage_channels']
+const WORK = ['tasks.create', 'tasks.update', 'bugs.create', 'bugs.update', 'bugs.reopen', 'chat.send', 'chat.manage_channels',
+  'meetings.manage']
+/** Every role, viewers too (V15): starting a call on the project's call link. */
+const CALLS = ['meetings.start_call']
 const RUN_PROJECT = ['tasks.assign', 'bugs.assign', 'bugs.triage', 'bugs.close', 'qa.create', 'qa.execute', 'releases.manage',
   'releases.deploy', 'projects.update', 'settings.manage_project', 'projects.manage_members']
 const LEAD = ['tasks.assign', 'bugs.assign', 'bugs.triage', 'bugs.close']
 const TESTER = ['bugs.verify', 'qa.verify', 'qa.create', 'qa.execute']
 
 /**
- * The role permission matrix DevFlow ships with (backend: RoleGrants.defaults(), the V11 rows), in
+ * The role permission matrix DevFlow ships with (backend: RoleGrants.defaults(), the V11 and V15 rows), in
  * the shape GET /api/admin/permissions sends. Used until the configured one has loaded.
  */
 export const DEFAULT_GRANTS = {
@@ -129,10 +132,10 @@ export const DEFAULT_GRANTS = {
     viewer: [],
   },
   inProjects: {
-    admin: [...VIEW_KEYS, ...WORK, ...RUN_PROJECT],
-    manager: [...VIEW_KEYS, ...WORK, ...RUN_PROJECT],
-    member: [...VIEW_KEYS, ...WORK],
-    viewer: [...VIEW_KEYS],
+    admin: [...VIEW_KEYS, ...CALLS, ...WORK, ...RUN_PROJECT],
+    manager: [...VIEW_KEYS, ...CALLS, ...WORK, ...RUN_PROJECT],
+    member: [...VIEW_KEYS, ...CALLS, ...WORK],
+    viewer: [...VIEW_KEYS, ...CALLS],
   },
   projectRoles: {
     project_manager: [...LEAD, 'releases.manage', 'settings.manage_project', 'projects.manage_members'],
@@ -162,7 +165,7 @@ export function projectPermissionsFor({ workspaceRole, isMember, projectRole = n
   if (isMember) {
     for (const key of grants.projectRoles?.[projectRole ?? 'none'] ?? []) granted.add(key)
   }
-  const effective = [...granted].filter((key) => works || VIEW_KEYS.includes(key))
+  const effective = [...granted].filter((key) => works || KEPT_WHEN_READ_ONLY.includes(key))
   return effective.filter((key) => !REQUIRED_VIEW[key] || effective.includes(REQUIRED_VIEW[key])).sort()
 }
 

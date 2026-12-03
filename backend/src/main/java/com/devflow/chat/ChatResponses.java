@@ -39,13 +39,14 @@ public final class ChatResponses {
     }
 
     /** kind: "user", or "system" for a DevFlow Bot message (authorId is who it is about). */
+    /** linkUrl: a link DevFlow Bot's message offers as a button ("Join call"), or null. */
     public record MessageResponse(String id, String projectId, String conversationType, String conversationId,
-            String kind, String authorId, String body, List<String> mentionIds, Instant createdAt) {
+            String kind, String authorId, String body, List<String> mentionIds, Instant createdAt, String linkUrl) {
 
         static MessageResponse from(Message message) {
             return new MessageResponse(message.getId(), message.getProjectId(), message.getConversationType(),
                     message.getConversationId(), message.getKind(), message.getAuthorId(), message.getBody(),
-                    message.getMentionIds(), message.getCreatedAt());
+                    message.getMentionIds(), message.getCreatedAt(), message.getLinkUrl());
         }
     }
 

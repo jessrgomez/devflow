@@ -1,6 +1,7 @@
 package com.devflow.project;
 
 import com.devflow.common.FieldErrors;
+import com.devflow.meeting.MeetingLinks;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -20,8 +21,9 @@ final class ProjectValidator {
     /** Each keeps white text above 4.5:1 contrast on the project badge. */
     static final Set<String> COLORS = Set.of("#0070b8", "#00706a", "#6e4bd8", "#b54708", "#c11574", "#344054");
 
-    /** Trimmed form values. {@code key} is only checked for new projects. */
-    record Values(String name, String key, String description, String color, List<String> memberIds) {
+    /** Trimmed form values. {@code key} is only checked for new projects; {@code meetingUrl} is null for none. */
+    record Values(String name, String key, String description, String color, List<String> memberIds,
+            String meetingUrl) {
     }
 
     /**
@@ -59,6 +61,13 @@ final class ProjectValidator {
 
         if (values.color() == null || !COLORS.contains(values.color())) {
             errors.add("color", "Choose a color.");
+        }
+
+        if (values.meetingUrl() != null) {
+            String problem = MeetingLinks.check(values.meetingUrl());
+            if (problem != null) {
+                errors.add("meetingUrl", problem);
+            }
         }
 
         if (values.memberIds().isEmpty()) {

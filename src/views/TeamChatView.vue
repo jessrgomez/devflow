@@ -15,6 +15,7 @@ import ChannelFormDialog from '@/components/chat/ChannelFormDialog.vue'
 import ChannelMembersDialog from '@/components/chat/ChannelMembersDialog.vue'
 import ChatSidebar from '@/components/chat/ChatSidebar.vue'
 import ConversationHeader from '@/components/chat/ConversationHeader.vue'
+import ProjectCallBar from '@/components/meetings/ProjectCallBar.vue'
 import MessageComposer from '@/components/chat/MessageComposer.vue'
 import MessageList from '@/components/chat/MessageList.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
@@ -473,6 +474,7 @@ function dropChannel(channelId) {
               @back="backToList"
               @members="membersDialog.open = true"
             />
+            <ProjectCallBar v-if="activeChannel" :project="project" />
 
             <StateMessage
               v-if="conversation.status.value === 'error'"

@@ -6,6 +6,9 @@ spring:
   flyway:
     clean-disabled: false
 devflow:
+  # The reminder job would run on its own clock while tests reset the database; MeetingsIT calls it.
+  meetings:
+    reminders: false
   # Test-only secrets for the GitHub webhook and CI deployment endpoints (IntegrationsIT).
   integrations:
     github-webhook-secret: it-github-webhook-secret-0123456789

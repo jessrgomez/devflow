@@ -35,6 +35,10 @@ public class Project {
 
     private String color;
 
+    /** The project's call link (Google Meet, Teams, Zoom or Jitsi; see MeetingLinks), or null. */
+    @Column(name = "meeting_url")
+    private String meetingUrl;
+
     /** In the project's order (the order people were added). */
     @ElementCollection
     @CollectionTable(name = "project_members", joinColumns = @JoinColumn(name = "project_id"))
@@ -110,6 +114,14 @@ public class Project {
 
     public void setColor(String color) {
         this.color = color;
+    }
+
+    public String getMeetingUrl() {
+        return meetingUrl;
+    }
+
+    public void setMeetingUrl(String meetingUrl) {
+        this.meetingUrl = meetingUrl;
     }
 
     public List<String> getMemberIds() {

@@ -87,6 +87,16 @@ public class LiveUpdates {
         toEveryone("git.linked", link.projectId(), link);
     }
 
+    /** A meeting was scheduled, changed or cancelled (cancelledAt set): to whoever sees Meetings. */
+    public void meetingSaved(com.devflow.meeting.MeetingResponse meeting) {
+        toEveryone("meeting.saved", meeting.projectId(), meeting);
+    }
+
+    /** Someone started a call on the project's call link: open pages offer "Join". */
+    public void callStarted(com.devflow.meeting.CallResponse call) {
+        toEveryone("call.started", call.projectId(), call);
+    }
+
     /** A private channel is announced to its members only. */
     public void channelCreated(ChannelResponse channel) {
         toChannel("channel.created", channel, channel);

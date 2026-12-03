@@ -53,6 +53,9 @@ export const PROJECT_PERMISSIONS = {
   MANAGE_CHANNELS: 'chat.manage_channels',
   MANAGE_RELEASES: 'releases.manage',
   DEPLOY: 'releases.deploy',
+  VIEW_MEETINGS: 'meetings.view',
+  START_CALLS: 'meetings.start_call',
+  MANAGE_MEETINGS: 'meetings.manage',
 }
 
 /**
@@ -73,10 +76,18 @@ export const REQUIRED_VIEW = {
   'chat.manage_channels': 'chat.view',
   'releases.manage': 'releases.view',
   'releases.deploy': 'releases.view',
+  'meetings.start_call': 'meetings.view',
+  'meetings.manage': 'meetings.view',
 }
 
 /** Seeing something: the project, or one of its modules. */
-export const VIEW_KEYS = ['projects.view', 'bugs.view', 'qa.view', 'chat.view', 'releases.view']
+export const VIEW_KEYS = ['projects.view', 'bugs.view', 'qa.view', 'chat.view', 'releases.view', 'meetings.view']
+
+/**
+ * What a read-only role keeps where it doesn't work (a viewer, by default; backend:
+ * ProjectPermission#keptWhenReadOnly): the view keys, and starting a call.
+ */
+export const KEPT_WHEN_READ_ONLY = [...VIEW_KEYS, 'meetings.start_call']
 
 /**
  * The project permissions a restriction can take away (all but seeing the project), grouped as
@@ -136,6 +147,14 @@ export const RESTRICTABLE_PERMISSIONS = [
       { key: 'releases.view', label: 'See Releases' },
       { key: 'releases.manage', label: 'Plan releases' },
       { key: 'releases.deploy', label: 'Record deployments' },
+    ],
+  },
+  {
+    group: 'Meetings',
+    items: [
+      { key: 'meetings.view', label: 'See Meetings' },
+      { key: 'meetings.start_call', label: 'Start calls' },
+      { key: 'meetings.manage', label: 'Schedule meetings' },
     ],
   },
 ]

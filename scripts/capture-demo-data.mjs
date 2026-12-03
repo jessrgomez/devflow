@@ -61,6 +61,7 @@ async function capturePersona(email) {
   for (const path of [
     '/auth/session', '/users', '/projects', '/projects/permissions', '/projects/stats', '/workspace',
     '/me/preferences', '/notifications', '/admin/permissions', '/admin/settings', `/tasks?assigneeId=${userId}`,
+    '/meetings/upcoming',
   ]) await get(path)
   for (const status of ['active', 'deactivated', 'removed']) {
     await get(`/admin/users?${new URLSearchParams({ status, q: '', role: '', eligibleOnly: 'false', page: 0, size: 100 })}`)
@@ -71,7 +72,10 @@ async function capturePersona(email) {
   for (const project of projects) {
     const p = `/projects/${encodeURIComponent(project.id)}`
     for (const sub of ['tasks', 'sprints/current', 'qa/summary', 'activity?limit=20', 'members', 'releases',
-      'deployments', 'git-links', 'test-cases', 'test-results', 'channels', 'discussions']) await get(`${p}/${sub}`)
+      'deployments', 'git-links', 'test-cases', 'test-results', 'channels', 'discussions', 'meetings',
+      'calls/latest']) await get(`${p}/${sub}`)
+    const meetings = responses[`${p}/meetings`].body
+    for (const meeting of Array.isArray(meetings) ? meetings : []) await get(`/meetings/${encodeURIComponent(meeting.id)}`)
     const bugs = await get(`/bugs?${new URLSearchParams({ projectId: project.id, sort: 'newest', page: 0, size: 200 })}`)
     for (const bug of bugs.body?.items ?? bugs.body?.content ?? []) {
       await get(`/bugs/${encodeURIComponent(bug.key)}`)

@@ -23,6 +23,9 @@ public class NotificationPreferences {
     @Column(name = "bug_updates")
     private boolean bugUpdates = true;
 
+    /** Meeting invites, changes and reminders (calls only show live, they aren't stored). */
+    private boolean meetings = true;
+
     protected NotificationPreferences() {
     }
 
@@ -37,15 +40,21 @@ public class NotificationPreferences {
             case "mention" -> mentions;
             case "discussion" -> discussions;
             case "bug_status" -> bugUpdates;
+            case "meeting_invite", "meeting_reminder" -> meetings;
             default -> true;
         };
     }
 
-    public void set(boolean assigned, boolean mentions, boolean discussions, boolean bugUpdates) {
+    public void set(boolean assigned, boolean mentions, boolean discussions, boolean bugUpdates, boolean meetings) {
         this.assigned = assigned;
         this.mentions = mentions;
         this.discussions = discussions;
         this.bugUpdates = bugUpdates;
+        this.meetings = meetings;
+    }
+
+    public boolean isMeetings() {
+        return meetings;
     }
 
     public String getUserId() {

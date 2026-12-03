@@ -9,6 +9,9 @@
  * here runs on the phone.
  */
 import { ApiError } from '@/services/http.js'
+import { checkMeetingLink, isSafeMeetingLink } from '@/utils/meetingLink.js'
+import { isWeekdayIn, occurrencesBetween, REPEATS } from '@/utils/meetingOccurrences.js'
+import { isValidTimeZone } from '@/utils/meetingValidation.js'
 import { createDemoData, PERSONAS } from './mockData.js'
 import { DEMO_EMAIL, DEMO_PASSWORD } from './demoMode.js'
 
@@ -454,7 +457,17 @@ route('POST', '/projects', ({ uid, body }) => {
 })
 route('PATCH', '/projects/:id', ({ uid, params, body }) => {
   const p = requireProject(uid, params.id)
-  if (!can(uid, p, 'projects.update')) throw forbidden('You can’t change this project.')
+  if (!can(uid, p, 'projects.update') && !can(uid, p, 'settings.manage_project')) throw forbidden('You can’t change this project.')
+  if (body.meetingUrl !== undefined) {
+    // The call link (ProjectService): settings.manage_project only, a link MeetingLinks accepts, "" or null removes it.
+    const url = String(body.meetingUrl ?? '').trim()
+    if (url !== (p.meetingUrl ?? '') && !can(uid, p, 'settings.manage_project')) {
+      throw forbidden('Only managers, admins and the project’s Project Manager can change its call link.')
+    }
+    const problemText = url ? checkMeetingLink(url) : ''
+    if (problemText) throw invalid({ meetingUrl: problemText })
+    p.meetingUrl = url || null
+  }
   for (const field of ['name', 'description', 'color']) if (body[field] !== undefined) p[field] = body[field]
   return p
 })
@@ -806,7 +819,7 @@ for (const type of ['channels', 'tasks']) {
     if (!text) throw invalid({ body: 'Write a message.' })
     const message = {
       id: newId('m'), projectId: c.p.id, conversationType: c.type, conversationId: c.id, kind: 'user', authorId: uid,
-      body: text, mentionIds: mentionsIn(text, c.p), createdAt: nowIso(),
+      body: text, mentionIds: mentionsIn(text, c.p), createdAt: nowIso(), linkUrl: null,
     }
     ;(data.messages[c.key] ??= []).push(message)
     data.readMarkers[uid][c.key] = message.createdAt
@@ -838,6 +851,188 @@ route('PUT', '/channels/:id/members', ({ uid, params, body }) => {
   if (!can(uid, p, 'chat.manage_channels')) throw forbidden('You can’t change who is in this channel.')
   channel.memberIds = [...new Set(body?.memberIds ?? [])]
   return { ...channel, ...conversationSummary(uid, `channel:${channel.id}`) }
+})
+
+// Meetings and calls (MeetingService, CallService). The video itself is in Meet, Teams, Zoom or Jitsi.
+const DAY_MS = 24 * 60 * 60 * 1000
+const CALL_COOLDOWN_MS = 3 * 60 * 1000
+
+/** [from, to) from ?from=&to= (ISO), as the API reads it: from defaults to now, to to from + fallbackDays. */
+function meetingRange(query, maxDays, fallbackDays) {
+  const fromText = query.get('from')
+  const from = fromText ? Date.parse(fromText) : clock()
+  if (Number.isNaN(from)) throw invalid({ from: 'Use a date and time like 2026-12-07T00:00:00Z.' })
+  const toText = query.get('to')
+  const to = toText ? Date.parse(toText) : from + fallbackDays * DAY_MS
+  if (Number.isNaN(to)) throw invalid({ to: 'Use a date and time like 2026-12-08T00:00:00Z.' })
+  if (to <= from) throw invalid({ to: 'The end of the range comes after its start.' })
+  if (to - from > maxDays * DAY_MS) throw invalid({ to: `Ask for at most ${maxDays} days at a time.` })
+  return { from, to }
+}
+/** The meeting as the API answers it (MeetingResponse, in its field order; empty fields are null). */
+function meetingResponse(m, occurrences) {
+  const joinUrl = m.url ?? project(m.projectId)?.meetingUrl ?? null
+  return {
+    id: m.id, projectId: m.projectId, title: m.title, agenda: m.agenda, startsAt: m.startsAt, timeZone: m.timeZone,
+    durationMinutes: m.durationMinutes, repeat: m.repeat, allMembers: m.allMembers, attendeeIds: m.attendeeIds,
+    url: m.url ?? null, joinUrl: isSafeMeetingLink(joinUrl) ? joinUrl : null, createdBy: m.createdBy, createdAt: m.createdAt,
+    updatedAt: m.updatedAt, cancelledAt: m.cancelledAt ?? null, cancelledBy: m.cancelledBy ?? null, version: m.version, occurrences,
+  }
+}
+const occurrencesOf = (m, from, to) => (m.cancelledAt ? [] : occurrencesBetween(m.startsAt, m.timeZone, m.repeat, m.durationMinutes, from, to))
+const nextTwoWeeks = (m) => occurrencesOf(m, clock(), clock() + 14 * DAY_MS)
+const invitedIds = (m, p) => (m.allMembers ? [...p.memberIds] : m.attendeeIds.filter((id) => p.memberIds.includes(id)))
+function withOccurrences(meetings, from, to) {
+  return meetings
+    .map((m) => meetingResponse(m, occurrencesOf(m, from, to)))
+    .filter((m) => m.occurrences.length)
+    .sort((a, b) => a.occurrences[0].localeCompare(b.occurrences[0]) || a.title.localeCompare(b.title))
+}
+function requireMeeting(uid, id) {
+  const m = data.meetings.find((x) => x.id === id)
+  if (!m) throw problem(404, 'This meeting no longer exists.', { code: 'not_found' })
+  return { m, p: requireProject(uid, m.projectId, 'meetings.view') }
+}
+function requireManageMeetings(uid, p) {
+  if (!can(uid, p, 'meetings.manage')) throw forbidden('Only people who work in this project can schedule its meetings.')
+}
+/** The meeting form's rules (MeetingValidator), on the payload the form sends. */
+function meetingValues(body, current, p) {
+  const value = (field, fallback) => (body[field] === undefined ? fallback : body[field])
+  const v = {
+    title: String(value('title', current?.title) ?? '').trim(),
+    agenda: String(value('agenda', current?.agenda) ?? '').trim(),
+    startsAt: value('startsAt', current?.startsAt) ?? null,
+    timeZone: value('timeZone', current?.timeZone) ?? null,
+    durationMinutes: Number(value('durationMinutes', current?.durationMinutes) ?? 0),
+    repeat: String(value('repeat', current?.repeat) ?? '').trim(),
+    allMembers: value('allMembers', current?.allMembers ?? true) !== false,
+    attendeeIds: [...new Set(value('attendeeIds', current?.attendeeIds) ?? [])],
+    url: String(value('url', current?.url) ?? '').trim() || null,
+  }
+  const start = v.startsAt ? Date.parse(v.startsAt) : NaN
+  const zoneOk = isValidTimeZone(v.timeZone)
+  const timeChanged = !current || v.startsAt !== current.startsAt || v.timeZone !== current.timeZone || v.repeat !== current.repeat
+  const errors = {}
+  if (!v.title) errors.title = 'Enter a title.'
+  else if (v.title.length < 3) errors.title = 'Use at least 3 characters.'
+  else if (v.title.length > 80) errors.title = 'Keep the title under 80 characters.'
+  if (v.agenda.length > 2000) errors.agenda = 'Keep the agenda under 2000 characters.'
+  if (!zoneOk) errors.timeZone = 'Choose a time zone.'
+  if (!v.startsAt) errors.startsAt = 'Choose a date and time.'
+  else if (Number.isNaN(start)) errors.startsAt = 'Enter a valid date and time.'
+  else if (timeChanged && start < clock()) errors.startsAt = 'Choose a time that hasn’t passed.'
+  if (!Number.isInteger(v.durationMinutes) || v.durationMinutes < 5 || v.durationMinutes > 480) {
+    errors.durationMinutes = 'Choose a length between 5 minutes and 8 hours.'
+  }
+  if (!REPEATS.includes(v.repeat)) errors.repeat = 'Choose how often it repeats.'
+  else if (v.repeat === 'weekdays' && !Number.isNaN(start) && zoneOk && !isWeekdayIn(start, v.timeZone)) {
+    errors.startsAt ??= 'A weekday meeting starts on a weekday.'
+  }
+  if (!v.allMembers) {
+    if (!v.attendeeIds.length) errors.attendeeIds = 'Choose who’s invited.'
+    else if (!v.attendeeIds.every((id) => p.memberIds.includes(id))) errors.attendeeIds = 'Choose people from this project.'
+  }
+  if (v.url) {
+    const linkProblem = checkMeetingLink(v.url)
+    if (linkProblem) errors.url = linkProblem
+  }
+  if (Object.keys(errors).length) throw invalid(errors)
+  if (!Number.isNaN(start)) v.startsAt = new Date(start).toISOString()
+  if (v.allMembers) v.attendeeIds = []
+  return v
+}
+/** DevFlow Bot's message in the project group (ChatService.postToProjectGroup). */
+function postToProjectGroup(uid, p, text, linkUrl = null) {
+  const group = data.channels.find((c) => c.projectId === p.id && c.isProjectGroup)
+  if (!group) return
+  const message = {
+    id: newId('m'), projectId: p.id, conversationType: 'channel', conversationId: group.id, kind: 'system', authorId: uid,
+    body: text, mentionIds: [], createdAt: nowIso(), linkUrl,
+  }
+  ;(data.messages[`channel:${group.id}`] ??= []).push(message)
+}
+function notifyAboutMeeting(uid, m, userIds, message) {
+  for (const id of userIds) {
+    if (id === uid || !data.notifications[id]) continue
+    data.notifications[id].unshift({
+      id: newId('n'), userId: id, type: 'meeting_invite', projectId: m.projectId, actorId: uid, message, target: m.title,
+      excerpt: '', subject: { type: 'meeting', meetingId: m.id }, createdAt: nowIso(), read: false, actor: sessionUser(uid),
+    })
+  }
+}
+route('GET', '/projects/:id/meetings', ({ uid, params, query }) => {
+  const p = requireProject(uid, params.id, 'meetings.view')
+  const { from, to } = meetingRange(query, 62, 14)
+  return withOccurrences(data.meetings.filter((m) => m.projectId === p.id && !m.cancelledAt && Date.parse(m.startsAt) < to), from, to)
+})
+route('GET', '/meetings/upcoming', ({ uid, query }) => {
+  const { from, to } = meetingRange(query, 14, 1)
+  const mine = data.meetings.filter((m) => {
+    const p = project(m.projectId)
+    return p && can(uid, p, 'meetings.view') && !m.cancelledAt && Date.parse(m.startsAt) < to && invitedIds(m, p).includes(uid)
+  })
+  return withOccurrences(mine, from, to)
+})
+route('GET', '/meetings/:id', ({ uid, params }) => {
+  const { m } = requireMeeting(uid, params.id)
+  return meetingResponse(m, nextTwoWeeks(m))
+})
+route('POST', '/projects/:id/meetings', ({ uid, params, body }) => {
+  const p = requireProject(uid, params.id, 'meetings.view')
+  requireManageMeetings(uid, p)
+  const now = nowIso()
+  const m = { id: newId('mtg'), projectId: p.id, ...meetingValues(body ?? {}, null, p), createdBy: uid, createdAt: now, updatedAt: now, cancelledAt: null, cancelledBy: null, version: 0 }
+  data.meetings.push(m)
+  record(p.id, 'meeting', 'scheduled meeting', m.title)
+  postToProjectGroup(uid, p, `${userById(uid)?.name ?? 'Someone'} scheduled “${m.title}”`, isSafeMeetingLink(m.url ?? p.meetingUrl) ? (m.url ?? p.meetingUrl) : null)
+  notifyAboutMeeting(uid, m, invitedIds(m, p), 'invited you to')
+  return meetingResponse(m, nextTwoWeeks(m))
+})
+route('PATCH', '/meetings/:id', ({ uid, params, body }) => {
+  const { m, p } = requireMeeting(uid, params.id)
+  requireManageMeetings(uid, p)
+  if (m.cancelledAt) throw problem(409, `“${m.title}” was cancelled, so it can’t be changed.`, { code: 'conflict' })
+  const before = invitedIds(m, p)
+  Object.assign(m, meetingValues(body ?? {}, m, p), { updatedAt: nowIso(), version: m.version + 1 })
+  record(p.id, 'meeting', 'updated meeting', m.title)
+  notifyAboutMeeting(uid, m, invitedIds(m, p).filter((id) => !before.includes(id)), 'invited you to')
+  return meetingResponse(m, nextTwoWeeks(m))
+})
+route('POST', '/meetings/:id/cancel', ({ uid, params }) => {
+  const { m, p } = requireMeeting(uid, params.id)
+  requireManageMeetings(uid, p)
+  if (!m.cancelledAt) {
+    Object.assign(m, { cancelledAt: nowIso(), cancelledBy: uid, updatedAt: nowIso(), version: m.version + 1 })
+    record(p.id, 'meeting', 'cancelled meeting', m.title)
+    const every = m.repeat === 'none' ? '.' : ', every occurrence of it.'
+    postToProjectGroup(uid, p, `${userById(uid)?.name ?? 'Someone'} cancelled “${m.title}”${every}`)
+    notifyAboutMeeting(uid, m, invitedIds(m, p), 'cancelled')
+  }
+  return meetingResponse(m, [])
+})
+route('POST', '/projects/:id/calls', ({ uid, params }) => {
+  const p = requireProject(uid, params.id, 'meetings.view')
+  if (!can(uid, p, 'meetings.start_call')) throw forbidden('Your role can’t start calls in this project.')
+  if (!isSafeMeetingLink(p.meetingUrl)) {
+    throw problem(409, `${p.name} has no call link yet. Its Project Manager, a manager or an admin can add one in Settings.`, { code: 'conflict' })
+  }
+  const last = data.calls.filter((c) => c.projectId === p.id).at(-1)
+  if (last && Date.parse(last.startedAt) + CALL_COOLDOWN_MS > clock()) {
+    const who = last.startedBy === uid ? 'You' : last.startedByName
+    const wait = Math.max(1, Math.ceil((Date.parse(last.startedAt) + CALL_COOLDOWN_MS - clock()) / 60000))
+    throw problem(429, `${who} started a call a moment ago. Join that one, or start a new one in ${wait} ${wait === 1 ? 'minute' : 'minutes'}.`, { code: 'rate_limited' })
+  }
+  const name = userById(uid)?.name ?? 'Someone'
+  const call = { id: newId('cl'), projectId: p.id, startedBy: uid, startedByName: name, url: p.meetingUrl, startedAt: nowIso() }
+  data.calls.push(call)
+  postToProjectGroup(uid, p, `${name} started a call.`, p.meetingUrl)
+  record(p.id, 'call', 'started a call', '')
+  return call
+})
+route('GET', '/projects/:id/calls/latest', ({ uid, params }) => {
+  const p = requireProject(uid, params.id, 'meetings.view')
+  return data.calls.filter((c) => c.projectId === p.id).at(-1) ?? null
 })
 
 // Admin: Team & roles, Settings

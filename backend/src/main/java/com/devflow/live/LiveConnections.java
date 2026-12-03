@@ -227,6 +227,9 @@ public class LiveConnections extends TextWebSocketHandler implements HttpSession
         if (type.startsWith("testCase.") || type.startsWith("testResult.")) {
             return ProjectPermission.VIEW_QA;
         }
+        if (type.startsWith("meeting.") || type.startsWith("call.")) {
+            return ProjectPermission.VIEW_MEETINGS;
+        }
         if (type.startsWith("release.") || type.startsWith("deployment.") || type.startsWith("git.")) {
             return ProjectPermission.VIEW_RELEASES;
         }

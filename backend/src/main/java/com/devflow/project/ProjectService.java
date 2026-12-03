@@ -194,7 +194,7 @@ public class ProjectService {
         }
         ProjectValidator.Values values = new ProjectValidator.Values(Text.trim(request.name()),
                 Objects.requireNonNullElse(request.key(), ""), Text.trim(request.description()), request.color(),
-                memberIds);
+                memberIds, null);
         validate(values, true, List.of(), null);
 
         Project project = new Project("p-" + values.key().toLowerCase(Locale.ROOT), values.key());
@@ -207,7 +207,10 @@ public class ProjectService {
         return saved;
     }
 
-    /** Changes any of name, description, color, memberIds. The key can't change: every task key is built from it. */
+    /**
+     * Changes any of name, description, color, memberIds, meetingUrl (the call link: settings.manage_project
+     * only; null or "" removes it). The key can't change: every task key is built from it.
+     */
     @Transactional
     public ProjectResponse update(String projectId, PatchBody changes) {
         Project project = require(projectId);
@@ -219,6 +222,11 @@ public class ProjectService {
         if (changes.has("memberIds")) {
             access.requireManageMembers(project);
         }
+        String meetingUrl = Text.trimToNull(changes.string("meetingUrl", project.getMeetingUrl()));
+        if (!Objects.equals(meetingUrl, project.getMeetingUrl())) {
+            access.require(project, ProjectPermission.MANAGE_PROJECT_SETTINGS,
+                    "Only managers, admins and the project’s Project Manager can change its call link.");
+        }
         String key = changes.string("key", project.getKey());
         if (!project.getKey().equals(key)) {
             throw ValidationException.of("key", "The key can’t change after the project is created.");
@@ -228,7 +236,8 @@ public class ProjectService {
                 project.getKey(),
                 Text.trim(changes.string("description", project.getDescription())),
                 changes.string("color", project.getColor()),
-                distinct(changes.stringList("memberIds", project.getMemberIds())));
+                distinct(changes.stringList("memberIds", project.getMemberIds())),
+                meetingUrl);
         validate(values, false, project.getMemberIds(), project.getId());
 
         List<ProjectMember> before = project.getMembers();
@@ -457,6 +466,7 @@ public class ProjectService {
         project.setDescription(values.description());
         project.setColor(values.color());
         project.setMemberIds(values.memberIds());
+        project.setMeetingUrl(values.meetingUrl());
     }
 
     /** The IDs without repeats or nulls, in their original order. */

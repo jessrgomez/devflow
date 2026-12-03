@@ -71,7 +71,7 @@ public class ActivityService {
     public List<ActivityResponse> latest(String projectId, int limit, Set<ProjectPermission> permissions) {
         int size = Math.clamp(limit, 1, MAX_LIMIT);
         boolean all = permissions.containsAll(List.of(ProjectPermission.VIEW_BUGS, ProjectPermission.VIEW_QA,
-                ProjectPermission.VIEW_CHAT, ProjectPermission.VIEW_RELEASES));
+                ProjectPermission.VIEW_CHAT, ProjectPermission.VIEW_RELEASES, ProjectPermission.VIEW_MEETINGS));
         if (all) {
             return latest(projectId, size);
         }
@@ -92,6 +92,9 @@ public class ActivityService {
         String type = Objects.requireNonNullElse(entry.getType(), "");
         String action = Objects.requireNonNullElse(entry.getAction(), "");
         String target = Objects.requireNonNullElse(entry.getTarget(), "");
+        if ("meeting".equals(type) || "call".equals(type)) {
+            return ProjectPermission.VIEW_MEETINGS;
+        }
         if ("comment".equals(type) || target.startsWith("#")) {
             return ProjectPermission.VIEW_CHAT;
         }

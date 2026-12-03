@@ -1,0 +1,38 @@
+{
+  "about": "Call links: accepted (error null) or why not (too_long, not_a_link, unknown_service). Checked by MeetingLinksTest (backend) and meetingLink.test.js (frontend mirror). Links over 2048 characters are tested in code.",
+  "cases": [
+    { "url": "https://meet.google.com/abc-defg-hij", "error": null },
+    { "url": "https://meet.google.com", "error": null },
+    { "url": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0?context=%7b%7d", "error": null },
+    { "url": "https://teams.live.com/meet/9876543210", "error": null },
+    { "url": "https://zoom.us/j/5551234567?pwd=abc", "error": null },
+    { "url": "https://acme.zoom.us/j/5551234567", "error": null },
+    { "url": "https://us02web.zoom.us/j/1#success", "error": null },
+    { "url": "https://meet.jit.si/DevFlowStandup", "error": null },
+    { "url": "HTTPS://Meet.Google.com/abc-defg-hij", "error": null },
+    { "url": "https://meet.google.com:443/abc-defg-hij", "error": null },
+
+    { "url": "http://meet.google.com/abc-defg-hij", "error": "not_a_link" },
+    { "url": "meet.google.com/abc-defg-hij", "error": "not_a_link" },
+    { "url": "javascript:alert(1)", "error": "not_a_link" },
+    { "url": "data:text/html,<script>alert(1)</script>", "error": "not_a_link" },
+    { "url": "https://meet.google.com/abc defg", "error": "not_a_link" },
+    { "url": "https://user@zoom.us/j/1", "error": "not_a_link" },
+    { "url": "https://zoom.us@evil.example/j/1", "error": "not_a_link" },
+    { "url": "https://meet.google.com:8443/abc", "error": "not_a_link" },
+    { "url": "https://meet.google.com\\@evil.example/", "error": "not_a_link" },
+    { "url": "https://meet.google.com/a\u0007b", "error": "not_a_link" },
+    { "url": "https:///meet.google.com/abc", "error": "not_a_link" },
+
+    { "url": "https://evil.example/meet.google.com", "error": "unknown_service" },
+    { "url": "https://meet.google.com.evil.example/abc", "error": "unknown_service" },
+    { "url": "https://zoom.us.evil.example/j/1", "error": "unknown_service" },
+    { "url": "https://evilzoom.us/j/1", "error": "unknown_service" },
+    { "url": "https://.zoom.us/j/1", "error": "unknown_service" },
+    { "url": "https://a..zoom.us/j/1", "error": "unknown_service" },
+    { "url": "https://-acme.zoom.us/j/1", "error": "unknown_service" },
+    { "url": "https://google.com/meet", "error": "unknown_service" },
+    { "url": "https://teams.microsoft.com.evil.example", "error": "unknown_service" },
+    { "url": "https://meet.google.com./abc", "error": "unknown_service" }
+  ]
+}

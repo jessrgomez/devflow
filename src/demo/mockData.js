@@ -36,6 +36,35 @@ function shifted(value, ms) {
 const conversationKey = (type, id) => `${type === 'channel' ? 'channel' : 'ticket'}:${id}`
 
 /**
+ * The demo's meetings (from the captured meeting lists), moved forward by whole weeks rather than
+ * to the minute: a 9:30 standup stays at 9:30 on the same weekday. Their occurrences are worked
+ * out when asked for (mockServer.js), like the API does.
+ */
+function demoMeetings(rawResponses, offset) {
+  const weeks = Math.floor(offset / (7 * DAY))
+  const move = (iso) => (iso ? new Date(Date.parse(iso) + weeks * 7 * DAY).toISOString() : iso)
+  const byId = new Map()
+  for (const [path, response] of Object.entries(rawResponses)) {
+    if (!/^\/projects\/[^/]+\/meetings$/.test(path) || response.status !== 200) continue
+    for (const meeting of response.body) {
+      if (byId.has(meeting.id)) continue
+      const { occurrences, ...fields } = meeting
+      void occurrences
+      byId.set(meeting.id, {
+        url: null,
+        cancelledAt: null,
+        cancelledBy: null,
+        ...fields,
+        startsAt: move(fields.startsAt),
+        createdAt: move(fields.createdAt),
+        updatedAt: move(fields.updatedAt),
+      })
+    }
+  }
+  return [...byId.values()]
+}
+
+/**
  * A fresh copy of the demo data, as of `now` (ms).
  * @returns the records (see the fields below); mockServer.js owns and changes them.
  */
@@ -59,6 +88,8 @@ export function createDemoData(now = Date.now()) {
     activity: [],
     releases: [],
     deployments: [],
+    meetings: demoMeetings(snapshot.personas[0].responses, offset),
+    calls: [], // calls started in the demo: { id, projectId, startedBy, startedByName, url, startedAt }
     gitLinks: [],
     testCases: [],
     testResults: [],

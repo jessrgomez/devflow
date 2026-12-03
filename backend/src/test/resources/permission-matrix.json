@@ -25,7 +25,9 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call"
       ]
     },
     {
@@ -38,7 +40,9 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call"
       ]
     },
     {
@@ -60,7 +64,10 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call",
+        "meetings.manage"
       ]
     },
     {
@@ -80,7 +87,10 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call",
+        "meetings.manage"
       ]
     },
     {
@@ -100,7 +110,10 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call",
+        "meetings.manage"
       ]
     },
     {
@@ -120,7 +133,10 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call",
+        "meetings.manage"
       ]
     },
     {
@@ -144,7 +160,10 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call",
+        "meetings.manage"
       ]
     },
     {
@@ -171,7 +190,10 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call",
+        "meetings.manage"
       ]
     },
     {
@@ -201,7 +223,10 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call",
+        "meetings.manage"
       ]
     },
     {
@@ -232,7 +257,10 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call",
+        "meetings.manage"
       ]
     },
     {
@@ -270,7 +298,10 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call",
+        "meetings.manage"
       ]
     },
     {
@@ -301,7 +332,10 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call",
+        "meetings.manage"
       ]
     },
     {
@@ -332,7 +366,10 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call",
+        "meetings.manage"
       ]
     },
     {
@@ -366,7 +403,10 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call",
+        "meetings.manage"
       ]
     },
     {
@@ -397,7 +437,10 @@
         "bugs.view",
         "qa.view",
         "chat.view",
-        "releases.view"
+        "releases.view",
+        "meetings.view",
+        "meetings.start_call",
+        "meetings.manage"
       ]
     }
   ]

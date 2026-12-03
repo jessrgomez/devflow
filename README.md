@@ -764,6 +764,45 @@ UI/UX Designer or QA Engineer. Someone can be a Frontend Developer in one projec
 - **Notifications** for each step go to the people waiting on it and open the bug page; global search opens
   bugs there too. Closed bugs can't be edited; reopen them first.
 
+## What Phase 11 adds
+
+**Project calls and meetings.** Every project team (developers, QA, backend, the PM) can meet in one click.
+The video stays in the team's own app (Google Meet, Microsoft Teams, Zoom or Jitsi): DevFlow keeps the link,
+announces calls and schedules meetings with reminders. It does not host video.
+
+- **Call link per project** (Settings › Projects, for whoever has `settings.manage_project`). Only https links
+  to `meet.google.com`, `teams.microsoft.com`, `teams.live.com`, `zoom.us` (and `*.zoom.us`) and `meet.jit.si`
+  are accepted, so nobody can plant a phishing link behind a button. The same check is used before any link
+  is put in a button (`src/utils/meetingLink.js`, backend `MeetingLinks`, one shared test table).
+- **Join call / Start call** in Team Chat (a strip under every project conversation's header, with the next
+  meeting: "Next: Daily standup · 9:30 AM", or "Now: ..." while it's on), on the project board (Join) and on the
+  Meetings page. Both open the call in a new tab, or in the call's app on Android. Start call also tells the
+  team: DevFlow Bot posts "Daniel started a call." with a Join button in the project group, it goes in the
+  activity feed, and everyone online gets a toast with Join. One start per project every 3 minutes.
+  DevFlow is honest about what it knows: who started a call and when, not who is still in it.
+- **Meetings** (`/meetings/WEB`, its own module in the sidebar): schedule, edit and cancel meetings with a
+  title, agenda, start in a time zone (yours by default), length, repeat (once, every weekday, every week),
+  who's invited (the whole project, or chosen people) and an optional link of its own (else the project's).
+  Repeats keep their local time in their own time zone, also when the clocks change: a 9:30 standup in Berlin
+  is at 9:30 in winter and summer (`src/utils/meetingOccurrences.js` and backend `MeetingOccurrences`, one
+  shared test table with the daylight-saving cases). Cancelling cancels every occurrence.
+- **Notifications:** invites, time changes and cancellations notify the people invited, and a reminder goes
+  out 10 minutes before each occurrence (once, however many servers run the job), as a notification and, on
+  open pages, a toast with Join. Settings › Notifications has a "Meetings and calls" switch.
+- **Dashboard:** "Today's meetings", across your projects, with Join for the one that's on or next.
+- **Permissions** (role permission matrix, new "Meetings" group): `meetings.view` (see meetings and join calls)
+  and `meetings.start_call` for every role, viewers included (starting a call changes nothing in the project,
+  so it's the one action a read-only role keeps); `meetings.manage` (schedule, edit and cancel) for everyone
+  who works in the project. Admins can change these per role, and leads can restrict them per member.
+- **Android:** these features need the server, so they're hidden offline (the Meetings page says it needs a
+  connection). Links to other sites are handed to Android, which opens the Meet, Teams or Zoom app if it's
+  installed, else the browser.
+- **Demo mode** (and the demo APK) answers the new endpoints from the demo data, recaptured from the API.
+
+Later options, not in this phase: video inside DevFlow (a self-hosted Jitsi, "Option B"); Android
+notifications when the app is closed (Capacitor local notifications); an `.ics` download for Google or Outlook
+calendars; skipping one occurrence of a repeating meeting, and an end date for a series.
+
 ## What Phase 9 adds
 
 **Releases, Git integration, tests and deployment.**
@@ -1150,6 +1189,7 @@ turns each row into a stacked card (explicit ARIA table roles keep it readable b
 | 7     | Authentication, roles and permissions, protected routes       | Done        |
 | 8     | Connect frontend to backend, real-time updates                | Done        |
 | 9     | Releases, Git integration, tests, deployment (activity history: dashboard feed only) | Done |
+| 11    | Project calls and meetings: call links, Start/Join call, scheduled meetings, reminders (video stays in Meet, Teams, Zoom or Jitsi) | In review |
 
 Settings is in the navigation but not yet assigned to a phase. The sprint workflow (shown as a
 dashboard panel) also has no phase yet; Phase 2 or 3 would be a natural fit.
