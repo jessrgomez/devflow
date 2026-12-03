@@ -33,11 +33,12 @@ public class SettingsService {
     static final int NAME_MIN = 2;
     static final int NAME_MAX = 60;
 
-    public record Preferences(boolean assigned, boolean mentions, boolean discussions, boolean bugUpdates) {
+    public record Preferences(boolean assigned, boolean mentions, boolean discussions, boolean bugUpdates,
+            boolean meetings) {
 
         static Preferences of(NotificationPreferences preferences) {
             return new Preferences(preferences.isAssigned(), preferences.isMentions(), preferences.isDiscussions(),
-                    preferences.isBugUpdates());
+                    preferences.isBugUpdates(), preferences.isMeetings());
         }
     }
 
@@ -91,7 +92,8 @@ public class SettingsService {
         String me = currentUser.id();
         NotificationPreferences mine = preferences.findById(me).orElseGet(() -> new NotificationPreferences(me));
         mine.set(changes.bool("assigned", mine.isAssigned()), changes.bool("mentions", mine.isMentions()),
-                changes.bool("discussions", mine.isDiscussions()), changes.bool("bugUpdates", mine.isBugUpdates()));
+                changes.bool("discussions", mine.isDiscussions()), changes.bool("bugUpdates", mine.isBugUpdates()),
+                changes.bool("meetings", mine.isMeetings()));
         return Preferences.of(preferences.save(mine));
     }
 

@@ -8,7 +8,9 @@
  */
 import { computed, ref, watch } from 'vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
+import AppIcon from '@/components/base/AppIcon.vue'
 import MessageBody from './MessageBody.vue'
+import { isSafeMeetingLink } from '@/utils/meetingLink.js'
 import { groupMessagesByDay, liveSystemBody } from '@/utils/chatMessages.js'
 import { formatDateTime, formatDayLabel, formatTime } from '@/utils/dates.js'
 
@@ -37,6 +39,8 @@ const days = computed(() =>
 
 const BOT_NAME = 'DevFlow Bot'
 const isSystem = (message) => message.kind === 'system'
+/** DevFlow Bot's button ("Join call"): only for call links DevFlow accepts. */
+const joinLink = (message) => (isSystem(message) && isSafeMeetingLink(message.linkUrl) ? message.linkUrl : '')
 const authorOf = (message) => props.usersById[message.authorId] ?? null
 const authorName = (message) => (isSystem(message) ? BOT_NAME : (authorOf(message)?.name ?? 'Someone'))
 const mentionedUsers = (message) => message.mentionIds.map((id) => props.usersById[id]).filter(Boolean)
@@ -144,6 +148,16 @@ watch(
                   :project-key="projectKey"
                   :current-user-id="currentUserId"
                 />
+                <a
+                  v-if="joinLink(item.message)"
+                  :href="joinLink(item.message)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn btn--secondary btn--sm message__join"
+                >
+                  <AppIcon name="video" :size="14" />
+                  Join call
+                </a>
               </div>
             </li>
           </template>
@@ -154,6 +168,13 @@ watch(
 </template>
 
 <style scoped>
+.message__join {
+  display: inline-flex;
+  align-self: flex-start;
+  width: auto;
+  margin-top: var(--space-2);
+  text-decoration: none;
+}
 .message-list {
   flex: 1;
   min-height: 0;

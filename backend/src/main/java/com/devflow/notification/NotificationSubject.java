@@ -11,6 +11,7 @@ import jakarta.persistence.Embeddable;
  *   { type: 'task', taskKey }
  *   { type: 'bug', taskKey }       opens the bug's page in Issues & Bugs
  *   { type: 'test_case', caseKey }
+ *   { type: 'meeting', meetingId }  opens the meeting in Meetings
  * Fields that don't apply are left out of the JSON.
  */
 @Embeddable
@@ -22,23 +23,28 @@ public record NotificationSubject(
         @Column(name = "subject_channel_name") String channelName,
         @Column(name = "subject_task_key") String taskKey,
         @Column(name = "subject_message_id") String messageId,
-        @Column(name = "subject_case_key") String caseKey) {
+        @Column(name = "subject_case_key") String caseKey,
+        @Column(name = "subject_meeting_id") String meetingId) {
 
     public static final String MESSAGE = "message";
 
     public static NotificationSubject channelMessage(String channelId, String channelName, String messageId) {
-        return new NotificationSubject(MESSAGE, "channel", channelId, channelName, null, messageId, null);
+        return new NotificationSubject(MESSAGE, "channel", channelId, channelName, null, messageId, null, null);
     }
 
     public static NotificationSubject ticketMessage(String taskId, String taskKey, String messageId) {
-        return new NotificationSubject(MESSAGE, "ticket", taskId, null, taskKey, messageId, null);
+        return new NotificationSubject(MESSAGE, "ticket", taskId, null, taskKey, messageId, null, null);
     }
 
     public static NotificationSubject task(String taskKey) {
-        return new NotificationSubject("task", null, null, null, taskKey, null, null);
+        return new NotificationSubject("task", null, null, null, taskKey, null, null, null);
     }
 
     public static NotificationSubject bug(String taskKey) {
-        return new NotificationSubject("bug", null, null, null, taskKey, null, null);
+        return new NotificationSubject("bug", null, null, null, taskKey, null, null, null);
+    }
+
+    public static NotificationSubject meeting(String meetingId) {
+        return new NotificationSubject("meeting", null, null, null, null, null, null, meetingId);
     }
 }

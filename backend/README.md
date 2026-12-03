@@ -255,7 +255,7 @@ endpoints it maps to.
 | GET    | `/admin/audit-log?userId=&page=&size=` | Admins: account operations, newest first | `accountService.fetchAccountHistory` |
 | GET    | `/me` | The signed-in user | (the session answer has it too) |
 | PATCH  | `/me` | Your own `{ name?, title?, avatarColor? }`; email and role can't change here | `settingsService.updateProfile` |
-| GET    | `/me/preferences` | Your notification settings `{ assigned, mentions, discussions, bugUpdates }` | `settingsService.fetchPreferences` |
+| GET    | `/me/preferences` | Your notification settings `{ assigned, mentions, discussions, bugUpdates, meetings }` (`meetings`: invites, changes, cancellations and reminders) | `settingsService.fetchPreferences` |
 | PATCH  | `/me/preferences` | Any of those; a kind that's off isn't created for you | `settingsService.updatePreferences` |
 | GET    | `/workspace` | `{ name, sessionTimeoutMinutes }`, for every signed-in page | `settingsService.fetchWorkspace` |
 | GET    | `/admin/settings` | Admins (`settings.manage_system`): the workspace settings, the timeout choices and a read-only `security` overview | `settingsService.fetchSystemSettings` |
@@ -266,7 +266,7 @@ endpoints it maps to.
 | PUT    | `/admin/permissions` | `permissions.manage` (only the admin role): `{ workspace, inProjects, projectRoles, version? }`, the whole matrix with every role. 409 when `version` isn't the stored matrix's any more (another admin saved meanwhile: nothing is overwritten). 400 `{ errors: { permissions } }` for a missing or unknown role, an unknown key, `projects.view` in a project role, or a broken guardrail (the admin role keeps `users.view`, `users.manage`, `permissions.*`; only it can have `permissions.*`). Audited as `permissions.changed` (in as many entries as the change needs, nothing cut off); `permissions.changed` live | `permissionService.updatePermissionMatrix` |
 | GET    | `/projects/permissions` | Your permissions in each project you can see: `{ projectId: ["projects.view", "tasks.update", ...] }` | `workspaceService.fetchProjectPermissions` |
 | POST   | `/projects` | Creates a project (`{ name, key, description, color, memberIds }`), id `p-<key>` | `projectService.createProject` |
-| PATCH  | `/projects/{projectId}` | Changes name, description, color or memberIds (the key can't change). Members who stay keep their project role; new ones have none | `projectService.updateProject` |
+| PATCH  | `/projects/{projectId}` | Changes name, description, color, memberIds or `meetingUrl` (the key can't change). Members who stay keep their project role; new ones have none. `meetingUrl`, the project's call link: `settings.manage_project` only; https to Google Meet, Microsoft Teams, Zoom (and `*.zoom.us`) or Jitsi, up to 2048 characters (`MeetingLinks`); `null` or `""` removes it | `projectService.updateProject` |
 | PUT    | `/projects/{projectId}/members` | `{ members: [{ userId, projectRole, restrictions? }] }`, the whole list in order; `restrictions` are permission keys turned off for that member (left out: unchanged; not `projects.view`). Managers, admins and the project's Project Manager or Team Lead. **403** when changing your own role or restrictions, or (not a manager/admin) adding, changing or removing a Project Manager, or restricting a Project Manager, manager or admin. Audited | `projectService.updateProjectMembers` |
 | GET    | `/projects/stats` | Task counts per project | `projectService.fetchProjectStats` |
 | GET    | `/projects/{projectId}/members` | The project's members, in order | dashboard |
@@ -288,7 +288,7 @@ endpoints it maps to.
 | POST   | `/projects/{projectId}/channels` | Creates a channel (`{ name, description, isPrivate, memberIds }`; a private one starts with you and `memberIds`, who must be on the project) | `chatService.createChannel` |
 | PUT    | `/channels/{channelId}/members` | A private channel's members (`{ memberIds }`), changed by its members; leaving yourself out leaves it. A private channel you're not in answers **404** everywhere, admins included | `chatService.updateChannelMembers` |
 | GET    | `/projects/{projectId}/discussions` | Tasks that have messages, with the same counts, most recent first | `chatService.fetchProjectChat` |
-| GET    | `/channels/{channelId}/messages`, `/tasks/{taskId}/messages` | `{ messages, lastReadAt }`; a message's `kind` is `user`, or `system` for DevFlow Bot ("Project created") | `chatService.fetchConversation` |
+| GET    | `/channels/{channelId}/messages`, `/tasks/{taskId}/messages` | `{ messages, lastReadAt }`; a message's `kind` is `user`, or `system` for DevFlow Bot ("Project created"); a bot message may have a `linkUrl` it offers as a button (a call link) | `chatService.fetchConversation` |
 | POST   | `/channels/{channelId}/messages`, `/tasks/{taskId}/messages` | Posts `{ body }`; returns `{ message, notifiedUserIds }` | `chatService.postMessage` |
 | PUT    | `/channels/{channelId}/read`, `/tasks/{taskId}/read` | Marks the conversation (and your notifications about it) read; returns `{ lastReadAt }` | `chatService.markConversationRead` |
 | GET    | `/notifications` | Your notifications, newest first, each with its `actor` | `notificationService.fetchNotifications` |
@@ -310,6 +310,14 @@ endpoints it maps to.
 | POST   | `/bugs/{key}/attachments` | Multipart, one `files` part per file (same types and limits as evidence; up to 20 per bug) | `bugService.attachFiles` |
 | GET    | `/bug-attachments/{id}/content` | Downloads an attachment (sandboxed, nosniff) | attachment links |
 | GET    | `/tasks/{taskId}/test-results` | Test results that found, retested or reopened this bug: `[{ result, testCaseKey, testCaseTitle }]` | `bugService.fetchBugTestResults` |
+| GET    | `/projects/{projectId}/meetings?from=&to=` | `meetings.view`: the meetings with an occurrence in [from, to) (ISO instants; default the next 14 days, at most 62), each with those `occurrences`, by first occurrence. Cancelled meetings aren't listed. A meeting: `{ id, projectId, title, agenda, startsAt, timeZone, durationMinutes, repeat (none, weekdays, weekly), allMembers, attendeeIds, url (its own link), joinUrl (its own, else the project's), createdBy, cancelledAt, version, occurrences }` | `meetingService.fetchProjectMeetings` |
+| POST   | `/projects/{projectId}/meetings` | `meetings.manage`: `{ title, agenda, startsAt, timeZone, durationMinutes, repeat, allMembers, attendeeIds, url }`. Posts it in the project group, records activity, notifies the people invited (`meeting_invite`) | `meetingService.createMeeting` |
+| GET    | `/meetings/upcoming?from=&to=` | Your meetings across the projects whose Meetings you see (default the next 24 hours, at most 14 days): the dashboard's "Today's meetings" | `meetingService.fetchUpcomingMeetings` |
+| GET    | `/meetings/{meetingId}` | One meeting, with its occurrences in the next 14 days (cancelled ones too) | `meetingService.fetchMeeting` |
+| PATCH  | `/meetings/{meetingId}` | `meetings.manage`: any of the fields above. A changed start, zone or repeat can't be in the past. Notifies the people added, and everyone invited when the time changes. **409** when cancelled; optional `If-Match: "<version>"`: **409** `version_conflict` with the meeting in `current` | `meetingService.updateMeeting` |
+| POST   | `/meetings/{meetingId}/cancel` | `meetings.manage`: cancels every occurrence, notifies everyone invited, posts in the project group. Cancelling again changes nothing. Optional `If-Match` as for PATCH | `meetingService.cancelMeeting` |
+| POST   | `/projects/{projectId}/calls` | `meetings.start_call` (viewers too, by default): announces a call on the project's call link (DevFlow Bot's "Name started a call." with a Join button in the project group, activity, `call.started` live; no stored notification). **409** without a call link, **429** (`Retry-After`) within 3 minutes of the project's last call | `meetingService.startCall` |
+| GET    | `/projects/{projectId}/calls/latest` | Who last started a call and when `{ id, projectId, startedBy, startedByName, url, startedAt }`, or **204**. DevFlow doesn't know who is in a call | `meetingService.fetchLatestCall` |
 | GET    | `/search?q=&limit=5` | Global search: tasks, bugs, projects, people (active only), test cases and releases. Up to `limit` (1–10) per type, exact IDs first; `truncated` lists types with more. Under 2 characters: no results; over 100: **400** | `searchService.search` |
 | GET    | `/health` | `{ status: "up" }`, or 503 when the database can't be reached. **No sign-in** | uptime checks |
 | POST   | `/integrations/github` | GitHub webhook (push, pull_request). **No session**: signed with the webhook secret | GitHub |
@@ -415,7 +423,7 @@ shape the REST API returns for that record. A change is sent **after its transac
 reloads on an event reads the saved data, and a change that fails is never announced. Events about one
 connection arrive in the order they happened.
 
-Project events go to whoever can see the project and the event's module (`chat.view` for channels and messages, `qa.view` for test cases and results, `releases.view` for releases, deployments and Git links, `bugs.view` for bugs, including a bug saved as a task).
+Project events go to whoever can see the project and the event's module (`chat.view` for channels and messages, `qa.view` for test cases and results, `releases.view` for releases, deployments and Git links, `meetings.view` for meetings and calls, `bugs.view` for bugs, including a bug saved as a task).
 
 | Type | Sent to | `data` |
 | ---- | ------- | ------ |
@@ -429,6 +437,8 @@ Project events go to whoever can see the project and the event's module (`chat.v
 | `release.saved` | everyone | the release (created, changed, or shipped) |
 | `deployment.created` | everyone | the deployment |
 | `git.linked` | everyone | the commit or pull request link (added or updated) |
+| `meeting.saved` | everyone | the meeting (scheduled, changed, or cancelled: `cancelledAt` set), with its occurrences in the next 14 days |
+| `call.started` | everyone | the call `{ id, projectId, startedBy, startedByName, url, startedAt }`: pages offer "Join" |
 | `notification.created` | the recipient | the notification, with its `actor` |
 | `notifications.read` | that user | `{ ids }` |
 | `conversation.read` | that user | `{ type, id, lastReadAt }` (for their other tabs) |
@@ -485,6 +495,9 @@ src/main/resources/
   db/migration/V11__role_permissions.sql  role_permissions: the role permission matrix (scope, role, permission), the defaults
   db/migration/V12__task_versions.sql  tasks.version (optimistic concurrency, If-Match; existing tasks start at 0)
   db/migration/V13__idempotency_keys.sql  idempotency_keys: kept answers to changes sent with Idempotency-Key (30 days)
+  db/migration/V16__project_meetings.sql  projects.meeting_url, messages.link_url, notifications.subject_meeting_id,
+                                       notification_preferences.meetings; project_calls, meetings, meeting_attendees,
+                                       meeting_reminders; the meetings.* permissions' default rows (V15 is delivery tracking's)
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links
@@ -493,6 +506,7 @@ src/main/resources/
   db/demo/V5_1__demo_bug_details.sql   Steps, results and environments for the demo bugs; WEB-131 triaged
   db/demo/V6_1__demo_project_roles.sql Project roles for the demo people, from their job titles
   db/demo/V7_1__demo_private_channel.sql #leads in the Customer Portal, private to Sofia and Daniel
+  db/demo/V16_1__demo_meetings.sql     Call links (Customer Portal: Meet, Payments API: Zoom) and three repeating meetings
 ```
 
 Each feature has an entity per table, a Spring Data repository, a service holding the rules (transactions,

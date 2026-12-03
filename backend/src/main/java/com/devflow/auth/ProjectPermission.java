@@ -14,8 +14,11 @@ import java.util.Set;
  *
  * Seeing the project (projects.view) means seeing its board and tasks, the core every module
  * builds on. The other modules have a view key of their own (bugs.view, qa.view, chat.view,
- * releases.view): without it the module is hidden and its data refused, and the module's actions
- * don't apply either (see {@link #requiredView()}).
+ * releases.view, meetings.view): without it the module is hidden and its data refused, and the
+ * module's actions don't apply either (see {@link #requiredView()}).
+ *
+ * A read-only role (one that doesn't work in the project: viewers, by default) keeps only the view
+ * keys and starting calls (see {@link #keptWhenReadOnly()}).
  *
  * Documented for later, not implemented:
  *   releases.approve_technical, releases.approve_qa, releases.approve_business (release approvals)
@@ -84,7 +87,15 @@ public enum ProjectPermission {
     /** Plan releases: create them and change their version, name, notes and date. */
     MANAGE_RELEASES("releases.manage", "Plan releases"),
     /** Record deployments of a release. */
-    DEPLOY("releases.deploy", "Record deployments");
+    DEPLOY("releases.deploy", "Record deployments"),
+
+    // ---------- Meetings ----------
+    /** See Meetings: the project's call link and scheduled meetings, and join calls. */
+    VIEW_MEETINGS("meetings.view", "See Meetings"),
+    /** Start a call on the project's call link (announced in the project group). Viewers can, by default. */
+    START_CALLS("meetings.start_call", "Start calls"),
+    /** Schedule meetings, and edit or cancel the project's meetings. */
+    MANAGE_MEETINGS("meetings.manage", "Schedule meetings");
 
     private final String value;
     private final String label;
@@ -114,13 +125,23 @@ public enum ProjectPermission {
             case CREATE_TESTS, RUN_QA -> VIEW_QA;
             case CHAT, MANAGE_CHANNELS -> VIEW_CHAT;
             case MANAGE_RELEASES, DEPLOY -> VIEW_RELEASES;
+            case START_CALLS, MANAGE_MEETINGS -> VIEW_MEETINGS;
             default -> null;
         };
     }
 
     /** A module's view key (bugs.view...), not projects.view. */
     public boolean isModuleView() {
-        return this == VIEW_BUGS || this == VIEW_QA || this == VIEW_CHAT || this == VIEW_RELEASES;
+        return this == VIEW_BUGS || this == VIEW_QA || this == VIEW_CHAT || this == VIEW_RELEASES
+                || this == VIEW_MEETINGS;
+    }
+
+    /**
+     * What a read-only role keeps where it doesn't work (a viewer, by default): the view keys, and
+     * starting a call, which changes nothing in the project (DevFlow announces it on their behalf).
+     */
+    public boolean keptWhenReadOnly() {
+        return isView() || this == START_CALLS;
     }
 
     /** Seeing something: projects.view or a module's view key. */

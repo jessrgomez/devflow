@@ -80,6 +80,27 @@ public class NotificationService {
     }
 
     /**
+     * Notifies {@code recipientId} about something DevFlow does by itself (a meeting reminder): there
+     * may be no signed-in user, and {@code actorId} (who scheduled the meeting) is notified as well.
+     * The same checks otherwise: they see the project and its module, and want this kind.
+     */
+    @Transactional
+    public boolean notifyFromSystem(String recipientId, String type, String projectId, String actorId, String message,
+            String target, String excerpt, NotificationSubject subject) {
+        if (recipientId == null || !canSee(recipientId, projectId, type, target)) {
+            return false;
+        }
+        if (!preferences.findById(recipientId).map(found -> found.wants(type)).orElse(true)) {
+            return false;
+        }
+        Notification notification = notifications.save(new Notification(Ids.newId("n"), recipientId, type,
+                projectId, actorId, message, target, Objects.requireNonNullElse(excerpt, ""), subject, time.now()));
+        UserResponse actor = users.findById(actorId).map(UserResponse::publicProfile).orElse(null);
+        live.notificationCreated(NotificationResponse.from(notification, actor));
+        return true;
+    }
+
+    /**
      * The module a notification of this type is about, as its view key: mentions and discussion
      * replies belong to Team Chat, bug updates to Issues & Bugs, failed tests to the QA Center,
      * deployments to Releases, the rest to the project itself.
@@ -90,6 +111,7 @@ public class NotificationService {
             case "bug_status" -> ProjectPermission.VIEW_BUGS;
             case "test_failed" -> ProjectPermission.VIEW_QA;
             case "deploy" -> ProjectPermission.VIEW_RELEASES;
+            case "meeting_invite", "meeting_reminder" -> ProjectPermission.VIEW_MEETINGS;
             default -> ProjectPermission.VIEW;
         };
     }

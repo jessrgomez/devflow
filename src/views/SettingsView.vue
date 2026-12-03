@@ -26,6 +26,8 @@ import { useAuthStore } from '@/stores/authStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { PROJECT_COLORS, PROJECT_DESCRIPTION_MAX, PROJECT_NAME_MAX, PROJECT_NAME_MIN } from '@/utils/projectValidation.js'
+import { MEETING_URL_MAX } from '@/utils/meetingLink.js'
+import { validateCallLink } from '@/utils/meetingValidation.js'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -101,6 +103,11 @@ const NOTIFICATION_KINDS = [
   { key: 'mentions', label: 'Mentions', hint: 'Someone @mentions you in a channel or a ticket discussion.' },
   { key: 'discussions', label: 'Replies on my work', hint: 'Someone replies in the discussion of a task or bug you’re assigned.' },
   { key: 'bugUpdates', label: 'Bug updates', hint: 'A bug you reported or work on moves through triage, the fix and QA.' },
+  {
+    key: 'meetings',
+    label: 'Meetings and calls',
+    hint: 'You’re invited to a meeting, it changes or is cancelled, and a reminder 10 minutes before it starts.',
+  },
 ]
 const preferences = ref(null)
 const savedPreferences = ref('')
@@ -151,7 +158,7 @@ async function signOutOtherDevices() {
 
 // ---------- Projects ----------
 const selectedProjectId = ref('')
-const projectForm = reactive({ name: '', description: '', color: '' })
+const projectForm = reactive({ name: '', description: '', color: '', meetingUrl: '' })
 const projectErrors = ref({})
 const projectMessage = ref('')
 const savingProject = ref(false)
@@ -166,6 +173,7 @@ watch(
     projectForm.name = project.name
     projectForm.description = project.description ?? ''
     projectForm.color = project.color
+    projectForm.meetingUrl = project.meetingUrl ?? ''
     projectErrors.value = {}
     projectMessage.value = ''
   },
@@ -176,17 +184,26 @@ const projectDirty = computed(
     selectedProject.value &&
     (projectForm.name !== selectedProject.value.name ||
       projectForm.description !== (selectedProject.value.description ?? '') ||
-      projectForm.color !== selectedProject.value.color),
+      projectForm.color !== selectedProject.value.color ||
+      projectForm.meetingUrl.trim() !== (selectedProject.value.meetingUrl ?? '')),
 )
 async function saveProject() {
-  savingProject.value = true
   projectErrors.value = {}
   projectMessage.value = ''
+  const callLinkProblem = validateCallLink(projectForm.meetingUrl)
+  if (callLinkProblem) {
+    projectErrors.value = { meetingUrl: callLinkProblem }
+    return
+  }
+  savingProject.value = true
   try {
+    const meetingUrl = projectForm.meetingUrl.trim()
     await workspace.updateProject(selectedProject.value.id, {
       name: projectForm.name.trim(),
       description: projectForm.description.trim(),
       color: projectForm.color,
+      // Only when it changed: the call link is the project settings' alone (settings.manage_project).
+      ...(meetingUrl !== (selectedProject.value.meetingUrl ?? '') ? { meetingUrl: meetingUrl || null } : {}),
     })
     toast.success(`${projectForm.name.trim()} is saved.`)
   } catch (err) {
@@ -480,6 +497,28 @@ watch(
               </div>
               <p v-if="projectErrors.color" class="settings-form__error">{{ projectErrors.color }}</p>
             </fieldset>
+            <FormField
+              id="settings-project-call-link"
+              label="Call link"
+              hint="The project’s Google Meet, Microsoft Teams, Zoom or Jitsi link. Team Chat, the board and Meetings offer “Join call” with it."
+              :error="projectErrors.meetingUrl"
+            >
+              <template #default="{ describedBy, invalid }">
+                <input
+                  id="settings-project-call-link"
+                  v-model="projectForm.meetingUrl"
+                  class="form-control"
+                  type="url"
+                  inputmode="url"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="https://meet.google.com/abc-defg-hij"
+                  :maxlength="MEETING_URL_MAX"
+                  :aria-describedby="describedBy"
+                  :aria-invalid="invalid"
+                />
+              </template>
+            </FormField>
             <p class="settings-form__note">
               The key ({{ selectedProject.key }}) never changes: every task key is built from it.
               <RouterLink v-if="perms.canOpenModule('team')" :to="{ name: 'team', query: { section: 'projects' } }">

@@ -96,6 +96,36 @@ describe('DevFlow Demo server', () => {
     await expect(get('/admin/settings')).rejects.toMatchObject({ status: 403 })
   })
 
+  it('schedules meetings and announces calls like the API: one call every 3 minutes, viewers may start one', async () => {
+    const member = demoPersonas().find((p) => p.label === 'Member')
+    switchPersona(member.userId)
+    await expect(send('POST', '/projects/p-web/meetings', { title: 'Hi' })).rejects.toMatchObject({
+      status: 400,
+      errors: { title: 'Use at least 3 characters.', startsAt: 'Choose a date and time.' },
+    })
+    const startsAt = new Date(at + 2 * 24 * 60 * 60 * 1000).toISOString()
+    const meeting = await send('POST', '/projects/p-web/meetings', {
+      title: 'Bug bash', agenda: '', startsAt, timeZone: 'UTC', durationMinutes: 30, repeat: 'none', allMembers: true,
+      attendeeIds: [], url: null,
+    })
+    expect(meeting).toMatchObject({ title: 'Bug bash', joinUrl: 'https://meet.google.com/abc-defg-hij', occurrences: [startsAt] })
+    expect((await get('/projects/p-web/meetings')).map((m) => m.id)).toContain(meeting.id)
+
+    const call = await send('POST', '/projects/p-web/calls')
+    expect(call).toMatchObject({ startedBy: member.userId, url: 'https://meet.google.com/abc-defg-hij' })
+    const lastMessage = (await get('/channels/c-web-general/messages')).messages.at(-1)
+    expect(lastMessage).toMatchObject({ kind: 'system', body: 'Alex Rivera started a call.', linkUrl: call.url })
+    switchPersona(demoPersonas().find((p) => p.label === 'Viewer').userId)
+    await expect(send('POST', '/projects/p-web/calls')).rejects.toMatchObject({ status: 429, code: 'rate_limited' })
+    await expect(send('POST', '/projects/p-web/meetings', { title: 'Not allowed' })).rejects.toMatchObject({ status: 403 })
+    await expect(send('POST', '/projects/p-fld/calls')).rejects.toMatchObject({ status: 409 }) // no call link
+
+    await send('POST', `/meetings/${meeting.id}/cancel`).catch((error) => expect(error.status).toBe(403))
+    switchPersona(member.userId)
+    expect((await send('POST', `/meetings/${meeting.id}/cancel`)).cancelledAt).toBeTruthy()
+    expect((await get('/projects/p-web/meetings')).map((m) => m.id)).not.toContain(meeting.id)
+  })
+
   it('posts chat messages with mentions, and resets to the starting data', async () => {
     switchPersona(demoPersonas()[0].userId)
     const message = await send('POST', '/channels/c-web-general/messages', { body: 'Thanks @Alex Rivera!' })

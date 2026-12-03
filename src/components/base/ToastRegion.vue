@@ -14,6 +14,16 @@ const ICONS = { success: 'check-circle', error: 'alert', info: 'flag' }
       <div v-for="toast in toastStore.toasts" :key="toast.id" class="toast" :class="`toast--${toast.tone}`">
         <AppIcon :name="ICONS[toast.tone] ?? 'flag'" :size="18" class="toast__icon" />
         <p class="toast__message">{{ toast.message }}</p>
+        <a
+          v-if="toast.action && toast.action.href.startsWith('https://')"
+          :href="toast.action.href"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="toast__action"
+          @click="toastStore.dismiss(toast.id)"
+        >
+          {{ toast.action.label }}
+        </a>
         <button
           type="button"
           class="toast__dismiss"
@@ -85,6 +95,26 @@ const ICONS = { success: 'check-circle', error: 'alert', info: 'flag' }
   border-radius: var(--radius-sm);
   background: transparent;
   color: rgba(255, 255, 255, 0.8);
+}
+
+.toast__action {
+  flex-shrink: 0;
+  align-self: center;
+  padding: 2px var(--space-3);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--color-brand-navy);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  text-decoration: none;
+}
+
+.toast__action:hover {
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.toast__action:focus-visible {
+  outline-color: #fff;
 }
 
 .toast__dismiss:hover {

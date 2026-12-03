@@ -176,7 +176,7 @@ public final class ProjectPermissions {
             roles.forEach(projectRole -> permissions.addAll(grants.projectRole(projectRole)));
         }
         if (!works(grants, role, isMember)) {
-            permissions.removeIf(permission -> !permission.isView()); // read-only (viewers, by default)
+            permissions.removeIf(permission -> !permission.keptWhenReadOnly()); // read-only (viewers, by default)
         }
         return permissions;
     }

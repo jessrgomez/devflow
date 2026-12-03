@@ -79,11 +79,12 @@ public class AccessPolicy {
         if (!access.granted().contains(ProjectPermission.VIEW)) {
             return notAMember(NOT_A_MEMBER_MESSAGE);
         }
-        if (!canWorkIn(project)) {
-            return cantWork(NOT_A_MEMBER_MESSAGE);
-        }
+        // Before the read-only check: a viewer's call permission (kept when read-only) can be restricted too.
         if (access.granted().contains(permission) && access.isRestricted(permission)) {
             return new ForbiddenException(restrictedMessage(project, permission), ErrorCodes.RESTRICTED);
+        }
+        if (!canWorkIn(project)) {
+            return cantWork(NOT_A_MEMBER_MESSAGE);
         }
         return new ForbiddenException(message);
     }
@@ -141,7 +142,8 @@ public class AccessPolicy {
 
     private static final java.util.Map<ProjectPermission, String> MODULE_NAMES = java.util.Map.of(
             ProjectPermission.VIEW_BUGS, "Issues & Bugs", ProjectPermission.VIEW_QA, "the QA Center",
-            ProjectPermission.VIEW_CHAT, "Team Chat", ProjectPermission.VIEW_RELEASES, "Releases");
+            ProjectPermission.VIEW_CHAT, "Team Chat", ProjectPermission.VIEW_RELEASES, "Releases",
+            ProjectPermission.VIEW_MEETINGS, "Meetings");
 
     // ---------- Working in a project ----------
 

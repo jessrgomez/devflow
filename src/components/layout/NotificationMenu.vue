@@ -22,6 +22,8 @@ const TYPE_ICONS = {
   test_failed: 'x-circle',
   deploy: 'rocket',
   bug_status: 'bug',
+  meeting_invite: 'calendar',
+  meeting_reminder: 'video',
 }
 
 const workspace = useWorkspaceStore()
@@ -126,7 +128,12 @@ function openNotification(item) {
               <AppIcon :name="TYPE_ICONS[item.type] ?? 'bell'" :size="16" />
             </span>
             <span class="notification__body">
-              <span class="notification__text">
+              <!-- A reminder is DevFlow's own: "Daily standup starts in 10 minutes". -->
+              <span v-if="item.type === 'meeting_reminder'" class="notification__text">
+                <span class="notification__target">{{ item.target }}</span>
+                {{ item.message }}
+              </span>
+              <span v-else class="notification__text">
                 <strong>{{ item.actor?.name ?? 'Someone' }}</strong>
                 {{ item.message }}
                 <span class="notification__target">{{ item.target }}</span>

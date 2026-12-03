@@ -283,6 +283,21 @@ public class ChatService {
         live.messagePosted(MessageResponse.from(welcome), saved);
     }
 
+    /**
+     * A DevFlow Bot message in the project's group about something the signed-in user did ("Daniel
+     * started a call"), optionally offering a link as a button. Sent live to everyone who can read
+     * the group. Nothing is posted if the project has no group.
+     */
+    @Transactional
+    public void postToProjectGroup(String projectId, String body, String linkUrl) {
+        channels.findFirstByProjectIdAndProjectGroupTrue(projectId).ifPresent(group -> {
+            Message message = messages.save(Message.system(Ids.newId("m"), projectId,
+                    Conversation.channel(group.getId()), currentUser.id(), Text.truncate(body, MESSAGE_MAX), linkUrl,
+                    time.now()));
+            live.messagePosted(MessageResponse.from(message), ChannelResponse.from(group));
+        });
+    }
+
     /** DevFlow Bot's "Project created" message: who created the project and how many people are on it. */
     private String projectCreatedMessage(Project project) {
         User creator = users.findById(currentUser.id()).orElse(null);

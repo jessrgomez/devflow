@@ -10,7 +10,7 @@ import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 
 // Pages whose URL contains the project key (/projects/WEB, /qa/WEB, /chat/WEB/...),
 // mapped to the page to open for another project.
-const PROJECT_ROUTES = { 'project-board': 'project-board', qa: 'qa', chat: 'chat', 'chat-ticket': 'chat' }
+const PROJECT_ROUTES = { 'project-board': 'project-board', qa: 'qa', chat: 'chat', 'chat-ticket': 'chat', meetings: 'meetings' }
 
 const workspace = useWorkspaceStore()
 const auth = useAuthStore()

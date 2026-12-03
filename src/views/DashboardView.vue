@@ -20,6 +20,7 @@ import RecentTasksPanel from '@/components/dashboard/RecentTasksPanel.vue'
 import SprintPanel from '@/components/dashboard/SprintPanel.vue'
 import StatCard from '@/components/dashboard/StatCard.vue'
 import TeamWorkloadPanel from '@/components/dashboard/TeamWorkloadPanel.vue'
+import TodayMeetingsPanel from '@/components/dashboard/TodayMeetingsPanel.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { PERMISSIONS, getProjectRoleMeta, getRoleMeta } from '@/constants/roles.js'
@@ -379,6 +380,7 @@ const todayLabel = formatLongDate()
           />
         </div>
         <div class="dashboard__aside">
+          <TodayMeetingsPanel />
           <SprintPanel :sprint="sprintProgress" :loading="isLoading" />
           <ActivityFeed :items="activity" :users-by-id="usersById" :loading="isLoading" />
         </div>

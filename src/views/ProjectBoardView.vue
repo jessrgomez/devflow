@@ -8,6 +8,7 @@ import { useRoute } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import AvatarStack from '@/components/base/AvatarStack.vue'
 import PageHeader from '@/components/base/PageHeader.vue'
+import CallActions from '@/components/meetings/CallActions.vue'
 import ReadOnlyNotice from '@/components/base/ReadOnlyNotice.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import ProjectFormDialog from '@/components/projects/ProjectFormDialog.vue'
@@ -144,6 +145,7 @@ async function saveProject(values) {
         <template #subtitle>{{ project.description || 'No description yet.' }}</template>
         <template #actions>
           <AvatarStack :users="members" :size="30" class="board-page__members" />
+          <CallActions :project="project" :with-start="false" />
           <button v-if="canEditProject" type="button" class="btn btn--secondary" @click="projectDialog.open = true">
             <AppIcon name="pencil" :size="14" />
             Edit project

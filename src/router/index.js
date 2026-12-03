@@ -82,6 +82,14 @@ const routes = [
         component: () => import('@/views/ReleasesView.vue'),
         meta: { module: 'releases' },
       },
+      {
+        // /meetings opens the selected project (the view adds its key); ?meeting=<id> highlights one.
+        // No meta.title: the view sets it. Not offline: calls and meetings need the server.
+        path: 'meetings/:projectKey?',
+        name: 'meetings',
+        component: () => import('@/views/MeetingsView.vue'),
+        meta: { module: 'meetings' },
+      },
       // Team Chat: both routes use the same view, which sets the title itself.
       // "tickets" can't be a channel name, so /chat/WEB/tickets/... is never a channel.
       {
@@ -178,7 +186,7 @@ router.beforeEach(async (to, from) => {
       if (project && !auth.canOpenModuleIn(module, project)) {
         return { name: 'forbidden', query: { from: to.fullPath } }
       }
-      if (!key && ['qa', 'releases', 'chat'].includes(String(to.name)) && !auth.canOpenModuleIn(module, workspace.currentProject)) {
+      if (!key && ['qa', 'releases', 'chat', 'meetings'].includes(String(to.name)) && !auth.canOpenModuleIn(module, workspace.currentProject)) {
         // "/qa" opens the selected project: pick one where the module is yours instead.
         const allowed = workspace.projects.find((candidate) => auth.canOpenModuleIn(module, candidate))
         if (allowed) return { name: to.name, params: { ...to.params, projectKey: allowed.key }, query: to.query }

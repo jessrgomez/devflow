@@ -49,6 +49,8 @@ class EndpointSecurityIT extends ApiIntegrationTest {
         PROJECT_WRITE,
         /** Marks something read for yourself (viewers may). */
         READ_MARK,
+        /** Starts a call on the project's call link (viewers may: it changes nothing in the project). */
+        PROJECT_CALL,
         /** About yourself, or lists already filtered to what you can see. */
         PERSONAL,
         /** Managers and admins (creating projects). */
@@ -157,6 +159,20 @@ class EndpointSecurityIT extends ApiIntegrationTest {
                     Scope.PROJECT_READ),
             e("POST", "/api/releases/{releaseId}/deployments", "/api/releases/rel-web-2-13/deployments",
                     "{\"environment\": \"staging\"}", Scope.PROJECT_WRITE),
+            e("GET", "/api/projects/{projectId}/meetings", "/api/projects/p-web/meetings", null, Scope.PROJECT_READ),
+            e("POST", "/api/projects/{projectId}/meetings", "/api/projects/p-web/meetings",
+                    "{\"title\": \"Sneaky meeting\", \"startsAt\": \"2030-01-07T09:00:00Z\", \"timeZone\": \"UTC\","
+                            + " \"durationMinutes\": 30, \"repeat\": \"none\", \"allMembers\": true}",
+                    Scope.PROJECT_WRITE),
+            e("GET", "/api/meetings/upcoming", "/api/meetings/upcoming", null, Scope.PERSONAL),
+            e("GET", "/api/meetings/{meetingId}", "/api/meetings/mtg-web-standup", null, Scope.PROJECT_READ),
+            e("PATCH", "/api/meetings/{meetingId}", "/api/meetings/mtg-web-standup", "{\"title\": \"Changed\"}",
+                    Scope.PROJECT_WRITE),
+            e("POST", "/api/meetings/{meetingId}/cancel", "/api/meetings/mtg-web-standup/cancel", null,
+                    Scope.PROJECT_WRITE),
+            e("POST", "/api/projects/{projectId}/calls", "/api/projects/p-web/calls", null, Scope.PROJECT_CALL),
+            e("GET", "/api/projects/{projectId}/calls/latest", "/api/projects/p-web/calls/latest", null,
+                    Scope.PROJECT_READ),
             e("GET", "/api/search", "/api/search?q=invoice", null, Scope.PERSONAL),
             e("GET", "/api/projects/{projectId}/sprints/current", "/api/projects/p-web/sprints/current", null,
                     Scope.PROJECT_READ),
@@ -242,7 +258,7 @@ class EndpointSecurityIT extends ApiIntegrationTest {
         List<String> leaks = new ArrayList<>();
         for (Endpoint endpoint : PROTECTED) {
             if (endpoint.scope() == Scope.PROJECT_READ || endpoint.scope() == Scope.PROJECT_WRITE
-                    || endpoint.scope() == Scope.READ_MARK) {
+                    || endpoint.scope() == Scope.READ_MARK || endpoint.scope() == Scope.PROJECT_CALL) {
                 int status = perform(endpoint);
                 if (status != 403 && status != 404) {
                     leaks.add(endpoint.key() + " -> " + status);
@@ -275,8 +291,9 @@ class EndpointSecurityIT extends ApiIntegrationTest {
             }
         }
         assertThat(allowed).as("changes a viewer could make").isEmpty();
-        // Marking things read is theirs to do.
+        // Marking things read is theirs to do, and so is starting a call (by default).
         putEmpty("/api/channels/c-web-general/read").andExpect(status().is2xxSuccessful());
+        postEmpty("/api/projects/p-web/calls").andExpect(status().isCreated());
     }
 
     @Test

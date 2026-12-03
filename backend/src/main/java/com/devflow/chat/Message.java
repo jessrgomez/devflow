@@ -53,6 +53,10 @@ public class Message {
     @Column(name = "created_at")
     private Instant createdAt;
 
+    /** A link DevFlow Bot's message offers as a button ("Join call"); only on system messages. */
+    @Column(name = "link_url")
+    private String linkUrl;
+
     protected Message() {
     }
 
@@ -74,6 +78,18 @@ public class Message {
         Message message = new Message(id, projectId, conversation, authorId, body, List.of(), createdAt);
         message.kind = SYSTEM;
         return message;
+    }
+
+    /** The same, offering a link (a call link: MeetingLinks checks it before it is saved). */
+    static Message system(String id, String projectId, Conversation conversation, String authorId, String body,
+            String linkUrl, Instant createdAt) {
+        Message message = system(id, projectId, conversation, authorId, body, createdAt);
+        message.linkUrl = linkUrl;
+        return message;
+    }
+
+    public String getLinkUrl() {
+        return linkUrl;
     }
 
     public String getId() {
