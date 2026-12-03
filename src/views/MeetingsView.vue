@@ -15,6 +15,7 @@ import BaseBadge from '@/components/base/BaseBadge.vue'
 import PageHeader from '@/components/base/PageHeader.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import CallActions from '@/components/meetings/CallActions.vue'
+import MeetingAgenda from '@/components/meetings/MeetingAgenda.vue'
 import MeetingFormDialog from '@/components/meetings/MeetingFormDialog.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
@@ -114,6 +115,8 @@ useLiveEvents((event) => {
 
 // ---------- ?meeting=<id>: highlight it; when it isn't in the next two weeks, show it on its own ----------
 const requestedId = computed(() => (typeof route.query.meeting === 'string' ? route.query.meeting : ''))
+/** The first occurrence of the meeting you opened: its agenda is shown open. */
+const openedKey = computed(() => occurrences.value.find((item) => item.meeting.id === requestedId.value)?.key ?? '')
 const highlighted = ref(null)
 watch(
   () => [requestedId.value, data.status.value],
@@ -277,6 +280,7 @@ async function cancel(meeting) {
             {{ formatDuration(highlighted.durationMinutes) }} · {{ invitedLabel(highlighted) }}
           </p>
           <p v-if="highlighted.agenda" class="meeting-card__agenda">{{ highlighted.agenda }}</p>
+          <MeetingAgenda :meeting="highlighted" open show-empty />
         </div>
       </section>
 
@@ -340,6 +344,11 @@ async function cancel(meeting) {
                   </template>
                 </p>
                 <p v-if="item.meeting.agenda" class="meeting-card__agenda">{{ item.meeting.agenda }}</p>
+                <MeetingAgenda
+                  :meeting="item.meeting"
+                  :open="item.key === openedKey"
+                  :show-empty="item.key === openedKey"
+                />
                 <p class="meeting-card__by">Scheduled by {{ nameOf(item.meeting.createdBy) }}</p>
               </div>
               <div class="meeting-card__actions">

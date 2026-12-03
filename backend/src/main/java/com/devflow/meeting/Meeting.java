@@ -30,6 +30,7 @@ public class Meeting {
 
     private String title;
 
+    /** Free text, shown as the meeting's "Description" (the agenda's topics are agendaItems). */
     private String agenda;
 
     @Column(name = "starts_at")
@@ -53,6 +54,12 @@ public class Meeting {
     @OrderColumn(name = "position")
     @Column(name = "user_id")
     private List<String> attendeeIds = new ArrayList<>();
+
+    /** The agenda's topics in the order shown; saved as a whole list with the meeting. */
+    @ElementCollection
+    @CollectionTable(name = "meeting_agenda_items", joinColumns = @JoinColumn(name = "meeting_id"))
+    @OrderColumn(name = "position")
+    private List<AgendaItem> agendaItems = new ArrayList<>();
 
     /** Null: the project's call link. */
     private String url;
@@ -95,6 +102,12 @@ public class Meeting {
         repeat = values.repeat();
         allMembers = values.allMembers();
         attendeeIds = new ArrayList<>(values.allMembers() ? List.of() : values.attendeeIds());
+        List<AgendaItem> agenda = values.agendaItems().stream()
+                .map(item -> new AgendaItem(item.title(), item.description(), item.durationMinutes()))
+                .toList();
+        if (!agenda.equals(agendaItems)) { // unchanged: its rows aren't rewritten
+            agendaItems = new ArrayList<>(agenda);
+        }
         url = values.url();
         updatedAt = now;
     }
@@ -165,6 +178,10 @@ public class Meeting {
 
     public List<String> getAttendeeIds() {
         return List.copyOf(attendeeIds);
+    }
+
+    public List<AgendaItem> getAgendaItems() {
+        return List.copyOf(agendaItems);
     }
 
     public String getUrl() {

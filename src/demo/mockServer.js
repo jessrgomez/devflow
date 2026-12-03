@@ -873,7 +873,8 @@ function meetingRange(query, maxDays, fallbackDays) {
 function meetingResponse(m, occurrences) {
   const joinUrl = m.url ?? project(m.projectId)?.meetingUrl ?? null
   return {
-    id: m.id, projectId: m.projectId, title: m.title, agenda: m.agenda, startsAt: m.startsAt, timeZone: m.timeZone,
+    id: m.id, projectId: m.projectId, title: m.title, agenda: m.agenda,
+    agendaItems: (m.agendaItems ?? []).map((item) => ({ ...item })), startsAt: m.startsAt, timeZone: m.timeZone,
     durationMinutes: m.durationMinutes, repeat: m.repeat, allMembers: m.allMembers, attendeeIds: m.attendeeIds,
     url: m.url ?? null, joinUrl: isSafeMeetingLink(joinUrl) ? joinUrl : null, createdBy: m.createdBy, createdAt: m.createdAt,
     updatedAt: m.updatedAt, cancelledAt: m.cancelledAt ?? null, cancelledBy: m.cancelledBy ?? null, version: m.version, occurrences,
@@ -896,6 +897,36 @@ function requireMeeting(uid, id) {
 function requireManageMeetings(uid, p) {
   if (!can(uid, p, 'meetings.manage')) throw forbidden('Only people who work in this project can schedule its meetings.')
 }
+/**
+ * The agenda items as sent (MeetingValidator.agendaInputs): POST reads them as a list of objects (anything
+ * else isn't a valid body; null is no agenda), PATCH as a list (else "wrong type"). More than 20 is refused
+ * before the items are read; minutes that aren't a whole number are reported with the other errors.
+ */
+function agendaInputs(items, creating) {
+  const wrongType = () => invalid({ agendaItems: 'This value has the wrong type.' })
+  const isObject = (item) => typeof item === 'object' && !Array.isArray(item)
+  if (creating && items === null) return []
+  if (creating && (!Array.isArray(items) || items.some((item) => item !== null && !isObject(item)))) {
+    throw problem(400, "The request body isn't valid JSON, or a field has the wrong type.", { code: 'invalid_request' })
+  }
+  if (!Array.isArray(items)) throw wrongType()
+  if (items.length > 20) throw invalid({ agendaItems: 'An agenda can have up to 20 items.' })
+  return items.map((item) => {
+    if (!item || !isObject(item)) throw wrongType()
+    const { title = null, description = null, durationMinutes = null } = item
+    if ((title !== null && typeof title !== 'string') || (description !== null && typeof description !== 'string')) {
+      throw wrongType()
+    }
+    // A whole number too big for the API's int is still out of range, and says so.
+    const whole = typeof durationMinutes === 'number' && Number.isInteger(durationMinutes)
+    return {
+      title: (title ?? '').trim(),
+      description: (description ?? '').trim(),
+      durationMinutes: whole ? Math.max(-2147483647, Math.min(durationMinutes, 2147483647)) : null,
+      durationValid: durationMinutes === null || whole,
+    }
+  })
+}
 /** The meeting form's rules (MeetingValidator), on the payload the form sends. */
 function meetingValues(body, current, p) {
   const value = (field, fallback) => (body[field] === undefined ? fallback : body[field])
@@ -909,6 +940,9 @@ function meetingValues(body, current, p) {
     allMembers: value('allMembers', current?.allMembers ?? true) !== false,
     attendeeIds: [...new Set(value('attendeeIds', current?.attendeeIds) ?? [])],
     url: String(value('url', current?.url) ?? '').trim() || null,
+    agendaItems: body.agendaItems === undefined
+      ? (current?.agendaItems ?? []).map((item) => ({ ...item, durationValid: true }))
+      : agendaInputs(body.agendaItems, !current),
   }
   const start = v.startsAt ? Date.parse(v.startsAt) : NaN
   const zoneOk = isValidTimeZone(v.timeZone)
@@ -917,7 +951,16 @@ function meetingValues(body, current, p) {
   if (!v.title) errors.title = 'Enter a title.'
   else if (v.title.length < 3) errors.title = 'Use at least 3 characters.'
   else if (v.title.length > 80) errors.title = 'Keep the title under 80 characters.'
-  if (v.agenda.length > 2000) errors.agenda = 'Keep the agenda under 2000 characters.'
+  if (v.agenda.length > 2000) errors.agenda = 'Keep the description under 2000 characters.'
+  v.agendaItems.forEach((item, i) => {
+    if (!item.title) errors[`agendaItems.${i}.title`] = 'Enter a title for this item.'
+    else if (item.title.length > 120) errors[`agendaItems.${i}.title`] = 'Keep the title under 120 characters.'
+    if (item.description.length > 1000) errors[`agendaItems.${i}.description`] = 'Keep the details under 1000 characters.'
+    if (!item.durationValid) errors[`agendaItems.${i}.durationMinutes`] = 'Enter whole minutes, like 10.'
+    else if (item.durationMinutes !== null && (item.durationMinutes < 1 || item.durationMinutes > 480)) {
+      errors[`agendaItems.${i}.durationMinutes`] = 'Use between 1 and 480 minutes.'
+    }
+  })
   if (!zoneOk) errors.timeZone = 'Choose a time zone.'
   if (!v.startsAt) errors.startsAt = 'Choose a date and time.'
   else if (Number.isNaN(start)) errors.startsAt = 'Enter a valid date and time.'
@@ -940,6 +983,7 @@ function meetingValues(body, current, p) {
   if (Object.keys(errors).length) throw invalid(errors)
   if (!Number.isNaN(start)) v.startsAt = new Date(start).toISOString()
   if (v.allMembers) v.attendeeIds = []
+  v.agendaItems = v.agendaItems.map(({ title, description, durationMinutes }) => ({ title, description, durationMinutes }))
   return v
 }
 /** DevFlow Bot's message in the project group (ChatService.postToProjectGroup). */

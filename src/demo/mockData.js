@@ -54,6 +54,7 @@ function demoMeetings(rawResponses, offset) {
         url: null,
         cancelledAt: null,
         cancelledBy: null,
+        agendaItems: [],
         ...fields,
         startsAt: move(fields.startsAt),
         createdAt: move(fields.createdAt),

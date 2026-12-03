@@ -126,6 +126,61 @@ describe('DevFlow Demo server', () => {
     expect((await get('/projects/p-web/meetings')).map((m) => m.id)).not.toContain(meeting.id)
   })
 
+  it('keeps a meeting’s agenda like the API: in order, checked, and only for those who schedule meetings', async () => {
+    const member = demoPersonas().find((p) => p.label === 'Member')
+    switchPersona(member.userId)
+    const review = await get('/meetings/mtg-web-review')
+    expect(review.agendaItems.map((item) => item.title)).toEqual([
+      'Review the previous sprint', 'Discuss pending tasks', 'Assign development tasks', 'Review blockers',
+    ])
+    await expect(send('PATCH', '/meetings/mtg-web-review', { agendaItems: [{ title: ' ', durationMinutes: 0 }, { title: 'Ok', durationMinutes: 2.5 }] }))
+      .rejects.toMatchObject({
+        status: 400,
+        errors: {
+          'agendaItems.0.title': 'Enter a title for this item.',
+          'agendaItems.0.durationMinutes': 'Use between 1 and 480 minutes.',
+          'agendaItems.1.durationMinutes': 'Enter whole minutes, like 10.',
+        },
+      })
+    const reordered = [...review.agendaItems].reverse()
+    const saved = await send('PATCH', '/meetings/mtg-web-review', { agendaItems: reordered })
+    expect(saved.agendaItems).toEqual(reordered)
+    expect(saved.version).toBe(review.version + 1)
+    expect((await get('/meetings/mtg-web-review')).agendaItems).toEqual(reordered)
+    expect((await send('PATCH', '/meetings/mtg-web-review', { title: 'Sprint review' })).agendaItems).toEqual(reordered)
+
+    const startsAt = new Date(at + 2 * 24 * 60 * 60 * 1000).toISOString()
+    const planning = await send('POST', '/projects/p-web/meetings', {
+      title: 'Sprint planning', agenda: '', startsAt, timeZone: 'UTC', durationMinutes: 60, repeat: 'none', allMembers: true,
+      attendeeIds: [], url: null, agendaItems: [{ title: ' Review blockers ', description: '', durationMinutes: null }],
+    })
+    expect(planning.agendaItems).toEqual([{ title: 'Review blockers', description: '', durationMinutes: null }])
+    const noAgenda = await send('POST', '/projects/p-web/meetings', {
+      title: 'Retro', agenda: '', startsAt, timeZone: 'UTC', durationMinutes: 30, repeat: 'none', allMembers: true,
+      attendeeIds: [], url: null, agendaItems: null,
+    })
+    expect(noAgenda.agendaItems).toEqual([])
+    await expect(send('POST', '/projects/p-web/meetings', { title: 'Retro', agendaItems: 'Review' }))
+      .rejects.toMatchObject({ status: 400, code: 'invalid_request' })
+    await expect(send('PATCH', `/meetings/${planning.id}`, { agendaItems: Array.from({ length: 21 }, () => ({ title: '' })) }))
+      .rejects.toMatchObject({ status: 400, errors: { agendaItems: 'An agenda can have up to 20 items.' } })
+    await expect(send('PATCH', `/meetings/${planning.id}`, {
+      agendaItems: [{ title: 't'.repeat(121), description: 'd'.repeat(1001), durationMinutes: -5 }, { title: 'Big', durationMinutes: 3000000000 }, { title: 'Text', durationMinutes: '10' }],
+    })).rejects.toMatchObject({
+      errors: {
+        'agendaItems.0.title': 'Keep the title under 120 characters.',
+        'agendaItems.0.description': 'Keep the details under 1000 characters.',
+        'agendaItems.0.durationMinutes': 'Use between 1 and 480 minutes.',
+        'agendaItems.1.durationMinutes': 'Use between 1 and 480 minutes.',
+        'agendaItems.2.durationMinutes': 'Enter whole minutes, like 10.',
+      },
+    })
+
+    switchPersona(demoPersonas().find((p) => p.label === 'Viewer').userId)
+    expect((await get('/meetings/mtg-web-review')).agendaItems).toEqual(reordered)
+    await expect(send('PATCH', '/meetings/mtg-web-review', { agendaItems: [] })).rejects.toMatchObject({ status: 403 })
+  })
+
   it('posts chat messages with mentions, and resets to the starting data', async () => {
     switchPersona(demoPersonas()[0].userId)
     const message = await send('POST', '/channels/c-web-general/messages', { body: 'Thanks @Alex Rivera!' })

@@ -1,9 +1,10 @@
 <script setup>
 /*
  * Schedule or edit a meeting: title, date and time in a time zone (yours by default; repeats keep
- * that local time), length, repeat, who's invited, agenda and an optional link of its own (else the
- * project's call link). Validation runs on submit, then live while fixing. `submit` saves and
- * throws on failure (the API's field errors are shown at their fields).
+ * that local time), length, repeat, who's invited, a description, the agenda (optional items with a
+ * title, details and minutes, added, removed and moved up or down here) and an optional link of
+ * its own (else the project's call link). Validation runs on submit, then live while fixing.
+ * `submit` saves and throws on failure (the API's field errors are shown at their fields).
  */
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
@@ -13,12 +14,19 @@ import MemberChecklist from '@/components/base/MemberChecklist.vue'
 import { useDiscardConfirm } from '@/composables/useDiscardConfirm.js'
 import { MEETING_URL_MAX, isSafeMeetingLink } from '@/utils/meetingLink.js'
 import {
+  AGENDA_ITEM_DESCRIPTION_MAX,
+  AGENDA_ITEM_TITLE_MAX,
+  AGENDA_ITEMS_MAX,
   DURATION_OPTIONS,
   MEETING_AGENDA_MAX,
   MEETING_TITLE_MAX,
   REPEAT_OPTIONS,
+  agendaFormItems,
+  agendaTotal,
   dateAndTimeIn,
+  emptyAgendaItem,
   localTimeZone,
+  moveAgendaItem,
   startInstant,
   timeZoneOptions,
   toMeetingPayload,
@@ -64,6 +72,7 @@ const form = reactive({
   allMembers: true,
   attendeeIds: [],
   url: '',
+  agendaItems: [],
 })
 const errors = ref({})
 const submitted = ref(false)
@@ -74,6 +83,17 @@ const isDirty = computed(() => JSON.stringify(form) !== initialSnapshot.value)
 const zones = ref([])
 const durations = computed(() => [...new Set([...DURATION_OPTIONS, Number(form.durationMinutes)])].sort((a, b) => a - b))
 const projectHasLink = computed(() => isSafeMeetingLink(props.project.meetingUrl))
+
+// Agenda items get a local id so Vue keeps each input with its item when one is moved or removed.
+// (Declared before the watcher below: it runs at once when the dialog is created already open.)
+let agendaUid = 0
+function withUid(item) {
+  return { uid: ++agendaUid, ...item }
+}
+const agendaFieldId = (index, field) => `meeting-agenda-${index}-${field}`
+const agendaTotals = computed(() => agendaTotal(form.agendaItems, form.durationMinutes))
+/** Read out for screen readers after an item is moved or removed. */
+const agendaAnnouncement = ref('')
 
 /** The next half hour from now, in the local zone: a sensible default start. */
 function nextHalfHour() {
@@ -100,7 +120,9 @@ watch(
       allMembers: meeting?.allMembers ?? true,
       attendeeIds: meeting ? [...meeting.attendeeIds] : props.currentUserId ? [props.currentUserId] : [],
       url: meeting?.url ?? '',
+      agendaItems: agendaFormItems(meeting?.agendaItems).map(withUid),
     })
+    agendaAnnouncement.value = ''
     zones.value = timeZoneOptions(zone)
     initialSnapshot.value = JSON.stringify(form)
     errors.value = {}
@@ -109,6 +131,54 @@ watch(
   },
   { immediate: true },
 )
+
+// ---------- Agenda ----------
+async function addAgendaItem() {
+  form.agendaItems.push(withUid(emptyAgendaItem()))
+  await nextTick()
+  document.getElementById(agendaFieldId(form.agendaItems.length - 1, 'title'))?.focus()
+}
+
+/** Sets the screen-reader message (cleared first, so the same words are read out again). */
+async function announce(message) {
+  agendaAnnouncement.value = ''
+  await nextTick()
+  agendaAnnouncement.value = message
+}
+
+const itemName = (item, index) => item.title.trim() || `Item ${index + 1}`
+
+async function removeAgendaItem(index) {
+  const [removed] = form.agendaItems.splice(index, 1)
+  announce(`Removed ${itemName(removed, index)}.`)
+  await nextTick()
+  const next = Math.min(index, form.agendaItems.length - 1)
+  document.getElementById(next >= 0 ? agendaFieldId(next, 'title') : 'meeting-add-agenda-item')?.focus()
+}
+
+async function moveAgendaItemBy(index, delta) {
+  form.agendaItems = moveAgendaItem(form.agendaItems, index, delta)
+  const target = index + delta
+  announce(`Moved ${itemName(form.agendaItems[target], target)} to position ${target + 1} of ${form.agendaItems.length}.`)
+  await nextTick()
+  // Keep the focus on the moved item: on the same button, or the other one at the top or bottom.
+  const same = document.getElementById(agendaFieldId(target, delta < 0 ? 'up' : 'down'))
+  ;(same && !same.disabled ? same : document.getElementById(agendaFieldId(target, delta < 0 ? 'down' : 'up')))?.focus()
+}
+
+/** Enter in an item's title goes to the next item (adding one at the end) instead of saving the meeting. */
+function nextAgendaItem(index) {
+  if (index < form.agendaItems.length - 1) document.getElementById(agendaFieldId(index + 1, 'title'))?.focus()
+  else if (form.agendaItems.length < AGENDA_ITEMS_MAX) addAgendaItem()
+}
+
+/** The element to focus for an error key: a field, an agenda item's input, or the Add button. */
+function fieldIdForError(key) {
+  const item = key.match(/^agendaItems\.(\d+)\.(title|description|durationMinutes)$/)
+  if (item) return agendaFieldId(Number(item[1]), item[2])
+  if (key === 'agendaItems') return 'meeting-add-agenda-item'
+  return FIELD_ELEMENT_IDS[key]
+}
 
 /** Editing: only a changed start, zone or repeat has to be in the future (as on the server). */
 const timeChanged = computed(() => {
@@ -135,10 +205,9 @@ watch(
 async function handleSubmit() {
   submitted.value = true
   errors.value = validate()
-  const firstInvalidField = Object.keys(FIELD_ELEMENT_IDS).find((field) => errors.value[field])
-  if (firstInvalidField) {
+  if (Object.keys(errors.value).length) {
     await nextTick()
-    document.getElementById(FIELD_ELEMENT_IDS[firstInvalidField])?.focus()
+    focusFirstError()
     return
   }
 
@@ -154,6 +223,14 @@ async function handleSubmit() {
   } finally {
     saving.value = false
   }
+}
+
+/** Focuses the first field with an error, in the order the form shows them. */
+function focusFirstError() {
+  const ids = Object.keys(errors.value).map(fieldIdForError).filter(Boolean)
+  const elements = ids.map((id) => document.getElementById(id)).filter(Boolean)
+  elements.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+  elements[0]?.focus()
 }
 
 const confirmDiscard = useDiscardConfirm()
@@ -313,7 +390,7 @@ async function cancel() {
 
           <FormField
             id="meeting-agenda"
-            label="Agenda"
+            label="Description"
             :hint="`Optional. ${form.agenda.length} / ${MEETING_AGENDA_MAX}`"
             :error="errors.agenda"
             class="form-grid__full"
@@ -323,13 +400,157 @@ async function cancel() {
                 id="meeting-agenda"
                 v-model="form.agenda"
                 class="form-control"
-                rows="3"
-                placeholder="Yesterday, today, blockers."
+                rows="2"
+                placeholder="What the meeting is for."
                 :aria-describedby="describedBy"
                 :aria-invalid="invalid"
               />
             </template>
           </FormField>
+
+          <fieldset class="agenda-fieldset form-grid__full" aria-describedby="meeting-agenda-help">
+            <legend class="field-legend">Agenda</legend>
+            <p id="meeting-agenda-help" class="agenda-help">
+              Optional. Up to {{ AGENDA_ITEMS_MAX }} topics, in the order you’ll take them, with the minutes each
+              needs.
+            </p>
+
+            <p v-if="!form.agendaItems.length" class="agenda-empty">No agenda items yet.</p>
+            <ol v-else class="agenda-list">
+              <li v-for="(item, index) in form.agendaItems" :key="item.uid" class="agenda-item">
+                <div class="agenda-item__header">
+                  <span class="agenda-item__number">Item {{ index + 1 }}</span>
+                  <div class="agenda-item__controls">
+                    <button
+                      :id="agendaFieldId(index, 'up')"
+                      type="button"
+                      class="icon-btn agenda-item__control"
+                      :aria-label="`Move item ${index + 1} up`"
+                      :disabled="index === 0"
+                      @click="moveAgendaItemBy(index, -1)"
+                    >
+                      <AppIcon name="chevron-up" :size="18" />
+                    </button>
+                    <button
+                      :id="agendaFieldId(index, 'down')"
+                      type="button"
+                      class="icon-btn agenda-item__control"
+                      :aria-label="`Move item ${index + 1} down`"
+                      :disabled="index === form.agendaItems.length - 1"
+                      @click="moveAgendaItemBy(index, 1)"
+                    >
+                      <AppIcon name="chevron-down" :size="18" />
+                    </button>
+                    <button
+                      type="button"
+                      class="icon-btn agenda-item__control"
+                      :aria-label="`Remove item ${index + 1}`"
+                      @click="removeAgendaItem(index)"
+                    >
+                      <AppIcon name="trash" :size="16" />
+                    </button>
+                  </div>
+                </div>
+
+                <div class="agenda-item__fields">
+                  <FormField
+                    :id="agendaFieldId(index, 'title')"
+                    :label="`Title (item ${index + 1})`"
+                    :hint="`${item.title.length} / ${AGENDA_ITEM_TITLE_MAX}`"
+                    :error="errors[`agendaItems.${index}.title`]"
+                    required
+                    class="agenda-item__title"
+                  >
+                    <template #default="{ describedBy, invalid }">
+                      <input
+                        :id="agendaFieldId(index, 'title')"
+                        v-model="item.title"
+                        class="form-control"
+                        type="text"
+                        autocomplete="off"
+                        placeholder="Review blockers"
+                        enterkeyhint="next"
+                        :aria-describedby="describedBy"
+                        :aria-invalid="invalid"
+                        aria-required="true"
+                        @keydown.enter.prevent="nextAgendaItem(index)"
+                      />
+                    </template>
+                  </FormField>
+                  <FormField
+                    :id="agendaFieldId(index, 'durationMinutes')"
+                    :label="`Minutes (item ${index + 1})`"
+                    hint="Optional"
+                    :error="errors[`agendaItems.${index}.durationMinutes`]"
+                    class="agenda-item__minutes"
+                  >
+                    <template #default="{ describedBy, invalid }">
+                      <input
+                        :id="agendaFieldId(index, 'durationMinutes')"
+                        v-model="item.minutes"
+                        class="form-control"
+                        type="text"
+                        inputmode="numeric"
+                        autocomplete="off"
+                        placeholder="10"
+                        :aria-describedby="describedBy"
+                        :aria-invalid="invalid"
+                      />
+                    </template>
+                  </FormField>
+                  <FormField
+                    :id="agendaFieldId(index, 'description')"
+                    :label="`Details (item ${index + 1})`"
+                    :hint="`Optional. ${item.description.length} / ${AGENDA_ITEM_DESCRIPTION_MAX}`"
+                    :error="errors[`agendaItems.${index}.description`]"
+                    class="agenda-item__description"
+                  >
+                    <template #default="{ describedBy, invalid }">
+                      <textarea
+                        :id="agendaFieldId(index, 'description')"
+                        v-model="item.description"
+                        class="form-control agenda-item__textarea"
+                        rows="2"
+                        placeholder="What to discuss or decide."
+                        :aria-describedby="describedBy"
+                        :aria-invalid="invalid"
+                      />
+                    </template>
+                  </FormField>
+                </div>
+              </li>
+            </ol>
+
+            <p v-if="errors.agendaItems" class="field-error-text">
+              <AppIcon name="alert" :size="14" />
+              {{ errors.agendaItems }}
+            </p>
+
+            <div class="agenda-footer">
+              <button
+                id="meeting-add-agenda-item"
+                type="button"
+                class="btn btn--secondary btn--sm"
+                :disabled="form.agendaItems.length >= AGENDA_ITEMS_MAX"
+                @click="addAgendaItem"
+              >
+                <AppIcon name="plus" :size="14" />
+                Add agenda item
+              </button>
+              <p
+                v-if="agendaTotals.total"
+                class="agenda-total"
+                :class="{ 'is-over': agendaTotals.over }"
+              >
+                {{
+                  agendaTotals.over
+                    ? `The items add up to ${formatDuration(agendaTotals.total)}, longer than the meeting (${formatDuration(form.durationMinutes)}).`
+                    : `The items add up to ${formatDuration(agendaTotals.total)} of ${formatDuration(form.durationMinutes)}.`
+                }}
+              </p>
+            </div>
+            <p class="visually-hidden" aria-live="polite">{{ agendaAnnouncement }}</p>
+          </fieldset>
 
           <FormField
             id="meeting-url"
@@ -401,5 +622,126 @@ async function cancel() {
 .meeting-form__error {
   color: var(--tone-red-fg);
   font-size: var(--text-sm);
+}
+
+/* ---------- Agenda ---------- */
+.agenda-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-4) 0 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.agenda-help {
+  margin-bottom: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.agenda-empty {
+  margin-bottom: var(--space-3);
+  padding: var(--space-3);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.agenda-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.agenda-item {
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+.agenda-item__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: -4px 0 var(--space-2);
+}
+
+.agenda-item__number {
+  color: var(--color-gray-700);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.agenda-item__controls {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.agenda-item__control:disabled {
+  opacity: 0.4;
+}
+
+.agenda-item__control:disabled:hover {
+  background: transparent;
+}
+
+.agenda-item__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 140px;
+  gap: var(--space-3);
+}
+
+.agenda-item__description {
+  grid-column: 1 / -1;
+}
+
+.agenda-item__textarea {
+  min-height: 64px;
+}
+
+.agenda-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.agenda-total {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.agenda-total.is-over {
+  color: var(--tone-amber-fg);
+}
+
+.agenda-fieldset .field-error-text {
+  margin: 0 0 var(--space-3);
+}
+
+/* Phones and small tablets: bigger touch targets for moving and removing. */
+@media (max-width: 559px) {
+  .agenda-item__control {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* A phone: the title and the minutes each take a line. */
+@media (max-width: 479px) {
+  .agenda-item__fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .agenda-item__minutes {
+    max-width: 160px;
+  }
 }
 </style>

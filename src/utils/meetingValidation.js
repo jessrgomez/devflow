@@ -5,13 +5,23 @@
  * The form holds the start as a local date and time in the meeting's time zone (the creator's, by
  * default), which is what repeats follow: toMeetingPayload sends it as an instant (startsAt) plus
  * the zone (timeZone).
+ *
+ * The agenda is a list of items { title, description, minutes } (minutes as typed: '' when not
+ * given). It's optional; each item needs a title. Item errors use keys like "agendaItems.0.title",
+ * as the API's. The free-text `agenda` field is shown as the meeting's "Description".
  */
 import { checkMeetingLink } from './meetingLink.js'
 import { isWeekdayIn, REPEATS, wallClock, zonedTime } from './meetingOccurrences.js'
 
 export const MEETING_TITLE_MIN = 3
 export const MEETING_TITLE_MAX = 80
+/** The free-text `agenda` field, shown as the meeting's "Description". */
 export const MEETING_AGENDA_MAX = 2000
+export const AGENDA_ITEMS_MAX = 20
+export const AGENDA_ITEM_TITLE_MAX = 120
+export const AGENDA_ITEM_DESCRIPTION_MAX = 1000
+export const AGENDA_ITEM_MINUTES_MIN = 1
+export const AGENDA_ITEM_MINUTES_MAX = 480
 export const MEETING_DURATION_MIN = 5
 export const MEETING_DURATION_MAX = 480
 
@@ -84,8 +94,80 @@ export function dateAndTimeIn(value, timeZone) {
   return { date: `${wall.year}-${pad(wall.month)}-${pad(wall.day)}`, time: `${pad(wall.hour)}:${pad(wall.minute)}` }
 }
 
+// ---------- Agenda ----------
+
+/** An empty agenda item for the form. */
+export function emptyAgendaItem() {
+  return { title: '', description: '', minutes: '' }
+}
+
+/** The form's items for a meeting's agendaItems (from the API). */
+export function agendaFormItems(agendaItems) {
+  return (agendaItems ?? []).map((item) => ({
+    title: item.title,
+    description: item.description ?? '',
+    minutes: item.durationMinutes == null ? '' : String(item.durationMinutes),
+  }))
+}
+
 /**
- * @param values { title, agenda, date, time, timeZone, durationMinutes, repeat, allMembers, attendeeIds, url }
+ * Minutes as typed: { valid: true, value: null } when empty, { valid: true, value: 10 } for a
+ * whole number (negative ones too: the range check says what's wrong), else { valid: false }.
+ */
+export function parseAgendaMinutes(text) {
+  const value = String(text ?? '').trim()
+  if (!value) return { valid: true, value: null }
+  return /^-?\d+$/.test(value) ? { valid: true, value: Number(value) } : { valid: false, value: null }
+}
+
+/** A copy of the list with the item at `index` moved by `delta` (-1: up, 1: down); unchanged at the ends. */
+export function moveAgendaItem(items, index, delta) {
+  const target = index + delta
+  if (index < 0 || index >= items.length || target < 0 || target >= items.length) return [...items]
+  const list = [...items]
+  const [item] = list.splice(index, 1)
+  list.splice(target, 0, item)
+  return list
+}
+
+/** The minutes the items add up to (those that have valid minutes), and whether that's longer than the meeting. */
+export function agendaTotal(items, meetingMinutes) {
+  const total = items.reduce((sum, item) => {
+    const minutes = parseAgendaMinutes(item.minutes)
+    return minutes.valid && minutes.value > 0 ? sum + minutes.value : sum
+  }, 0)
+  return { total, over: total > Number(meetingMinutes) }
+}
+
+function validateAgenda(items, errors) {
+  if (items.length > AGENDA_ITEMS_MAX) {
+    errors.agendaItems = `An agenda can have up to ${AGENDA_ITEMS_MAX} items.` // as the API: the items aren't checked
+    return
+  }
+  items.forEach((item, index) => {
+    const key = `agendaItems.${index}`
+    const title = item.title.trim()
+    if (!title) errors[`${key}.title`] = 'Enter a title for this item.'
+    else if (title.length > AGENDA_ITEM_TITLE_MAX) {
+      errors[`${key}.title`] = `Keep the title under ${AGENDA_ITEM_TITLE_MAX} characters.`
+    }
+    if (item.description.trim().length > AGENDA_ITEM_DESCRIPTION_MAX) {
+      errors[`${key}.description`] = `Keep the details under ${AGENDA_ITEM_DESCRIPTION_MAX} characters.`
+    }
+    const minutes = parseAgendaMinutes(item.minutes)
+    if (!minutes.valid) errors[`${key}.durationMinutes`] = 'Enter whole minutes, like 10.'
+    else if (
+      minutes.value !== null &&
+      (minutes.value < AGENDA_ITEM_MINUTES_MIN || minutes.value > AGENDA_ITEM_MINUTES_MAX)
+    ) {
+      errors[`${key}.durationMinutes`] = 'Use between 1 and 480 minutes.'
+    }
+  })
+}
+
+/**
+ * @param values { title, agenda, date, time, timeZone, durationMinutes, repeat, allMembers, attendeeIds, url,
+ *   agendaItems }
  * @param options.memberIds    the project's members (the people who can be invited)
  * @param options.timeChanged  a new meeting, or its start, zone or repeat changed: it can't be in the past
  * @param options.now          for that check (ms)
@@ -99,8 +181,10 @@ export function validateMeetingForm(values, { memberIds = [], timeChanged = true
   else if (title.length > MEETING_TITLE_MAX) errors.title = `Keep the title under ${MEETING_TITLE_MAX} characters.`
 
   if (values.agenda.trim().length > MEETING_AGENDA_MAX) {
-    errors.agenda = `Keep the agenda under ${MEETING_AGENDA_MAX} characters.`
+    errors.agenda = `Keep the description under ${MEETING_AGENDA_MAX} characters.`
   }
+
+  validateAgenda(values.agendaItems ?? [], errors)
 
   const zoneOk = isValidTimeZone(values.timeZone)
   if (!zoneOk) errors.timeZone = 'Choose a time zone.'
@@ -147,6 +231,11 @@ export function toMeetingPayload(values) {
     allMembers: values.allMembers,
     attendeeIds: values.allMembers ? [] : [...values.attendeeIds],
     url: url || null,
+    agendaItems: (values.agendaItems ?? []).map((item) => ({
+      title: item.title.trim(),
+      description: item.description.trim(),
+      durationMinutes: parseAgendaMinutes(item.minutes).value,
+    })),
   }
 }
 

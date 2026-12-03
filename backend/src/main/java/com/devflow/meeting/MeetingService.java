@@ -149,7 +149,8 @@ public class MeetingService {
                 MeetingValidator.parseZone(request.timeZone()),
                 request.durationMinutes() == null ? 0 : request.durationMinutes(), Text.trim(request.repeat()),
                 !Boolean.FALSE.equals(request.allMembers()), distinct(request.attendeeIds()),
-                Text.trimToNull(request.url()));
+                Text.trimToNull(request.url()),
+                MeetingValidator.agendaInputs(request.agendaItems()));
         MeetingValidator.validate(values, request.startsAt(), true, now, project.getMemberIds()).throwIfAny();
 
         Meeting meeting = new Meeting(Ids.newId("mtg"), project.getId(), currentUser.id(), now);
@@ -166,9 +167,10 @@ public class MeetingService {
     }
 
     /**
-     * Changes any of title, agenda, startsAt, timeZone, durationMinutes, repeat, allMembers,
-     * attendeeIds, url. {@code expectedVersion} (If-Match): refused with 409 when the meeting has been
-     * saved since.
+     * Changes any of title, agenda, agendaItems (the whole list, in its new order), startsAt, timeZone,
+     * durationMinutes, repeat, allMembers, attendeeIds, url. {@code expectedVersion} (If-Match): refused
+     * with 409 when the meeting has been saved since. Changing only the agenda notifies nobody (it's in
+     * the activity feed and shows live).
      */
     @Transactional
     public MeetingResponse update(String meetingId, PatchBody changes, Long expectedVersion) {
@@ -178,6 +180,7 @@ public class MeetingService {
         access.require(project, ProjectPermission.MANAGE_MEETINGS, MANAGE_MESSAGE);
         requireOpen(meeting, project, expectedVersion);
 
+        List<Map<String, Object>> sentAgenda = changes.objectList("agendaItems", null, item -> item);
         String startsAtText = changes.string("startsAt", meeting.getStartsAt().toString());
         Integer duration = changes.integer("durationMinutes", meeting.getDurationMinutes());
         MeetingValidator.Values values = new MeetingValidator.Values(
@@ -189,7 +192,10 @@ public class MeetingService {
                 Text.trim(changes.string("repeat", meeting.getRepeat())),
                 changes.bool("allMembers", meeting.isAllMembers()),
                 distinct(changes.stringList("attendeeIds", meeting.getAttendeeIds())),
-                Text.trimToNull(changes.string("url", meeting.getUrl())));
+                Text.trimToNull(changes.string("url", meeting.getUrl())),
+                sentAgenda == null
+                        ? meeting.getAgendaItems().stream().map(MeetingValidator.AgendaInput::of).toList()
+                        : MeetingValidator.agendaInputs(sentAgenda));
         boolean timeChanged = !Objects.equals(values.startsAt(), meeting.getStartsAt())
                 || !Objects.equals(values.timeZone(), meeting.getTimeZone())
                 || !Objects.equals(values.repeat(), meeting.getRepeat());
