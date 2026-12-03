@@ -7,8 +7,10 @@ import {
   invitedLabel,
   isLive,
   repeatLabel,
+  ticketMeetingTitle,
   zoneNote,
 } from './meetings.js'
+import { MEETING_TITLE_MAX } from './meetingValidation.js'
 
 const standup = {
   id: 'mtg-1',
@@ -73,5 +75,15 @@ describe('showing meetings', () => {
     expect(callStartedLabel({ ...call, startedBy: 'u-1' }, at('2026-12-03T01:35:00Z'))).toBe('You started a call 5 min ago')
     expect(callStartedLabel(call, at('2026-12-03T02:30:00Z'))).toBe('')
     expect(callStartedLabel(null)).toBe('')
+  })
+
+  it('suggests a title for a meeting about a ticket, within the title limit', () => {
+    expect(ticketMeetingTitle({ key: 'WEB-147', title: 'Billing address autocomplete returns duplicate entries' }))
+      .toBe('WEB-147: Billing address autocomplete returns duplicate entries')
+    expect(ticketMeetingTitle({ key: 'WEB-1', title: '  Fix\n the   login ' })).toBe('WEB-1: Fix the login')
+    const long = ticketMeetingTitle({ key: 'WEB-142', title: 'Build a responsive invoice history page '.repeat(4) })
+    expect(long).toHaveLength(MEETING_TITLE_MAX)
+    expect(long.endsWith('…')).toBe(true)
+    expect(long.startsWith('WEB-142: Build a responsive')).toBe(true)
   })
 })

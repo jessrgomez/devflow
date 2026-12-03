@@ -774,8 +774,10 @@ announces calls and schedules meetings with reminders. It does not host video.
   to `meet.google.com`, `teams.microsoft.com`, `teams.live.com`, `zoom.us` (and `*.zoom.us`) and `meet.jit.si`
   are accepted, so nobody can plant a phishing link behind a button. The same check is used before any link
   is put in a button (`src/utils/meetingLink.js`, backend `MeetingLinks`, one shared test table).
-- **Join call / Start call** in Team Chat (a strip under every project conversation's header, with the next
-  meeting: "Next: Daily standup · 9:30 AM", or "Now: ..." while it's on), on the project board (Join) and on the
+- **Join call / Start call** in Team Chat (a strip under every project channel's and ticket discussion's
+  header, with the next meeting: "Next: Daily standup · 9:30 AM", or "Now: ..." while it's on, and **Schedule
+  meeting** for those who may schedule, in the same dialog as the Meetings page; from a ticket discussion the
+  title starts as "WEB-147: Billing address ..."), on the project board (Join) and on the
   Meetings page. Both open the call in a new tab, or in the call's app on Android. Start call also tells the
   team: DevFlow Bot posts "Daniel started a call." with a Join button in the project group, it goes in the
   activity feed, and everyone online gets a toast with Join. One start per project every 3 minutes.
