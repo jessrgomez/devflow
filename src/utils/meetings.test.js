@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  agendaSummary,
   callStartedLabel,
   currentOrNext,
   flattenOccurrences,
@@ -85,5 +86,21 @@ describe('showing meetings', () => {
     expect(long).toHaveLength(MEETING_TITLE_MAX)
     expect(long.endsWith('…')).toBe(true)
     expect(long.startsWith('WEB-142: Build a responsive')).toBe(true)
+  })
+
+  it('sums up an agenda: how many items and the minutes they have', () => {
+    expect(agendaSummary({ agendaItems: [] })).toBe('')
+    expect(agendaSummary({})).toBe('')
+    expect(agendaSummary({ agendaItems: [{ title: 'One', durationMinutes: null }] })).toBe('1 item')
+    expect(
+      agendaSummary({
+        agendaItems: [
+          { title: 'a', durationMinutes: 10 },
+          { title: 'b', durationMinutes: 15 },
+          { title: 'c', durationMinutes: null },
+          { title: 'd', durationMinutes: 50 },
+        ],
+      }),
+    ).toBe('4 items · 1 h 15 min')
   })
 })

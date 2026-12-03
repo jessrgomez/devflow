@@ -310,11 +310,11 @@ endpoints it maps to.
 | POST   | `/bugs/{key}/attachments` | Multipart, one `files` part per file (same types and limits as evidence; up to 20 per bug) | `bugService.attachFiles` |
 | GET    | `/bug-attachments/{id}/content` | Downloads an attachment (sandboxed, nosniff) | attachment links |
 | GET    | `/tasks/{taskId}/test-results` | Test results that found, retested or reopened this bug: `[{ result, testCaseKey, testCaseTitle }]` | `bugService.fetchBugTestResults` |
-| GET    | `/projects/{projectId}/meetings?from=&to=` | `meetings.view`: the meetings with an occurrence in [from, to) (ISO instants; default the next 14 days, at most 62), each with those `occurrences`, by first occurrence. Cancelled meetings aren't listed. A meeting: `{ id, projectId, title, agenda, startsAt, timeZone, durationMinutes, repeat (none, weekdays, weekly), allMembers, attendeeIds, url (its own link), joinUrl (its own, else the project's), createdBy, cancelledAt, version, occurrences }` | `meetingService.fetchProjectMeetings` |
-| POST   | `/projects/{projectId}/meetings` | `meetings.manage`: `{ title, agenda, startsAt, timeZone, durationMinutes, repeat, allMembers, attendeeIds, url }`. Posts it in the project group, records activity, notifies the people invited (`meeting_invite`) | `meetingService.createMeeting` |
+| GET    | `/projects/{projectId}/meetings?from=&to=` | `meetings.view`: the meetings with an occurrence in [from, to) (ISO instants; default the next 14 days, at most 62), each with those `occurrences`, by first occurrence. Cancelled meetings aren't listed. A meeting: `{ id, projectId, title, agenda, agendaItems, startsAt, timeZone, durationMinutes, repeat (none, weekdays, weekly), allMembers, attendeeIds, url (its own link), joinUrl (its own, else the project's), createdBy, cancelledAt, version, occurrences }` | `meetingService.fetchProjectMeetings` |
+| POST   | `/projects/{projectId}/meetings` | `meetings.manage`: `{ title, agenda, startsAt, timeZone, durationMinutes, repeat, allMembers, attendeeIds, url, agendaItems }`. `agenda` is free text (the form's "Description", up to 2000). `agendaItems` (optional): the agenda in order, up to 20 `{ title (required, up to 120), description (up to 1000), durationMinutes (null, or a whole number 1 to 480) }`; errors are keyed `agendaItems.0.title` and so on. Posts it in the project group, records activity, notifies the people invited (`meeting_invite`) | `meetingService.createMeeting` |
 | GET    | `/meetings/upcoming?from=&to=` | Your meetings across the projects whose Meetings you see (default the next 24 hours, at most 14 days): the dashboard's "Today's meetings" | `meetingService.fetchUpcomingMeetings` |
 | GET    | `/meetings/{meetingId}` | One meeting, with its occurrences in the next 14 days (cancelled ones too) | `meetingService.fetchMeeting` |
-| PATCH  | `/meetings/{meetingId}` | `meetings.manage`: any of the fields above. A changed start, zone or repeat can't be in the past. Notifies the people added, and everyone invited when the time changes. **409** when cancelled; optional `If-Match: "<version>"`: **409** `version_conflict` with the meeting in `current` | `meetingService.updateMeeting` |
+| PATCH  | `/meetings/{meetingId}` | `meetings.manage`: any of the fields above. `agendaItems` replaces the whole agenda (add, edit, remove and reorder by sending the new list; `[]` clears it), in one transaction with the rest. A changed start, zone or repeat can't be in the past. Notifies the people added, and everyone invited when the time changes (changing only the agenda notifies nobody). **409** when cancelled; optional `If-Match: "<version>"`: **409** `version_conflict` with the meeting in `current` | `meetingService.updateMeeting` |
 | POST   | `/meetings/{meetingId}/cancel` | `meetings.manage`: cancels every occurrence, notifies everyone invited, posts in the project group. Cancelling again changes nothing. Optional `If-Match` as for PATCH | `meetingService.cancelMeeting` |
 | POST   | `/projects/{projectId}/calls` | `meetings.start_call` (viewers too, by default): announces a call on the project's call link (DevFlow Bot's "Name started a call." with a Join button in the project group, activity, `call.started` live; no stored notification). **409** without a call link, **429** (`Retry-After`) within 3 minutes of the project's last call | `meetingService.startCall` |
 | GET    | `/projects/{projectId}/calls/latest` | Who last started a call and when `{ id, projectId, startedBy, startedByName, url, startedAt }`, or **204**. DevFlow doesn't know who is in a call | `meetingService.fetchLatestCall` |
@@ -498,6 +498,8 @@ src/main/resources/
   db/migration/V15__project_meetings.sql  projects.meeting_url, messages.link_url, notifications.subject_meeting_id,
                                        notification_preferences.meetings; project_calls, meetings, meeting_attendees,
                                        meeting_reminders; the meetings.* permissions' default rows
+  db/migration/V16__meeting_agenda.sql  meeting_agenda_items: a meeting's agenda in order (meeting_id + position,
+                                       title, description, duration_minutes 1-480 or NULL; goes with its meeting)
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links
@@ -507,6 +509,7 @@ src/main/resources/
   db/demo/V6_1__demo_project_roles.sql Project roles for the demo people, from their job titles
   db/demo/V7_1__demo_private_channel.sql #leads in the Customer Portal, private to Sofia and Daniel
   db/demo/V15_1__demo_meetings.sql     Call links (Customer Portal: Meet, Payments API: Zoom) and three repeating meetings
+  db/demo/V16_1__demo_meeting_agenda.sql  Agendas for the sprint review prep (four items) and the payments sync (two)
 ```
 
 Each feature has an entity per table, a Spring Data repository, a service holding the rules (transactions,

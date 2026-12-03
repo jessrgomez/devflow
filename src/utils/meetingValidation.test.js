@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  agendaFormItems,
+  agendaTotal,
   dateAndTimeIn,
   isValidTimeZone,
+  moveAgendaItem,
+  parseAgendaMinutes,
   startInstant,
   toMeetingPayload,
   validateCallLink,
@@ -21,6 +25,7 @@ const valid = (overrides = {}) => ({
   allMembers: true,
   attendeeIds: [],
   url: '',
+  agendaItems: [],
   ...overrides,
 })
 
@@ -47,7 +52,7 @@ describe('meeting form', () => {
       'Keep the title under 80 characters.',
     )
     expect(validateMeetingForm(valid({ agenda: 'x'.repeat(2001) }), { now: NOW }).agenda).toBe(
-      'Keep the agenda under 2000 characters.',
+      'Keep the description under 2000 characters.',
     )
     expect(validateMeetingForm(valid({ date: '2026-02-30' }), { now: NOW }).startsAt).toBe('Enter a valid date and time.')
   })
@@ -84,6 +89,7 @@ describe('meeting form', () => {
       allMembers: true,
       attendeeIds: [],
       url: 'https://meet.jit.si/standup',
+      agendaItems: [],
     })
     expect(toMeetingPayload(valid({ allMembers: false, attendeeIds: ['u-1'] })).attendeeIds).toEqual(['u-1'])
     expect(toMeetingPayload(valid()).url).toBeNull()
@@ -103,5 +109,103 @@ describe('meeting form', () => {
     expect(validateCallLink('')).toBe('')
     expect(validateCallLink(' https://zoom.us/j/1 ')).toBe('')
     expect(validateCallLink('http://zoom.us/j/1')).toBe('Enter a full link, starting with https://')
+  })
+})
+
+describe('meeting agenda', () => {
+  const item = (title, minutes = '', description = '') => ({ title, description, minutes })
+
+  it('is optional, and each item needs only a title', () => {
+    expect(validateMeetingForm(valid({ agendaItems: [] }), { now: NOW })).toEqual({})
+    expect(validateMeetingForm(valid({ agendaItems: [item('Review blockers')] }), { now: NOW })).toEqual({})
+    expect(validateMeetingForm(valid({ agendaItems: [item('  Plan  ', ' 15 ', '  Who takes what ')] }), { now: NOW })).toEqual({})
+  })
+
+  it('uses the API’s messages for each item, by its position', () => {
+    const errors = validateMeetingForm(
+      valid({
+        agendaItems: [
+          item('   ', '0'),
+          item('t'.repeat(121), '-5', 'd'.repeat(1001)),
+          item('Fine', '481'),
+          item('Half', '12.5'),
+          item('Text', 'ten'),
+        ],
+      }),
+      { now: NOW },
+    )
+    expect(errors).toEqual({
+      'agendaItems.0.title': 'Enter a title for this item.',
+      'agendaItems.0.durationMinutes': 'Use between 1 and 480 minutes.',
+      'agendaItems.1.title': 'Keep the title under 120 characters.',
+      'agendaItems.1.description': 'Keep the details under 1000 characters.',
+      'agendaItems.1.durationMinutes': 'Use between 1 and 480 minutes.',
+      'agendaItems.2.durationMinutes': 'Use between 1 and 480 minutes.',
+      'agendaItems.3.durationMinutes': 'Enter whole minutes, like 10.',
+      'agendaItems.4.durationMinutes': 'Enter whole minutes, like 10.',
+    })
+    const many = Array.from({ length: 21 }, (_, i) => item(`Item ${i}`))
+    expect(validateMeetingForm(valid({ agendaItems: many }), { now: NOW }).agendaItems).toBe(
+      'An agenda can have up to 20 items.',
+    )
+  })
+
+  it('accepts items right at the limits', () => {
+    const twenty = Array.from({ length: 20 }, (_, i) => item(`Item ${i}`))
+    expect(validateMeetingForm(valid({ agendaItems: twenty }), { now: NOW })).toEqual({})
+    const edges = [item('t'.repeat(120), '1', 'd'.repeat(1000)), item('Last', '480')]
+    expect(validateMeetingForm(valid({ agendaItems: edges }), { now: NOW })).toEqual({})
+    expect(validateMeetingForm(valid({ agendaItems: [item('Big', '3000000000')] }), { now: NOW })).toEqual({
+      'agendaItems.0.durationMinutes': 'Use between 1 and 480 minutes.',
+    })
+  })
+
+  it('reads minutes as typed', () => {
+    expect(parseAgendaMinutes('')).toEqual({ valid: true, value: null })
+    expect(parseAgendaMinutes('  ')).toEqual({ valid: true, value: null })
+    expect(parseAgendaMinutes(' 10 ')).toEqual({ valid: true, value: 10 })
+    expect(parseAgendaMinutes('-5')).toEqual({ valid: true, value: -5 })
+    expect(parseAgendaMinutes('1e2')).toEqual({ valid: false, value: null })
+    expect(parseAgendaMinutes('10 min')).toEqual({ valid: false, value: null })
+  })
+
+  it('sends the items trimmed, in order, with minutes as numbers or null', () => {
+    const payload = toMeetingPayload(
+      valid({ agendaItems: [item(' Review the previous sprint ', ' 10 ', ' What shipped '), item('Review blockers')] }),
+    )
+    expect(payload.agendaItems).toEqual([
+      { title: 'Review the previous sprint', description: 'What shipped', durationMinutes: 10 },
+      { title: 'Review blockers', description: '', durationMinutes: null },
+    ])
+  })
+
+  it('turns a meeting’s items into form items and back', () => {
+    const fromApi = [
+      { title: 'Refund queue', description: 'Older than two days', durationMinutes: null },
+      { title: 'On-call handover', description: '', durationMinutes: 5 },
+    ]
+    const formItems = agendaFormItems(fromApi)
+    expect(formItems).toEqual([
+      { title: 'Refund queue', description: 'Older than two days', minutes: '' },
+      { title: 'On-call handover', description: '', minutes: '5' },
+    ])
+    expect(toMeetingPayload(valid({ agendaItems: formItems })).agendaItems).toEqual(fromApi)
+    expect(agendaFormItems()).toEqual([])
+    expect(agendaFormItems(null)).toEqual([])
+  })
+
+  it('moves an item up or down, and not past either end', () => {
+    const list = ['a', 'b', 'c', 'd']
+    expect(moveAgendaItem(list, 2, -1)).toEqual(['a', 'c', 'b', 'd'])
+    expect(moveAgendaItem(list, 0, 1)).toEqual(['b', 'a', 'c', 'd'])
+    expect(moveAgendaItem(list, 0, -1)).toEqual(list)
+    expect(moveAgendaItem(list, 3, 1)).toEqual(list)
+    expect(list).toEqual(['a', 'b', 'c', 'd']) // a copy: the list itself doesn't change
+  })
+
+  it('adds up the minutes and says when the agenda is longer than the meeting', () => {
+    expect(agendaTotal([item('a', '10'), item('b', ''), item('c', 'x'), item('d', '20')], 45)).toEqual({ total: 30, over: false })
+    expect(agendaTotal([item('a', '30'), item('b', '20')], 45)).toEqual({ total: 50, over: true })
+    expect(agendaTotal([], 30)).toEqual({ total: 0, over: false })
   })
 })

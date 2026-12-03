@@ -783,11 +783,21 @@ announces calls and schedules meetings with reminders. It does not host video.
   activity feed, and everyone online gets a toast with Join. One start per project every 3 minutes.
   DevFlow is honest about what it knows: who started a call and when, not who is still in it.
 - **Meetings** (`/meetings/WEB`, its own module in the sidebar): schedule, edit and cancel meetings with a
-  title, agenda, start in a time zone (yours by default), length, repeat (once, every weekday, every week),
-  who's invited (the whole project, or chosen people) and an optional link of its own (else the project's).
-  Repeats keep their local time in their own time zone, also when the clocks change: a 9:30 standup in Berlin
-  is at 9:30 in winter and summer (`src/utils/meetingOccurrences.js` and backend `MeetingOccurrences`, one
-  shared test table with the daylight-saving cases). Cancelling cancels every occurrence.
+  title, description, agenda (below), start in a time zone (yours by default), length, repeat (once, every
+  weekday, every week), who's invited (the whole project, or chosen people) and an optional link of its own
+  (else the project's). Repeats keep their local time in their own time zone, also when the clocks change: a
+  9:30 standup in Berlin is at 9:30 in winter and summer (`src/utils/meetingOccurrences.js` and backend
+  `MeetingOccurrences`, one shared test table with the daylight-saving cases). Cancelling cancels every
+  occurrence.
+- **Agenda:** a meeting can have an agenda: up to 20 items in order, each with a title, optional details and
+  optional minutes (1 to 480). They're added, edited, removed and moved up or down in the same Schedule /
+  Edit dialog (the Meetings page and Team Chat), and saved with the meeting as one list. Each meeting card
+  shows "Agenda · 4 items · 55 min", open for the meeting you opened from a link, notification or reminder.
+  The form says when the items add up to more than the meeting (it doesn't stop you). No agenda is fine.
+  Whoever may schedule meetings (`meetings.manage`) edits the agenda; whoever sees Meetings reads it. Changing
+  only the agenda notifies nobody (it's in the activity feed and updates live). The meeting's free-text
+  field is now called "Description" (the API keeps its name, `agenda`). Same rules and messages in
+  `src/utils/meetingValidation.js` and backend `MeetingValidator`.
 - **Notifications:** invites, time changes and cancellations notify the people invited, and a reminder goes
   out 10 minutes before each occurrence (once, however many servers run the job), as a notification and, on
   open pages, a toast with Join. Settings › Notifications has a "Meetings and calls" switch.

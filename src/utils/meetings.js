@@ -154,6 +154,15 @@ export function ticketMeetingTitle(task) {
   return full.length <= MEETING_TITLE_MAX ? full : `${full.slice(0, MEETING_TITLE_MAX - 1).trimEnd()}…`
 }
 
+/** "4 items · 55 min" (the minutes the items have), "1 item"; '' with no agenda. */
+export function agendaSummary(meeting) {
+  const items = meeting.agendaItems ?? []
+  if (!items.length) return ''
+  const minutes = items.reduce((sum, item) => sum + (item.durationMinutes ?? 0), 0)
+  const count = `${items.length} ${items.length === 1 ? 'item' : 'items'}`
+  return minutes ? `${count} · ${formatDuration(minutes)}` : count
+}
+
 /** Who is invited: "Everyone on the project" or "3 people". */
 export function invitedLabel(meeting) {
   if (meeting.allMembers) return 'Everyone on the project'
