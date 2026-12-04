@@ -17,6 +17,7 @@ import StateMessage from '@/components/base/StateMessage.vue'
 import CallActions from '@/components/meetings/CallActions.vue'
 import MeetingAgenda from '@/components/meetings/MeetingAgenda.vue'
 import MeetingFormDialog from '@/components/meetings/MeetingFormDialog.vue'
+import MeetingWorkItems from '@/components/meetings/MeetingWorkItems.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { usePermissions } from '@/composables/usePermissions.js'
@@ -26,6 +27,7 @@ import { useAuthStore } from '@/stores/authStore.js'
 import { useConfirmStore } from '@/stores/confirmStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
+import { IS_DEMO } from '@/demo/demoMode.js'
 import { isSafeMeetingLink, meetingProvider } from '@/utils/meetingLink.js'
 import { localTimeZone } from '@/utils/meetingValidation.js'
 import {
@@ -61,6 +63,9 @@ const projectNotFound = computed(
 
 const perms = usePermissions(project)
 const canManage = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEETINGS))
+const canSeeBugs = computed(() => perms.canIn(PROJECT_PERMISSIONS.VIEW_BUGS))
+/** "Related Tasks & Issues" needs the server (not in demo mode, nor offline). */
+const showsWorkItems = computed(() => !IS_DEMO && !auth.isOffline)
 const canEditSettings = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_PROJECT_SETTINGS))
 const callLink = computed(() => (isSafeMeetingLink(project.value?.meetingUrl) ? project.value.meetingUrl : ''))
 
@@ -115,8 +120,18 @@ useLiveEvents((event) => {
 
 // ---------- ?meeting=<id>: highlight it; when it isn't in the next two weeks, show it on its own ----------
 const requestedId = computed(() => (typeof route.query.meeting === 'string' ? route.query.meeting : ''))
-/** The first occurrence of the meeting you opened: its agenda is shown open. */
-const openedKey = computed(() => occurrences.value.find((item) => item.meeting.id === requestedId.value)?.key ?? '')
+/**
+ * The occurrence of the meeting you opened that shows its details (agenda open, related work): the
+ * first that isn't over, else the first.
+ */
+const openedKey = computed(() => {
+  const mine = occurrences.value.filter((item) => item.meeting.id === requestedId.value)
+  return (mine.find((item) => !isPast(item)) ?? mine[0])?.key ?? ''
+})
+/** The opened meeting on its own card, unless it's (now) in the list below. */
+const showsHighlighted = computed(
+  () => Boolean(highlighted.value) && !occurrences.value.some((item) => item.meeting.id === highlighted.value.id),
+)
 const highlighted = ref(null)
 watch(
   () => [requestedId.value, data.status.value],
@@ -264,7 +279,7 @@ async function cancel(meeting) {
       </section>
 
       <section
-        v-if="highlighted"
+        v-if="showsHighlighted"
         class="meeting-card meeting-card--single"
         :class="{ 'is-cancelled': highlighted.cancelledAt }"
         aria-label="The meeting you opened"
@@ -282,6 +297,14 @@ async function cancel(meeting) {
           <p v-if="highlighted.agenda" class="meeting-card__agenda">{{ highlighted.agenda }}</p>
           <MeetingAgenda :meeting="highlighted" open show-empty />
         </div>
+        <MeetingWorkItems
+          v-if="showsWorkItems"
+          class="meeting-card__work"
+          :meeting="highlighted"
+          :project="project"
+          :can-manage="canManage"
+          :can-see-bugs="canSeeBugs"
+        />
       </section>
 
       <StateMessage
@@ -333,7 +356,9 @@ async function cancel(meeting) {
               </div>
               <div class="meeting-card__body">
                 <p class="meeting-card__title">
-                  {{ item.meeting.title }}
+                  <RouterLink :to="{ query: { meeting: item.meeting.id } }" class="meeting-card__link">
+                    {{ item.meeting.title }}
+                  </RouterLink>
                   <BaseBadge v-if="isLive(item, now)" tone="teal" dot>Now</BaseBadge>
                 </p>
                 <p class="meeting-card__meta">
@@ -384,6 +409,14 @@ async function cancel(meeting) {
                   </button>
                 </template>
               </div>
+              <MeetingWorkItems
+                v-if="showsWorkItems && item.key === openedKey"
+                class="meeting-card__work"
+                :meeting="item.meeting"
+                :project="project"
+                :can-manage="canManage"
+                :can-see-bugs="canSeeBugs"
+              />
             </li>
           </ul>
         </section>
@@ -554,6 +587,19 @@ async function cancel(meeting) {
   font-size: var(--text-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.meeting-card__link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.meeting-card__link:hover {
+  text-decoration: underline;
+}
+
+.meeting-card__work {
+  flex-basis: 100%;
 }
 
 .meeting-card__actions {

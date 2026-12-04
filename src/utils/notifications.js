@@ -5,6 +5,7 @@
  *   id, userId (recipient), projectId, actorId, actor (the user, embedded), createdAt (ISO), read
  *   type: mention | discussion | assigned | review_requested | test_failed | deploy | bug_status
  *         | meeting_invite | meeting_reminder ("<target> <message>": "Daily standup starts in 10 minutes")
+ *         | meeting_work (your task linked to a meeting: target is its key, excerpt the meeting's title)
  *   message + target  rendered as "<actor> <message> <target>", e.g. "mentioned you in #general"
  *   excerpt           optional quote (the message text for mentions and discussions)
  *   subject           what the notification opens, or null:

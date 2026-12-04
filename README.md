@@ -798,6 +798,15 @@ announces calls and schedules meetings with reminders. It does not host video.
   only the agenda notifies nobody (it's in the activity feed and updates live). The meeting's free-text
   field is now called "Description" (the API keeps its name, `agenda`). Same rules and messages in
   `src/utils/meetingValidation.js` and backend `MeetingValidator`.
+- **Related Tasks & Issues:** an opened meeting (`/meetings/WEB?meeting=<id>`, or click a meeting's title)
+  lists the tasks, stories and bugs it's about, with their key, status, priority or severity, assignee and due
+  date; each opens its task (the board's drawer) or bug page. **Link Task** and **Link Issue / Bug** pick
+  several existing items of the project (search, status and assignee filters); unlinking asks first and
+  removes only the link, never the task. A task's drawer and a bug's page show its **Related meetings**,
+  each opening the meeting. Whoever may schedule meetings (`meetings.manage`) links and unlinks; only work of
+  the meeting's own project, and only what you can see (bugs need Issues & Bugs, for listing too). A newly
+  linked item's assignee is notified ("Meetings and calls" setting). Online only, and not in demo mode
+  (the demo data has no links).
 - **Notifications:** invites, time changes and cancellations notify the people invited, and a reminder goes
   out 10 minutes before each occurrence (once, however many servers run the job), as a notification and, on
   open pages, a toast with Join. Settings › Notifications has a "Meetings and calls" switch.

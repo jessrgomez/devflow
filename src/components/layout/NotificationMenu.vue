@@ -24,6 +24,7 @@ const TYPE_ICONS = {
   bug_status: 'bug',
   meeting_invite: 'calendar',
   meeting_reminder: 'video',
+  meeting_work: 'link',
 }
 
 const workspace = useWorkspaceStore()
@@ -133,12 +134,19 @@ function openNotification(item) {
                 <span class="notification__target">{{ item.target }}</span>
                 {{ item.message }}
               </span>
+              <!-- Your task linked to a meeting: "Alex Rivera linked WEB-147 to “Daily standup”". -->
+              <span v-else-if="item.type === 'meeting_work'" class="notification__text">
+                <strong>{{ item.actor?.name ?? 'Someone' }}</strong>
+                linked
+                <span class="notification__target">{{ item.target }}</span>
+                to “{{ item.excerpt }}”
+              </span>
               <span v-else class="notification__text">
                 <strong>{{ item.actor?.name ?? 'Someone' }}</strong>
                 {{ item.message }}
                 <span class="notification__target">{{ item.target }}</span>
               </span>
-              <span v-if="item.excerpt" class="notification__excerpt">“{{ item.excerpt }}”</span>
+              <span v-if="item.excerpt && item.type !== 'meeting_work'" class="notification__excerpt">“{{ item.excerpt }}”</span>
               <span class="notification__meta">
                 <span class="task-key">{{ item.projectKey }}</span>
                 · {{ formatRelativeTime(item.createdAt) }}

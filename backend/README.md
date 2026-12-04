@@ -316,6 +316,10 @@ endpoints it maps to.
 | GET    | `/meetings/{meetingId}` | One meeting, with its occurrences in the next 14 days (cancelled ones too) | `meetingService.fetchMeeting` |
 | PATCH  | `/meetings/{meetingId}` | `meetings.manage`: any of the fields above. `agendaItems` replaces the whole agenda (add, edit, remove and reorder by sending the new list; `[]` clears it), in one transaction with the rest. A changed start, zone or repeat can't be in the past. Notifies the people added, and everyone invited when the time changes (changing only the agenda notifies nobody). **409** when cancelled; optional `If-Match: "<version>"`: **409** `version_conflict` with the meeting in `current` | `meetingService.updateMeeting` |
 | POST   | `/meetings/{meetingId}/cancel` | `meetings.manage`: cancels every occurrence, notifies everyone invited, posts in the project group. Cancelling again changes nothing. Optional `If-Match` as for PATCH | `meetingService.cancelMeeting` |
+| GET    | `/meetings/{meetingId}/work-items` | `meetings.view`: the tasks, stories and bugs linked to the meeting, in link order: `{ taskId, projectId, key, title, type, status, bugStatus, priority, severity, assigneeId, dueDate, linkedBy, linkedAt }` (`bugStatus` and `severity` for bugs only). Bugs are left out for people without `bugs.view` | `meetingService.fetchMeetingWorkItems` |
+| POST   | `/meetings/{meetingId}/work-items` | `meetings.manage`: links `{ taskIds }` (1 to 50; at most 100 per meeting) from the meeting's own project, in one transaction; ones already linked are skipped. Returns the list. **404** for a task or bug you can't see (a bug needs `bugs.view`), **400** for one from another project, **409** when the meeting is cancelled. Activity, the `meeting.work_items` live event, and a `meeting_work` notification to each newly linked item's assignee | `meetingService.linkMeetingWorkItems` |
+| DELETE | `/meetings/{meetingId}/work-items/{taskId}` | `meetings.manage`: unlinks it (**204**). Only the link goes: the task, its status, assignee, comments and history are untouched. **404** when it isn't linked (or you can't see it), **409** when the meeting is cancelled | `meetingService.unlinkMeetingWorkItem` |
+| GET    | `/tasks/{taskId}/meetings` | The meetings a task, story or bug is linked to, each with its next start (however far ahead) as its only occurrence (`[]` when it's over or cancelled); upcoming first (soonest first), then the rest (most recent first). **404** when you can't see the item; `[]` without `meetings.view` in its project | `meetingService.fetchTaskMeetings` |
 | POST   | `/projects/{projectId}/calls` | `meetings.start_call` (viewers too, by default): announces a call on the project's call link (DevFlow Bot's "Name started a call." with a Join button in the project group, activity, `call.started` live; no stored notification). **409** without a call link, **429** (`Retry-After`) within 3 minutes of the project's last call | `meetingService.startCall` |
 | GET    | `/projects/{projectId}/calls/latest` | Who last started a call and when `{ id, projectId, startedBy, startedByName, url, startedAt }`, or **204**. DevFlow doesn't know who is in a call | `meetingService.fetchLatestCall` |
 | GET    | `/search?q=&limit=5` | Global search: tasks, bugs, projects, people (active only), test cases and releases. Up to `limit` (1–10) per type, exact IDs first; `truncated` lists types with more. Under 2 characters: no results; over 100: **400** | `searchService.search` |
@@ -438,6 +442,7 @@ Project events go to whoever can see the project and the event's module (`chat.v
 | `deployment.created` | everyone | the deployment |
 | `git.linked` | everyone | the commit or pull request link (added or updated) |
 | `meeting.saved` | everyone | the meeting (scheduled, changed, or cancelled: `cancelledAt` set), with its occurrences in the next 14 days |
+| `meeting.work_items` | everyone | `{ meetingId }`: work was linked to or unlinked from it (pages reload the list with their own access) |
 | `call.started` | everyone | the call `{ id, projectId, startedBy, startedByName, url, startedAt }`: pages offer "Join" |
 | `notification.created` | the recipient | the notification, with its `actor` |
 | `notifications.read` | that user | `{ ids }` |
@@ -500,6 +505,8 @@ src/main/resources/
                                        meeting_reminders; the meetings.* permissions' default rows
   db/migration/V16__meeting_agenda.sql  meeting_agenda_items: a meeting's agenda in order (meeting_id + position,
                                        title, description, duration_minutes 1-480 or NULL; goes with its meeting)
+  db/migration/V17__meeting_work_items.sql  meeting_work_items: tasks, stories and bugs linked to meetings (meeting_id +
+                                       task_id, linked_by, linked_at; goes with its meeting or task)
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links
