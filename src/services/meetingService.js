@@ -9,6 +9,10 @@
  *   cancelMeeting(meetingId, version)        -> POST  /api/meetings/{meetingId}/cancel  (If-Match)
  *   startCall(projectId)                     -> POST  /api/projects/{projectId}/calls
  *   fetchLatestCall(projectId)               -> GET   /api/projects/{projectId}/calls/latest  (null: none yet)
+ *   fetchMeetingWorkItems(meetingId)         -> GET    /api/meetings/{meetingId}/work-items
+ *   linkMeetingWorkItems(meetingId, taskIds) -> POST   /api/meetings/{meetingId}/work-items  (returns the list)
+ *   unlinkMeetingWorkItem(meetingId, taskId) -> DELETE /api/meetings/{meetingId}/work-items/{taskId}
+ *   fetchTaskMeetings(taskId)                -> GET    /api/tasks/{taskId}/meetings
  * The project's call link is a project setting: workspaceStore.updateProject(id, { meetingUrl }).
  * Ranges are { from, to } as Dates or ISO strings: at most 62 days for a project, 14 for upcoming.
  */
@@ -57,4 +61,22 @@ export function startCall(projectId) {
 
 export function fetchLatestCall(projectId) {
   return api.get(`/projects/${encodeURIComponent(projectId)}/calls/latest`)
+}
+
+// ---------- Meeting-to-task linking (utils/meetingWorkItems.js) ----------
+
+export function fetchMeetingWorkItems(meetingId) {
+  return api.get(`/meetings/${encodeURIComponent(meetingId)}/work-items`)
+}
+
+export function linkMeetingWorkItems(meetingId, taskIds) {
+  return api.post(`/meetings/${encodeURIComponent(meetingId)}/work-items`, { body: { taskIds } })
+}
+
+export function unlinkMeetingWorkItem(meetingId, taskId) {
+  return api.delete(`/meetings/${encodeURIComponent(meetingId)}/work-items/${encodeURIComponent(taskId)}`)
+}
+
+export function fetchTaskMeetings(taskId) {
+  return api.get(`/tasks/${encodeURIComponent(taskId)}/meetings`)
 }

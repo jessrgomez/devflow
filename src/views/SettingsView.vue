@@ -106,7 +106,7 @@ const NOTIFICATION_KINDS = [
   {
     key: 'meetings',
     label: 'Meetings and calls',
-    hint: 'You’re invited to a meeting, it changes or is cancelled, and a reminder 10 minutes before it starts.',
+    hint: 'You’re invited to a meeting, it changes or is cancelled, a reminder 10 minutes before it starts, and your task is linked to a meeting.',
   },
 ]
 const preferences = ref(null)

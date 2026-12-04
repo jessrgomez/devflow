@@ -111,7 +111,7 @@ public class NotificationService {
             case "bug_status" -> ProjectPermission.VIEW_BUGS;
             case "test_failed" -> ProjectPermission.VIEW_QA;
             case "deploy" -> ProjectPermission.VIEW_RELEASES;
-            case "meeting_invite", "meeting_reminder" -> ProjectPermission.VIEW_MEETINGS;
+            case "meeting_invite", "meeting_reminder", "meeting_work" -> ProjectPermission.VIEW_MEETINGS;
             default -> ProjectPermission.VIEW;
         };
     }

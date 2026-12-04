@@ -53,6 +53,8 @@ import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { changedBugFields } from '@/utils/bugValidation.js'
 import { formatDateTime } from '@/utils/dates.js'
+import RelatedMeetings from '@/components/meetings/RelatedMeetings.vue'
+import { IS_DEMO } from '@/demo/demoMode.js'
 
 const route = useRoute()
 const workspace = useWorkspaceStore()
@@ -537,6 +539,10 @@ const qaEvidence = computed(() =>
               :error-message="qaRuns.error.value?.message"
               @retry="qaRuns.reload"
             />
+          </BasePanel>
+
+          <BasePanel v-if="onServer && !IS_DEMO && project && auth.canIn(bug.projectId, 'meetings.view')" title="Related meetings">
+            <RelatedMeetings :task-id="bug.id" :project-key="project.key" />
           </BasePanel>
         </aside>
       </div>

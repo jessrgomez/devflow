@@ -17,6 +17,8 @@ import TaskTypeIcon from './TaskTypeIcon.vue'
 import { TASK_STATUSES, getTypeMeta } from '@/constants/taskMeta.js'
 import { formatRelativeTime } from '@/utils/dates.js'
 import { useAuthStore } from '@/stores/authStore.js'
+import RelatedMeetings from '@/components/meetings/RelatedMeetings.vue'
+import { IS_DEMO } from '@/demo/demoMode.js'
 
 // Release & development and the discussion link: only with Releases and Team Chat in this project.
 const auth = useAuthStore()
@@ -209,6 +211,15 @@ const projectBoardLink = computed(() =>
           <AppIcon name="message" :size="14" />
           Open discussion
         </RouterLink>
+      </section>
+
+      <section
+        v-if="serverOnly && !IS_DEMO && project && auth.canIn(task.projectId, 'meetings.view')"
+        class="details__section"
+        aria-labelledby="task-details-meetings"
+      >
+        <h3 id="task-details-meetings" class="details__section-title">Related meetings</h3>
+        <RelatedMeetings :task-id="task.id" :project-key="project.key" />
       </section>
 
       <p v-if="isBug" class="details__note">
