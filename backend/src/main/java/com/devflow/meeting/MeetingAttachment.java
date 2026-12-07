@@ -33,6 +33,13 @@ public class MeetingAttachment {
     @Column(name = "created_at")
     private Instant createdAt;
 
+    /** 'file' (the meeting's Attachments) or 'minutes' (an uploaded minutes document). */
+    private String category;
+
+    /** The meeting date a minutes document records (null for other files). */
+    @Column(name = "occurrence_date")
+    private java.time.LocalDate occurrenceDate;
+
     /** When the people invited were notified about it (null: not yet). */
     @Column(name = "announced_at")
     private Instant announcedAt;
@@ -41,7 +48,8 @@ public class MeetingAttachment {
     }
 
     MeetingAttachment(String id, String meetingId, String name, String contentType, long size, String contentSha256,
-            String uploadedById, Instant createdAt, Instant announcedAt) {
+            String uploadedById, Instant createdAt, Instant announcedAt, String category,
+            java.time.LocalDate occurrenceDate) {
         this.id = id;
         this.meetingId = meetingId;
         this.name = name;
@@ -51,6 +59,8 @@ public class MeetingAttachment {
         this.uploadedById = uploadedById;
         this.createdAt = createdAt;
         this.announcedAt = announcedAt;
+        this.category = category;
+        this.occurrenceDate = occurrenceDate;
     }
 
     public String getId() {
@@ -88,4 +98,19 @@ public class MeetingAttachment {
     public Instant getAnnouncedAt() {
         return announcedAt;
     }
+
+    public String getCategory() {
+        return category;
+    }
+
+    public java.time.LocalDate getOccurrenceDate() {
+        return occurrenceDate;
+    }
+
+    public boolean isMinutes() {
+        return MINUTES.equals(category);
+    }
+
+    static final String FILE = "file";
+    static final String MINUTES = "minutes";
 }

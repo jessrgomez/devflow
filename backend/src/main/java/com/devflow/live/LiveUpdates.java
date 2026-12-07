@@ -116,6 +116,14 @@ public class LiveUpdates {
         toEveryone("meeting.attachments", projectId, java.util.Map.of("meetingId", meetingId));
     }
 
+    /**
+     * A meeting's minutes changed (written, published, revised, archived, an action item's progress, a
+     * document uploaded or removed): open pages reload them with their own access.
+     */
+    public void meetingMinutesChanged(String projectId, String meetingId) {
+        toEveryone("meeting.minutes", projectId, java.util.Map.of("meetingId", meetingId));
+    }
+
     /** Someone started a call on the project's call link: open pages offer "Join". */
     public void callStarted(com.devflow.meeting.CallResponse call) {
         toEveryone("call.started", call.projectId(), call);

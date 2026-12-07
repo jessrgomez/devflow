@@ -10,6 +10,8 @@
  *           bug, a release readiness assessment in your Sprint Review: "<actor> <message> <target>")
  *         | meeting_file (files attached to a meeting you're invited to or organize: "<actor> attached 2 files to
  *           <meeting>", excerpt the file names)
+ *         | meeting_minutes (a meeting's minutes published, revised or uploaded: "<actor> published the minutes
+ *           of <meeting>", excerpt the date; action items assigned to you come as meeting_action)
  *   message + target  rendered as "<actor> <message> <target>", e.g. "mentioned you in #general"
  *   excerpt           optional quote (the message text for mentions and discussions)
  *   subject           what the notification opens, or null:

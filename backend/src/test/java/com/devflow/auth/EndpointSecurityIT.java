@@ -221,6 +221,33 @@ class EndpointSecurityIT extends ApiIntegrationTest {
                     null, Scope.PROJECT_READ),
             e("DELETE", "/api/meeting-attachments/{attachmentId}", "/api/meeting-attachments/ma-test", null,
                     Scope.PROJECT_WRITE),
+            // Minutes of Meeting (mm-test: published minutes of the review prep, with an action item; typedMeetings()).
+            e("GET", "/api/meetings/{meetingId}/minutes", "/api/meetings/mtg-web-review/minutes", null, Scope.PROJECT_READ),
+            e("GET", "/api/meetings/{meetingId}/minutes/{date}", "/api/meetings/mtg-web-review/minutes/2026-11-26", null,
+                    Scope.PROJECT_READ),
+            e("GET", "/api/meetings/{meetingId}/minutes/{date}/template",
+                    "/api/meetings/mtg-web-review/minutes/2026-11-26/template", null, Scope.PROJECT_WRITE),
+            e("POST", "/api/meetings/{meetingId}/minutes/{date}", "/api/meetings/mtg-web-review/minutes/2026-11-19",
+                    "{\"content\": {\"title\": \"Sneaky\"}}", Scope.PROJECT_WRITE),
+            new Endpoint(HttpMethod.POST, "/api/meetings/{meetingId}/minutes/{date}/documents",
+                    "/api/meetings/mtg-web-review/minutes/2026-11-26/documents", null, Scope.PROJECT_WRITE, true),
+            e("PUT", "/api/meeting-minutes/{minutesId}/draft", "/api/meeting-minutes/mm-test/draft",
+                    "{\"content\": {\"title\": \"Sneaky\"}}", Scope.PROJECT_WRITE),
+            e("POST", "/api/meeting-minutes/{minutesId}/publish", "/api/meeting-minutes/mm-test/publish", null,
+                    Scope.PROJECT_WRITE),
+            e("POST", "/api/meeting-minutes/{minutesId}/revise", "/api/meeting-minutes/mm-test/revise", null,
+                    Scope.PROJECT_WRITE),
+            e("DELETE", "/api/meeting-minutes/{minutesId}/draft", "/api/meeting-minutes/mm-test/draft", null,
+                    Scope.PROJECT_WRITE),
+            e("POST", "/api/meeting-minutes/{minutesId}/archive", "/api/meeting-minutes/mm-test/archive", null,
+                    Scope.PROJECT_WRITE),
+            e("GET", "/api/meeting-minutes/{minutesId}/revisions/{revision}", "/api/meeting-minutes/mm-test/revisions/1",
+                    null, Scope.PROJECT_READ),
+            e("PATCH", "/api/meeting-minutes/{minutesId}/action-items/{itemId}",
+                    "/api/meeting-minutes/mm-test/action-items/ai-00000000-0000-0000-0000-000000000001",
+                    "{\"status\": \"done\"}", Scope.PROJECT_WRITE),
+            e("GET", "/api/meeting-minutes/{minutesId}/export", "/api/meeting-minutes/mm-test/export", null,
+                    Scope.PROJECT_READ),
             e("POST", "/api/projects/{projectId}/calls", "/api/projects/p-web/calls", null, Scope.PROJECT_CALL),
             e("GET", "/api/projects/{projectId}/calls/latest", "/api/projects/p-web/calls/latest", null,
                     Scope.PROJECT_READ),
@@ -291,6 +318,18 @@ class EndpointSecurityIT extends ApiIntegrationTest {
                 + " uploaded_by_id, created_at) values ('ma-test', 'mtg-web-review', 'notes.txt', 'text/plain', 5,"
                 + " 'test-hash', 'u-4', utc_timestamp(3))");
         jdbc.update("insert into meeting_attachment_files (attachment_id, content) values ('ma-test', 'notes')");
+        String minutes = "{\"title\": \"Sprint review prep\", \"date\": \"2026-11-26\", \"timeZone\": \"Europe/Berlin\","
+                + " \"meetingType\": \"bug_review\", \"attendeeIds\": [], \"agenda\": [], \"discussion\": [],"
+                + " \"observations\": [], \"decisions\": [], \"actionItems\": [{\"id\": \"ai-00000000-0000-0000-0000-000000000001\","
+                + " \"title\": \"Retest\", \"ownerId\": \"u-3\", \"priority\": \"high\", \"status\": \"open\"}]}";
+        jdbc.update("insert into meeting_minutes (id, meeting_id, occurrence_date, status, revision, draft, created_by,"
+                + " created_at, updated_by, updated_at, published_by, published_at) values ('mm-test', 'mtg-web-review',"
+                + " '2026-11-26', 'published', 1, null, 'u-4', utc_timestamp(3), 'u-4', utc_timestamp(3), 'u-4',"
+                + " utc_timestamp(3))");
+        jdbc.update("insert into meeting_minutes_revisions (minutes_id, revision, content, published_by, published_at)"
+                + " values ('mm-test', 1, ?, 'u-4', utc_timestamp(3))", minutes);
+        jdbc.update("insert into meeting_minutes_action_items (id, minutes_id, position, title, owner_id, status)"
+                + " values ('ai-00000000-0000-0000-0000-000000000001', 'mm-test', 0, 'Retest', 'u-3', 'open')");
     }
 
     private int perform(Endpoint endpoint) throws Exception {

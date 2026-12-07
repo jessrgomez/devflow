@@ -838,6 +838,16 @@ announces calls and schedules meetings with reminders. It does not host video.
   meetings removes. The server checks each file's type from its contents, not its name, and the same file
   can't be attached twice. People invited are notified ("Meetings and calls" setting). Stored in the database
   like bug attachments. Online only, not in demo mode; the Android app can't open files yet.
+- **Minutes of Meeting:** each date a meeting met can have minutes, written in DevFlow or uploaded as a
+  document (PDF, .docx or text; old .doc files must be saved as .docx or PDF). The editor starts from the
+  meeting (title, times, organizer, who attended, its agenda) and records objectives, agenda notes,
+  discussion points, observations, decisions, action items (owner, priority, due date, status, and a
+  linked task: an existing one, or a new one from the board's form; nothing is created otherwise) and
+  the next meeting. Draft → Published → Revised (a published version is never overwritten: revising works
+  on a copy, and every revision stays viewable) → Archived. Export as PDF or Word, with DevFlow branding.
+  Publishing tells the people invited, gives action item owners their items, and DevFlow Bot posts a link
+  in the project group. The organizer and meetings managers publish; participants write drafts; an item's
+  owner can mark its progress. Online only, not in demo mode.
 - **Notifications:** invites, time changes and cancellations notify the people invited, and a reminder goes
   out 10 minutes before each occurrence (once, however many servers run the job), as a notification and, on
   open pages, a toast with Join. Settings › Notifications has a "Meetings and calls" switch.

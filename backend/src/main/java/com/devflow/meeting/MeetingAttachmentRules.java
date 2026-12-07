@@ -45,6 +45,21 @@ final class MeetingAttachmentRules {
     /** Sent as a download (Content-Disposition: attachment), never opened in the browser. */
     static final Set<String> DOWNLOAD_ONLY = DOCUMENT_TYPES.keySet();
 
+    /** What an uploaded minutes document may be: a PDF, a Word document or a text file. */
+    static final Set<String> MINUTES_TYPES = Set.of("pdf", "docx", "txt");
+
+    /** Why this file can't be a minutes document (null if it can), before the general checks. */
+    static String checkMinutes(String name) {
+        String ext = extension(name);
+        if (ext.equals("doc")) {
+            return name + " is an old Word file (.doc), which can’t be checked for macros. Save it as .docx or PDF.";
+        }
+        if (!MINUTES_TYPES.contains(ext)) {
+            return name + " can’t be uploaded as minutes. Use a PDF, a Word document (.docx) or a text file.";
+        }
+        return null;
+    }
+
     /** Shown in DevFlow: images in its viewer, PDFs in the browser's own. */
     static final Set<String> IMAGE_PREVIEW = Set.of("png", "jpg", "jpeg", "gif", "webp");
     static final String PDF = "pdf";

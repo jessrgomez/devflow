@@ -4,7 +4,7 @@
  * user fixes errors. `submit` is an async function from the parent that
  * receives { projectId, ...fields }, saves, and throws on failure.
  */
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, useId, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
 import { useDiscardConfirm } from '@/composables/useDiscardConfirm.js'
@@ -41,16 +41,24 @@ const props = defineProps({
 
 const emit = defineEmits(['close'])
 
+// Ids unique to this form: it can be on a page twice (a meeting's related work, and its minutes).
+const uid = useId()
+const ids = Object.fromEntries(
+  ['form', 'project', 'title', 'type', 'priority', 'status', 'assignee', 'due-date', 'story-points', 'description'].map(
+    (name) => [name, `task-${name}-${uid}`],
+  ),
+)
+
 // Used to focus the first field with an error after a failed submit.
 const FIELD_ELEMENT_IDS = {
-  projectId: 'task-project',
-  title: 'task-title',
-  type: 'task-type',
-  priority: 'task-priority',
-  status: 'task-status',
-  assigneeId: 'task-assignee',
-  dueDate: 'task-due-date',
-  description: 'task-description',
+  projectId: ids.project,
+  title: ids.title,
+  type: ids.type,
+  priority: ids.priority,
+  status: ids.status,
+  assigneeId: ids.assignee,
+  dueDate: ids['due-date'],
+  description: ids.description,
 }
 
 const isEdit = computed(() => Boolean(props.task))
@@ -262,7 +270,7 @@ async function cancel() {
     :before-close="confirmClose"
     @close="emit('close')"
   >
-    <form id="task-form" novalidate @submit.prevent="handleSubmit">
+    <form :id="ids.form" novalidate @submit.prevent="handleSubmit">
       <p class="form-required-note">Fields marked <span aria-hidden="true">*</span> are required.</p>
 
       <div v-if="offline" class="form-alert form-alert--info" role="status">
@@ -279,7 +287,7 @@ async function cancel() {
         <div class="form-grid form-grid--2">
           <FormField
             v-if="!lockedProjectId"
-            id="task-project"
+            :id="ids.project"
             label="Project"
             :hint="isEdit ? 'Moving tasks between projects isn’t supported yet.' : ''"
             :error="errors.projectId"
@@ -288,7 +296,7 @@ async function cancel() {
           >
             <template #default="{ describedBy, invalid }">
               <select
-                id="task-project"
+                :id="ids.project"
                 v-model="form.projectId"
                 class="form-control"
                 :disabled="isEdit"
@@ -305,7 +313,7 @@ async function cancel() {
           </FormField>
 
           <FormField
-            id="task-title"
+            :id="ids.title"
             label="Title"
             :hint="`${form.title.trim().length} / ${TASK_TITLE_MAX} characters`"
             :error="errors.title"
@@ -314,7 +322,7 @@ async function cancel() {
           >
             <template #default="{ describedBy, invalid }">
               <input
-                id="task-title"
+                :id="ids.title"
                 v-model="form.title"
                 class="form-control"
                 type="text"
@@ -329,7 +337,7 @@ async function cancel() {
           </FormField>
 
           <FormField
-            id="task-type"
+            :id="ids.type"
             label="Type"
             :hint="isEdit ? (isSavedBug ? 'A bug stays a bug.' : 'Report bugs in Issues & Bugs.') : ''"
             :error="errors.type"
@@ -337,7 +345,7 @@ async function cancel() {
           >
             <template #default="{ describedBy, invalid }">
               <select
-                id="task-type"
+                :id="ids.type"
                 v-model="form.type"
                 class="form-control"
                 :disabled="isEdit"
@@ -356,10 +364,10 @@ async function cancel() {
             </template>
           </FormField>
 
-          <FormField id="task-priority" label="Priority" :error="errors.priority" required>
+          <FormField :id="ids.priority" label="Priority" :error="errors.priority" required>
             <template #default="{ describedBy, invalid }">
               <select
-                id="task-priority"
+                :id="ids.priority"
                 v-model="form.priority"
                 class="form-control"
                 :aria-describedby="describedBy"
@@ -373,7 +381,7 @@ async function cancel() {
           </FormField>
 
           <FormField
-            id="task-status"
+            :id="ids.status"
             label="Status"
             :hint="statusLocked ? 'Bugs move through the bug workflow in Issues & Bugs.' : ''"
             :error="errors.status"
@@ -381,7 +389,7 @@ async function cancel() {
           >
             <template #default="{ describedBy, invalid }">
               <select
-                id="task-status"
+                :id="ids.status"
                 v-model="form.status"
                 class="form-control"
                 :disabled="statusLocked"
@@ -401,14 +409,14 @@ async function cancel() {
           </FormField>
 
           <FormField
-            id="task-assignee"
+            :id="ids.assignee"
             label="Assignee"
             :hint="assigneeHint"
             :error="errors.assigneeId"
           >
             <template #default="{ describedBy, invalid }">
               <select
-                id="task-assignee"
+                :id="ids.assignee"
                 v-model="form.assigneeId"
                 class="form-control"
                 :disabled="!form.projectId || assigneeLocked"
@@ -423,10 +431,10 @@ async function cancel() {
             </template>
           </FormField>
 
-          <FormField id="task-due-date" label="Due date" :error="errors.dueDate">
+          <FormField :id="ids['due-date']" label="Due date" :error="errors.dueDate">
             <template #default="{ describedBy, invalid }">
               <input
-                id="task-due-date"
+                :id="ids['due-date']"
                 v-model="form.dueDate"
                 class="form-control"
                 type="date"
@@ -437,10 +445,10 @@ async function cancel() {
             </template>
           </FormField>
 
-          <FormField id="task-story-points" label="Story points">
+          <FormField :id="ids['story-points']" label="Story points">
             <template #default="{ describedBy }">
               <select
-                id="task-story-points"
+                :id="ids['story-points']"
                 v-model="form.storyPoints"
                 class="form-control"
                 :aria-describedby="describedBy"
@@ -454,7 +462,7 @@ async function cancel() {
           </FormField>
 
           <FormField
-            id="task-description"
+            :id="ids.description"
             label="Description"
             :hint="`${form.description.length} / ${TASK_DESCRIPTION_MAX} characters`"
             :error="errors.description"
@@ -462,7 +470,7 @@ async function cancel() {
           >
             <template #default="{ describedBy, invalid }">
               <textarea
-                id="task-description"
+                :id="ids.description"
                 v-model="form.description"
                 class="form-control"
                 rows="5"
@@ -478,7 +486,7 @@ async function cancel() {
 
     <template #footer>
       <button type="button" class="btn btn--secondary" :disabled="saving" @click="cancel">Cancel</button>
-      <button type="submit" form="task-form" class="btn btn--primary" :disabled="saving">
+      <button type="submit" :form="ids.form" class="btn btn--primary" :disabled="saving">
         {{ saving ? 'Saving…' : offline ? 'Save on this phone' : isEdit ? 'Save changes' : 'Create task' }}
       </button>
     </template>
