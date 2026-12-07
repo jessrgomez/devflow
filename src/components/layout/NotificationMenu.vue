@@ -26,6 +26,7 @@ const TYPE_ICONS = {
   meeting_reminder: 'video',
   meeting_work: 'link',
   meeting_action: 'check-circle',
+  meeting_file: 'paperclip',
 }
 
 const workspace = useWorkspaceStore()

@@ -8,6 +8,8 @@
  *         | meeting_work (your task linked to a meeting: target is its key, excerpt the meeting's title)
  *         | meeting_action (a standup blocker you're responsible for, an approved bug review decision on your
  *           bug, a release readiness assessment in your Sprint Review: "<actor> <message> <target>")
+ *         | meeting_file (files attached to a meeting you're invited to or organize: "<actor> attached 2 files to
+ *           <meeting>", excerpt the file names)
  *   message + target  rendered as "<actor> <message> <target>", e.g. "mentioned you in #general"
  *   excerpt           optional quote (the message text for mentions and discussions)
  *   subject           what the notification opens, or null:

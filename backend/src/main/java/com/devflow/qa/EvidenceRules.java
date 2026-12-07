@@ -101,7 +101,7 @@ public final class EvidenceRules {
     }
 
     /** 812 B, 4.2 KB, 12 MB */
-    static String formatFileSize(long bytes) {
+    public static String formatFileSize(long bytes) {
         if (bytes < 1024) {
             return bytes + " B";
         }

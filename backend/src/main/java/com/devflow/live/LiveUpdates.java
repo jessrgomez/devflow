@@ -108,6 +108,14 @@ public class LiveUpdates {
         toEveryone("meeting.workflow", projectId, java.util.Map.of("meetingId", meetingId, "part", part));
     }
 
+    /**
+     * Files were attached to a meeting or removed from it: open pages reload its list with their own
+     * access, so only the meeting's id goes out.
+     */
+    public void meetingAttachmentsChanged(String projectId, String meetingId) {
+        toEveryone("meeting.attachments", projectId, java.util.Map.of("meetingId", meetingId));
+    }
+
     /** Someone started a call on the project's call link: open pages offer "Join". */
     public void callStarted(com.devflow.meeting.CallResponse call) {
         toEveryone("call.started", call.projectId(), call);

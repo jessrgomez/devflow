@@ -10,7 +10,7 @@
  *
  * Views (?view=, online and outside demo mode): all meetings, mine (the ones I'm invited to), or one
  * kind: Daily Standups, Bug Reviews, Sprint Reviews. The opened meeting shows its kind's own section
- * (MeetingWorkflow) above its related tasks and issues.
+ * (MeetingWorkflow) above its related tasks and issues, then its attached files (MeetingAttachments).
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -20,6 +20,7 @@ import PageHeader from '@/components/base/PageHeader.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import CallActions from '@/components/meetings/CallActions.vue'
 import MeetingAgenda from '@/components/meetings/MeetingAgenda.vue'
+import MeetingAttachments from '@/components/meetings/MeetingAttachments.vue'
 import MeetingFormDialog from '@/components/meetings/MeetingFormDialog.vue'
 import MeetingWorkItems from '@/components/meetings/MeetingWorkItems.vue'
 import MeetingWorkflow from '@/components/meetings/workflows/MeetingWorkflow.vue'
@@ -72,7 +73,7 @@ const perms = usePermissions(project)
 const canManage = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEETINGS))
 const canSeeBugs = computed(() => perms.canIn(PROJECT_PERMISSIONS.VIEW_BUGS))
 const canCreateTasks = computed(() => perms.canIn(PROJECT_PERMISSIONS.CREATE_TASKS))
-/** "Related Tasks & Issues" needs the server (not in demo mode, nor offline). */
+/** "Related Tasks & Issues", the workflows and "Attachments" need the server (not in demo mode, nor offline). */
 const showsWorkItems = computed(() => !IS_DEMO && !auth.isOffline)
 const canEditSettings = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_PROJECT_SETTINGS))
 const callLink = computed(() => (isSafeMeetingLink(project.value?.meetingUrl) ? project.value.meetingUrl : ''))
@@ -365,6 +366,13 @@ async function cancel(meeting) {
           :can-see-bugs="canSeeBugs"
           :can-create-tasks="canCreateTasks"
         />
+        <MeetingAttachments
+          v-if="showsWorkItems"
+          :key="`files-${highlighted.id}`"
+          class="meeting-card__work"
+          :meeting="highlighted"
+          :project="project"
+        />
       </section>
 
       <StateMessage
@@ -490,6 +498,13 @@ async function cancel(meeting) {
                 :can-manage="canManage"
                 :can-see-bugs="canSeeBugs"
                 :can-create-tasks="canCreateTasks"
+              />
+              <MeetingAttachments
+                v-if="showsWorkItems && item.key === openedKey"
+                :key="`files-${item.meeting.id}`"
+                class="meeting-card__work"
+                :meeting="item.meeting"
+                :project="project"
               />
             </li>
           </ul>

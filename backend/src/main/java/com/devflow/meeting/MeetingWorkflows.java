@@ -63,8 +63,8 @@ class MeetingWorkflows {
     }
 
     /**
-     * The meeting of this type, for reading: 404 when it doesn't exist or isn't of this type, 403 when
-     * the user doesn't see its project's Meetings.
+     * The meeting of this type (any kind when type is null: attachments), for reading: 404 when it
+     * doesn't exist or isn't of this type, 403 when the user doesn't see its project's Meetings.
      */
     Context read(String meetingId, String type) {
         Meeting meeting = meetings.findById(meetingId)
@@ -75,7 +75,7 @@ class MeetingWorkflows {
     }
 
     /**
-     * The meeting of this type, for a change: its row is locked first (so changes to its section run
+     * The meeting of this type (any kind when type is null), for a change: its row is locked first (so changes to its section run
      * one after the other, and cancelling it waits for them), and it mustn't be cancelled. Its kind and
      * cancellation are taken from the locked row itself: a locking read sees the latest committed row,
      * where a plain read may see the transaction's earlier snapshot (REPEATABLE READ). Every check of
@@ -88,7 +88,7 @@ class MeetingWorkflows {
         if (locked.isEmpty()) {
             throw new NotFoundException("This meeting no longer exists.");
         }
-        if (!type.equals(locked.get(0).get("meeting_type"))) {
+        if (type != null && !type.equals(locked.get(0).get("meeting_type"))) {
             throw new NotFoundException("“" + context.meeting().getTitle() + "” isn’t a " + MeetingTypes.LABELS.get(type)
                     + ".");
         }
@@ -99,7 +99,7 @@ class MeetingWorkflows {
     }
 
     private static void requireType(Meeting meeting, String type) {
-        if (!meeting.isOfType(type)) {
+        if (type != null && !meeting.isOfType(type)) {
             throw new NotFoundException("“" + meeting.getTitle() + "” isn’t a " + MeetingTypes.LABELS.get(type) + ".");
         }
     }
