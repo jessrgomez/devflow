@@ -25,6 +25,7 @@ const TYPE_ICONS = {
   meeting_invite: 'calendar',
   meeting_reminder: 'video',
   meeting_work: 'link',
+  meeting_action: 'check-circle',
 }
 
 const workspace = useWorkspaceStore()

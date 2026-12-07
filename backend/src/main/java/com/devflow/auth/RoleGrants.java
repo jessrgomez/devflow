@@ -13,6 +13,7 @@ import static com.devflow.auth.ProjectPermission.MANAGE_MEETINGS;
 import static com.devflow.auth.ProjectPermission.MANAGE_MEMBERS;
 import static com.devflow.auth.ProjectPermission.MANAGE_PROJECT_SETTINGS;
 import static com.devflow.auth.ProjectPermission.MANAGE_RELEASES;
+import static com.devflow.auth.ProjectPermission.PARTICIPATE_MEETINGS;
 import static com.devflow.auth.ProjectPermission.REOPEN_BUGS;
 import static com.devflow.auth.ProjectPermission.REVIEW_TASKS;
 import static com.devflow.auth.ProjectPermission.RUN_QA;
@@ -52,7 +53,7 @@ import java.util.Set;
  * workspace role has projects.work_in_own or projects.work_in_any); elsewhere (a viewer, by default)
  * they keep the view keys only. Restrictions on a membership then take permissions away.
  *
- * {@link #defaults()} is the matrix DevFlow shipped with (the V11 and V15 migrations store the same
+ * {@link #defaults()} is the matrix DevFlow shipped with (the V11, V15 and V18 migrations store the same
  * rows, checked by PermissionMatrixIT); behaviour is unchanged until an admin edits it.
  *
  * Guardrails ({@link #lockedViolations()}): the admin role always keeps the permissions to manage
@@ -134,7 +135,7 @@ public record RoleGrants(Map<Role, Set<Permission>> workspace, Map<Role, Set<Pro
     /** Every role, viewers too (V15): starting a call on the project's call link. */
     private static final Set<ProjectPermission> CALLS = EnumSet.of(START_CALLS);
     private static final Set<ProjectPermission> WORK = EnumSet.of(CREATE_TASKS, UPDATE_TASKS, CREATE_BUGS, UPDATE_BUGS,
-            REOPEN_BUGS, CHAT, MANAGE_CHANNELS, MANAGE_MEETINGS);
+            REOPEN_BUGS, CHAT, MANAGE_CHANNELS, MANAGE_MEETINGS, PARTICIPATE_MEETINGS);
     /** Admins (every project) and managers (theirs): the leads' permissions, approvals excepted. */
     private static final Set<ProjectPermission> RUN_PROJECT = EnumSet.of(ASSIGN_TASKS, ASSIGN_BUGS, TRIAGE_BUGS,
             CLOSE_BUGS, CREATE_TESTS, RUN_QA, MANAGE_RELEASES, DEPLOY, UPDATE_PROJECT, MANAGE_PROJECT_SETTINGS,

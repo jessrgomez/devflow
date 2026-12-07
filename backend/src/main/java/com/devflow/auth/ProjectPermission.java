@@ -95,7 +95,12 @@ public enum ProjectPermission {
     /** Start a call on the project's call link (announced in the project group). Viewers can, by default. */
     START_CALLS("meetings.start_call", "Start calls"),
     /** Schedule meetings, and edit or cancel the project's meetings. */
-    MANAGE_MEETINGS("meetings.manage", "Schedule meetings");
+    MANAGE_MEETINGS("meetings.manage", "Schedule meetings"),
+    /**
+     * Take part in meetings: your own Daily Standup update and blockers, and proposing Bug Review
+     * decisions (only in meetings you're invited to). Everyone who works in the project, by default.
+     */
+    PARTICIPATE_MEETINGS("meetings.participate", "Take part in meetings");
 
     private final String value;
     private final String label;
@@ -125,7 +130,7 @@ public enum ProjectPermission {
             case CREATE_TESTS, RUN_QA -> VIEW_QA;
             case CHAT, MANAGE_CHANNELS -> VIEW_CHAT;
             case MANAGE_RELEASES, DEPLOY -> VIEW_RELEASES;
-            case START_CALLS, MANAGE_MEETINGS -> VIEW_MEETINGS;
+            case START_CALLS, MANAGE_MEETINGS, PARTICIPATE_MEETINGS -> VIEW_MEETINGS;
             default -> null;
         };
     }

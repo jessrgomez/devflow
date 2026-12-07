@@ -6,6 +6,9 @@
  * listed only for people who see Issues & Bugs (the API leaves them out otherwise). Updates live:
  * "meeting.work_items" for this meeting, and "task.saved" / "bug.saved" for a listed item (its status
  * or assignee changed). Not shown in demo mode or offline (the parent decides).
+ *
+ * Action items: "Create task" (whoever may also create tasks) opens the board's own new-task form; the
+ * task is created as on the board (same rules) and then linked to the meeting.
  */
 import { computed, nextTick, reactive, ref } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
@@ -13,6 +16,7 @@ import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import LinkWorkDialog from '@/components/meetings/LinkWorkDialog.vue'
+import TaskFormDialog from '@/components/tasks/TaskFormDialog.vue'
 import TaskDueDate from '@/components/tasks/TaskDueDate.vue'
 import TaskKeyLink from '@/components/tasks/TaskKeyLink.vue'
 import TaskPriority from '@/components/tasks/TaskPriority.vue'
@@ -21,7 +25,9 @@ import TaskTypeIcon from '@/components/tasks/TaskTypeIcon.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { getBugStatusMeta, getSeverityMeta } from '@/constants/bugMeta.js'
-import { fetchMeetingWorkItems, unlinkMeetingWorkItem } from '@/services/meetingService.js'
+import { fetchMeetingWorkItems, linkMeetingWorkItems, unlinkMeetingWorkItem } from '@/services/meetingService.js'
+import { createTask } from '@/services/taskService.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { useConfirmStore } from '@/stores/confirmStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
@@ -34,6 +40,8 @@ const props = defineProps({
   canManage: { type: Boolean, default: false },
   /** bugs.view: the "Link Issue / Bug" picker. */
   canSeeBugs: { type: Boolean, default: false },
+  /** tasks.create: "Create task" (an action item, linked once created). */
+  canCreateTasks: { type: Boolean, default: false },
 })
 
 const workspace = useWorkspaceStore()
@@ -95,6 +103,21 @@ async function unlink(item) {
   document.getElementById(headingId.value)?.focus()
 }
 
+// ---------- Action items: a new task, created as on the board, then linked ----------
+const auth = useAuthStore()
+const taskForm = ref(false)
+async function createActionItem({ projectId, ...fields }) {
+  const created = await createTask(projectId, fields)
+  try {
+    await linkMeetingWorkItems(props.meeting.id, [created.id])
+    toast.success(`Created ${created.key} and linked it to “${props.meeting.title}”.`)
+  } catch (err) {
+    toast.error(`Created ${created.key}, but couldn’t link it: ${err.message}`)
+  }
+  data.refresh()
+  return created
+}
+
 const person = (id) => (id ? workspace.usersById[id] ?? null : null)
 const members = computed(() => workspace.membersOf(props.project))
 </script>
@@ -111,6 +134,10 @@ const members = computed(() => workspace.membersOf(props.project))
         <button v-if="canSeeBugs" type="button" class="btn btn--secondary btn--sm" @click="openPicker('bugs')">
           <AppIcon name="plus" :size="14" />
           Link Issue / Bug
+        </button>
+        <button v-if="canCreateTasks" type="button" class="btn btn--ghost btn--sm" @click="taskForm = true">
+          <AppIcon name="plus" :size="14" />
+          Create task
         </button>
       </div>
     </div>
@@ -187,6 +214,16 @@ const members = computed(() => workspace.membersOf(props.project))
       :users-by-id="workspace.usersById"
       @linked="onLinked"
       @close="dialog.open = false"
+    />
+    <TaskFormDialog
+      v-if="editable && canCreateTasks"
+      :open="taskForm"
+      :projects="[project]"
+      :locked-project-id="project.id"
+      :default-assignee-id="auth.user?.id ?? null"
+      :users-by-id="workspace.usersById"
+      :submit="createActionItem"
+      @close="taskForm = false"
     />
   </section>
 </template>

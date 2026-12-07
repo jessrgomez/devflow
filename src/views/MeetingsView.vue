@@ -7,6 +7,10 @@
  * Teams, Zoom or Jitsi; DevFlow announces calls but can't see who is in one). Below: the next two
  * weeks of meetings, by day, in your own time zone. Whoever may schedule meetings (meetings.manage)
  * schedules, edits and cancels them. Everything updates live; the Android app needs the server here.
+ *
+ * Views (?view=, online and outside demo mode): all meetings, mine (the ones I'm invited to), or one
+ * kind: Daily Standups, Bug Reviews, Sprint Reviews. The opened meeting shows its kind's own section
+ * (MeetingWorkflow) above its related tasks and issues.
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -18,9 +22,11 @@ import CallActions from '@/components/meetings/CallActions.vue'
 import MeetingAgenda from '@/components/meetings/MeetingAgenda.vue'
 import MeetingFormDialog from '@/components/meetings/MeetingFormDialog.vue'
 import MeetingWorkItems from '@/components/meetings/MeetingWorkItems.vue'
+import MeetingWorkflow from '@/components/meetings/workflows/MeetingWorkflow.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { usePermissions } from '@/composables/usePermissions.js'
+import { MEETING_VIEWS, getMeetingTypeMeta } from '@/constants/meetingTypes.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { cancelMeeting, createMeeting, fetchMeeting, fetchProjectMeetings, updateMeeting } from '@/services/meetingService.js'
 import { useAuthStore } from '@/stores/authStore.js'
@@ -30,6 +36,7 @@ import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { IS_DEMO } from '@/demo/demoMode.js'
 import { isSafeMeetingLink, meetingProvider } from '@/utils/meetingLink.js'
 import { localTimeZone } from '@/utils/meetingValidation.js'
+import { filterMeetings, meetingTypeOf } from '@/utils/meetingWorkflows.js'
 import {
   flattenOccurrences,
   formatDuration,
@@ -64,6 +71,7 @@ const projectNotFound = computed(
 const perms = usePermissions(project)
 const canManage = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEETINGS))
 const canSeeBugs = computed(() => perms.canIn(PROJECT_PERMISSIONS.VIEW_BUGS))
+const canCreateTasks = computed(() => perms.canIn(PROJECT_PERMISSIONS.CREATE_TASKS))
 /** "Related Tasks & Issues" needs the server (not in demo mode, nor offline). */
 const showsWorkItems = computed(() => !IS_DEMO && !auth.isOffline)
 const canEditSettings = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_PROJECT_SETTINGS))
@@ -100,7 +108,35 @@ const data = useAsyncData(
   (projectId) => fetchProjectMeetings(projectId, range()),
 )
 const meetings = computed(() => data.data.value ?? [])
-const occurrences = computed(() => flattenOccurrences(meetings.value))
+
+// ---------- Views (?view=): all, mine, or one kind ----------
+const showsViews = computed(() => !IS_DEMO)
+const view = computed(() => {
+  const asked = typeof route.query.view === 'string' ? route.query.view : 'all'
+  return showsViews.value && MEETING_VIEWS.some((option) => option.key === asked) ? asked : 'all'
+})
+const viewLink = (key) => {
+  const query = { ...route.query }
+  delete query.meeting
+  if (key === 'all') delete query.view
+  else query.view = key
+  return { query }
+}
+/** The meetings of the view; the one you opened (?meeting=) stays listed whatever the view. */
+const shownMeetings = computed(() => {
+  const list = filterMeetings(meetings.value, view.value, {
+    userId: auth.user?.id ?? null,
+    memberIds: project.value?.memberIds ?? [],
+  })
+  const opened = meetings.value.find((meeting) => meeting.id === requestedId.value)
+  return opened && !list.includes(opened) ? [...list, opened] : list
+})
+const emptyTitle = computed(() => {
+  if (view.value === 'mine') return 'None of your meetings in the next two weeks'
+  if (view.value !== 'all') return `No ${getMeetingTypeMeta(view.value).plural} in the next two weeks`
+  return 'No meetings in the next two weeks'
+})
+const occurrences = computed(() => flattenOccurrences(shownMeetings.value))
 const days = computed(() => groupByDay(occurrences.value))
 const isLoading = computed(
   () => isWorkspaceLoading.value || data.status.value === 'idle' || data.status.value === 'loading',
@@ -278,6 +314,19 @@ async function cancel(meeting) {
         <CallActions :project="project" />
       </section>
 
+      <nav v-if="showsViews" class="meeting-views" aria-label="Meeting views">
+        <RouterLink
+          v-for="option in MEETING_VIEWS"
+          :key="option.key"
+          :to="viewLink(option.key)"
+          class="meeting-views__link"
+          :class="{ 'is-active': view === option.key }"
+          :aria-current="view === option.key ? 'page' : undefined"
+        >
+          {{ option.label }}
+        </RouterLink>
+      </nav>
+
       <section
         v-if="showsHighlighted"
         class="meeting-card meeting-card--single"
@@ -287,6 +336,9 @@ async function cancel(meeting) {
         <div class="meeting-card__body">
           <p class="meeting-card__title">
             {{ highlighted.title }}
+            <BaseBadge v-if="meetingTypeOf(highlighted) !== 'general'" :tone="getMeetingTypeMeta(meetingTypeOf(highlighted)).tone">
+              {{ getMeetingTypeMeta(meetingTypeOf(highlighted)).label }}
+            </BaseBadge>
             <BaseBadge v-if="highlighted.cancelledAt" tone="red">Cancelled</BaseBadge>
           </p>
           <p class="meeting-card__meta">
@@ -297,6 +349,13 @@ async function cancel(meeting) {
           <p v-if="highlighted.agenda" class="meeting-card__agenda">{{ highlighted.agenda }}</p>
           <MeetingAgenda :meeting="highlighted" open show-empty />
         </div>
+        <MeetingWorkflow
+          v-if="showsWorkItems"
+          :key="highlighted.id"
+          class="meeting-card__work"
+          :meeting="highlighted"
+          :project="project"
+        />
         <MeetingWorkItems
           v-if="showsWorkItems"
           class="meeting-card__work"
@@ -304,6 +363,7 @@ async function cancel(meeting) {
           :project="project"
           :can-manage="canManage"
           :can-see-bugs="canSeeBugs"
+          :can-create-tasks="canCreateTasks"
         />
       </section>
 
@@ -323,7 +383,7 @@ async function cancel(meeting) {
       <StateMessage
         v-else-if="days.length === 0"
         icon="calendar"
-        title="No meetings in the next two weeks"
+        :title="emptyTitle"
         :description="
           canManage
             ? 'Schedule a standup, a planning session or a review. Everyone invited gets a reminder 10 minutes before.'
@@ -356,9 +416,15 @@ async function cancel(meeting) {
               </div>
               <div class="meeting-card__body">
                 <p class="meeting-card__title">
-                  <RouterLink :to="{ query: { meeting: item.meeting.id } }" class="meeting-card__link">
+                  <RouterLink :to="{ query: { ...route.query, meeting: item.meeting.id } }" class="meeting-card__link">
                     {{ item.meeting.title }}
                   </RouterLink>
+                  <BaseBadge
+                    v-if="meetingTypeOf(item.meeting) !== 'general'"
+                    :tone="getMeetingTypeMeta(meetingTypeOf(item.meeting)).tone"
+                  >
+                    {{ getMeetingTypeMeta(meetingTypeOf(item.meeting)).label }}
+                  </BaseBadge>
                   <BaseBadge v-if="isLive(item, now)" tone="teal" dot>Now</BaseBadge>
                 </p>
                 <p class="meeting-card__meta">
@@ -409,6 +475,13 @@ async function cancel(meeting) {
                   </button>
                 </template>
               </div>
+              <MeetingWorkflow
+                v-if="showsWorkItems && item.key === openedKey"
+                :key="item.meeting.id"
+                class="meeting-card__work"
+                :meeting="item.meeting"
+                :project="project"
+              />
               <MeetingWorkItems
                 v-if="showsWorkItems && item.key === openedKey"
                 class="meeting-card__work"
@@ -416,6 +489,7 @@ async function cancel(meeting) {
                 :project="project"
                 :can-manage="canManage"
                 :can-see-bugs="canSeeBugs"
+                :can-create-tasks="canCreateTasks"
               />
             </li>
           </ul>
@@ -600,6 +674,38 @@ async function cancel(meeting) {
 
 .meeting-card__work {
   flex-basis: 100%;
+}
+
+.meeting-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+}
+
+.meeting-views__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+
+.meeting-views__link:hover {
+  background: var(--color-bg-hover);
+}
+
+.meeting-views__link.is-active {
+  background: var(--color-bg-subtle);
+  color: var(--color-text);
+  box-shadow: inset 0 -2px 0 var(--tone-blue-fg);
 }
 
 .meeting-card__actions {

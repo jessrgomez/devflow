@@ -56,6 +56,7 @@ export const PROJECT_PERMISSIONS = {
   VIEW_MEETINGS: 'meetings.view',
   START_CALLS: 'meetings.start_call',
   MANAGE_MEETINGS: 'meetings.manage',
+  PARTICIPATE_MEETINGS: 'meetings.participate',
 }
 
 /**
@@ -78,6 +79,7 @@ export const REQUIRED_VIEW = {
   'releases.deploy': 'releases.view',
   'meetings.start_call': 'meetings.view',
   'meetings.manage': 'meetings.view',
+  'meetings.participate': 'meetings.view',
 }
 
 /** Seeing something: the project, or one of its modules. */
@@ -155,6 +157,7 @@ export const RESTRICTABLE_PERMISSIONS = [
       { key: 'meetings.view', label: 'See Meetings' },
       { key: 'meetings.start_call', label: 'Start calls' },
       { key: 'meetings.manage', label: 'Schedule meetings' },
+      { key: 'meetings.participate', label: 'Take part in meetings' },
     ],
   },
 ]

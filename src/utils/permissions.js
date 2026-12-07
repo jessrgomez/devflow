@@ -110,7 +110,7 @@ export function canBeGivenWork(user) {
 }
 
 const WORK = ['tasks.create', 'tasks.update', 'bugs.create', 'bugs.update', 'bugs.reopen', 'chat.send', 'chat.manage_channels',
-  'meetings.manage']
+  'meetings.manage', 'meetings.participate']
 /** Every role, viewers too (V15): starting a call on the project's call link. */
 const CALLS = ['meetings.start_call']
 const RUN_PROJECT = ['tasks.assign', 'bugs.assign', 'bugs.triage', 'bugs.close', 'qa.create', 'qa.execute', 'releases.manage',
@@ -119,7 +119,7 @@ const LEAD = ['tasks.assign', 'bugs.assign', 'bugs.triage', 'bugs.close']
 const TESTER = ['bugs.verify', 'qa.verify', 'qa.create', 'qa.execute']
 
 /**
- * The role permission matrix DevFlow ships with (backend: RoleGrants.defaults(), the V11 and V15 rows), in
+ * The role permission matrix DevFlow ships with (backend: RoleGrants.defaults(), the V11, V15 and V18 rows), in
  * the shape GET /api/admin/permissions sends. Used until the configured one has loaded.
  */
 export const DEFAULT_GRANTS = {

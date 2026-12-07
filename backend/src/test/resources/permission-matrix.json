@@ -67,7 +67,8 @@
         "releases.view",
         "meetings.view",
         "meetings.start_call",
-        "meetings.manage"
+        "meetings.manage",
+        "meetings.participate"
       ]
     },
     {
@@ -90,7 +91,8 @@
         "releases.view",
         "meetings.view",
         "meetings.start_call",
-        "meetings.manage"
+        "meetings.manage",
+        "meetings.participate"
       ]
     },
     {
@@ -113,7 +115,8 @@
         "releases.view",
         "meetings.view",
         "meetings.start_call",
-        "meetings.manage"
+        "meetings.manage",
+        "meetings.participate"
       ]
     },
     {
@@ -136,7 +139,8 @@
         "releases.view",
         "meetings.view",
         "meetings.start_call",
-        "meetings.manage"
+        "meetings.manage",
+        "meetings.participate"
       ]
     },
     {
@@ -163,7 +167,8 @@
         "releases.view",
         "meetings.view",
         "meetings.start_call",
-        "meetings.manage"
+        "meetings.manage",
+        "meetings.participate"
       ]
     },
     {
@@ -193,7 +198,8 @@
         "releases.view",
         "meetings.view",
         "meetings.start_call",
-        "meetings.manage"
+        "meetings.manage",
+        "meetings.participate"
       ]
     },
     {
@@ -226,7 +232,8 @@
         "releases.view",
         "meetings.view",
         "meetings.start_call",
-        "meetings.manage"
+        "meetings.manage",
+        "meetings.participate"
       ]
     },
     {
@@ -260,7 +267,8 @@
         "releases.view",
         "meetings.view",
         "meetings.start_call",
-        "meetings.manage"
+        "meetings.manage",
+        "meetings.participate"
       ]
     },
     {
@@ -301,7 +309,8 @@
         "releases.view",
         "meetings.view",
         "meetings.start_call",
-        "meetings.manage"
+        "meetings.manage",
+        "meetings.participate"
       ]
     },
     {
@@ -335,7 +344,8 @@
         "releases.view",
         "meetings.view",
         "meetings.start_call",
-        "meetings.manage"
+        "meetings.manage",
+        "meetings.participate"
       ]
     },
     {
@@ -369,7 +379,8 @@
         "releases.view",
         "meetings.view",
         "meetings.start_call",
-        "meetings.manage"
+        "meetings.manage",
+        "meetings.participate"
       ]
     },
     {
@@ -406,7 +417,8 @@
         "releases.view",
         "meetings.view",
         "meetings.start_call",
-        "meetings.manage"
+        "meetings.manage",
+        "meetings.participate"
       ]
     },
     {
@@ -440,7 +452,8 @@
         "releases.view",
         "meetings.view",
         "meetings.start_call",
-        "meetings.manage"
+        "meetings.manage",
+        "meetings.participate"
       ]
     }
   ]

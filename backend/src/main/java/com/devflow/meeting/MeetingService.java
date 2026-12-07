@@ -18,6 +18,8 @@ import com.devflow.notification.NotificationSubject;
 import com.devflow.project.Project;
 import com.devflow.project.ProjectRepository;
 import com.devflow.project.ProjectService;
+import com.devflow.sprint.Sprint;
+import com.devflow.sprint.SprintRepository;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZonedDateTime;
@@ -72,10 +74,12 @@ public class MeetingService {
     private final LiveUpdates live;
     private final CurrentUser currentUser;
     private final TimeSource time;
+    private final SprintRepository sprints;
 
     public MeetingService(MeetingRepository meetings, ProjectService projects, ProjectRepository projectRows,
             AccessPolicy access, ChatService chat, ActivityService activity, NotificationService notifications,
-            LiveUpdates live, CurrentUser currentUser, TimeSource time) {
+            LiveUpdates live, CurrentUser currentUser, TimeSource time, SprintRepository sprints) {
+        this.sprints = sprints;
         this.meetings = meetings;
         this.projects = projects;
         this.projectRows = projectRows;
@@ -150,8 +154,11 @@ public class MeetingService {
                 request.durationMinutes() == null ? 0 : request.durationMinutes(), Text.trim(request.repeat()),
                 !Boolean.FALSE.equals(request.allMembers()), distinct(request.attendeeIds()),
                 Text.trimToNull(request.url()),
-                MeetingValidator.agendaInputs(request.agendaItems()));
-        MeetingValidator.validate(values, request.startsAt(), true, now, project.getMemberIds()).throwIfAny();
+                MeetingValidator.agendaInputs(request.agendaItems()),
+                request.meetingType() == null ? MeetingTypes.GENERAL : Text.trim(request.meetingType()),
+                Text.trimToNull(request.sprintId()));
+        MeetingValidator.validate(values, request.startsAt(), true, now, project.getMemberIds(),
+                sprintIdsOf(project)).throwIfAny();
 
         Meeting meeting = new Meeting(Ids.newId("mtg"), project.getId(), currentUser.id(), now);
         meeting.apply(values, now);
@@ -195,11 +202,14 @@ public class MeetingService {
                 Text.trimToNull(changes.string("url", meeting.getUrl())),
                 sentAgenda == null
                         ? meeting.getAgendaItems().stream().map(MeetingValidator.AgendaInput::of).toList()
-                        : MeetingValidator.agendaInputs(sentAgenda));
+                        : MeetingValidator.agendaInputs(sentAgenda),
+                Text.trim(changes.string("meetingType", meeting.getMeetingType())),
+                Text.trimToNull(changes.string("sprintId", meeting.getSprintId())));
         boolean timeChanged = !Objects.equals(values.startsAt(), meeting.getStartsAt())
                 || !Objects.equals(values.timeZone(), meeting.getTimeZone())
                 || !Objects.equals(values.repeat(), meeting.getRepeat());
-        MeetingValidator.validate(values, startsAtText, timeChanged, time.now(), project.getMemberIds()).throwIfAny();
+        MeetingValidator.validate(values, startsAtText, timeChanged, time.now(), project.getMemberIds(),
+                sprintIdsOf(project)).throwIfAny();
 
         List<String> invitedBefore = meeting.invitedIds(project.getMemberIds());
         boolean moved = timeChanged || values.durationMinutes() != meeting.getDurationMinutes();
@@ -245,6 +255,11 @@ public class MeetingService {
 
     private Meeting require(String meetingId) {
         return meetings.findById(meetingId).orElseThrow(() -> new NotFoundException("This meeting no longer exists."));
+    }
+
+    /** The project's sprints: the ones a Sprint Review can be about. */
+    private List<String> sprintIdsOf(Project project) {
+        return sprints.findByProjectIdOrderByStartDateDesc(project.getId()).stream().map(Sprint::getId).toList();
     }
 
     private void requireOpen(Meeting meeting, Project project, Long expectedVersion) {

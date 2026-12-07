@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -177,6 +178,35 @@ class EndpointSecurityIT extends ApiIntegrationTest {
             e("DELETE", "/api/meetings/{meetingId}/work-items/{taskId}",
                     "/api/meetings/mtg-web-standup/work-items/t-142", null, Scope.PROJECT_WRITE),
             e("GET", "/api/tasks/{taskId}/meetings", "/api/tasks/t-142/meetings", null, Scope.PROJECT_READ),
+            // Developer & QA meeting workflows (the meetings' types are set in typedMeetings()).
+            e("GET", "/api/projects/{projectId}/sprints", "/api/projects/p-web/sprints", null, Scope.PROJECT_READ),
+            e("GET", "/api/meetings/{meetingId}/standup", "/api/meetings/mtg-web-standup/standup", null,
+                    Scope.PROJECT_READ),
+            e("PUT", "/api/meetings/{meetingId}/standup/{date}/mine",
+                    "/api/meetings/mtg-web-standup/standup/2026-12-04/mine", "{\"today\": \"Sneaky update\"}",
+                    Scope.PROJECT_WRITE),
+            e("POST", "/api/meetings/{meetingId}/standup/{date}/blockers",
+                    "/api/meetings/mtg-web-standup/standup/2026-12-04/blockers", "{\"description\": \"Sneaky\"}",
+                    Scope.PROJECT_WRITE),
+            e("PATCH", "/api/standup-blockers/{blockerId}", "/api/standup-blockers/sb-test",
+                    "{\"resolved\": true, \"resolution\": \"Sneaky\"}", Scope.PROJECT_WRITE),
+            e("GET", "/api/meetings/{meetingId}/bug-review", "/api/meetings/mtg-web-review/bug-review", null,
+                    Scope.PROJECT_READ),
+            e("PUT", "/api/meetings/{meetingId}/bug-review/{taskId}/decision",
+                    "/api/meetings/mtg-web-review/bug-review/t-147/decision", "{\"decision\": \"rejected\"}",
+                    Scope.PROJECT_WRITE),
+            e("POST", "/api/meetings/{meetingId}/bug-review/{taskId}/decision/approve",
+                    "/api/meetings/mtg-web-review/bug-review/t-147/decision/approve", null, Scope.PROJECT_WRITE),
+            e("POST", "/api/meetings/{meetingId}/bug-review/{taskId}/decision/apply",
+                    "/api/meetings/mtg-web-review/bug-review/t-147/decision/apply", null, Scope.PROJECT_WRITE),
+            e("GET", "/api/meetings/{meetingId}/sprint-review", "/api/meetings/mtg-web-sprint/sprint-review", null,
+                    Scope.PROJECT_READ),
+            e("POST", "/api/meetings/{meetingId}/sprint-review/assessments",
+                    "/api/meetings/mtg-web-sprint/sprint-review/assessments",
+                    "{\"result\": \"ready\", \"justification\": \"Sneaky\"}", Scope.PROJECT_WRITE),
+            e("POST", "/api/meetings/{meetingId}/sprint-review/assessments/{assessmentId}/approve",
+                    "/api/meetings/mtg-web-sprint/sprint-review/assessments/sra-test/approve", null,
+                    Scope.PROJECT_WRITE),
             e("POST", "/api/projects/{projectId}/calls", "/api/projects/p-web/calls", null, Scope.PROJECT_CALL),
             e("GET", "/api/projects/{projectId}/calls/latest", "/api/projects/p-web/calls/latest", null,
                     Scope.PROJECT_READ),
@@ -217,6 +247,32 @@ class EndpointSecurityIT extends ApiIntegrationTest {
     @Autowired
     @Qualifier("requestMappingHandlerMapping")
     private RequestMappingHandlerMapping handlerMapping;
+
+    /**
+     * The demo meetings are all plain meetings: here the standup, the review prep and a new one become a
+     * Daily Standup, a Bug Review (with WEB-147 under review and a proposed decision) and a Sprint Review
+     * (with an assessment), each with a blocker or record to change, so their endpoints answer for real.
+     */
+    @BeforeEach
+    void typedMeetings() {
+        jdbc.update("update meetings set meeting_type = 'standup' where id = 'mtg-web-standup'");
+        jdbc.update("update meetings set meeting_type = 'bug_review' where id = 'mtg-web-review'");
+        jdbc.update("insert into meetings (id, project_id, title, agenda, starts_at, time_zone, duration_minutes,"
+                + " repeat_rule, all_members, created_by, created_at, updated_at, meeting_type, sprint_id) values"
+                + " ('mtg-web-sprint', 'p-web', 'Sprint 14 review', '', '2026-11-06 08:00:00', 'UTC', 60, 'none', true,"
+                + " 'u-4', utc_timestamp(3), utc_timestamp(3), 'sprint_review', 's-web-14')");
+        jdbc.update("insert into standup_blockers (id, meeting_id, occurrence_date, reported_by, description, created_at,"
+                + " updated_at) values ('sb-test', 'mtg-web-standup', '2026-12-03', 'u-1', 'Waiting on the API',"
+                + " utc_timestamp(3), utc_timestamp(3))");
+        jdbc.update("insert into meeting_work_items (meeting_id, task_id, linked_by, linked_at) values"
+                + " ('mtg-web-review', 't-147', 'u-4', utc_timestamp(3))");
+        jdbc.update("insert into bug_review_decisions (id, meeting_id, task_id, decision, status, proposed_by,"
+                + " proposed_at, updated_at) values ('brd-test', 'mtg-web-review', 't-147', 'confirmed', 'proposed',"
+                + " 'u-4', utc_timestamp(3), utc_timestamp(3))");
+        jdbc.update("insert into sprint_review_assessments (id, meeting_id, sprint_id, result, justification,"
+                + " assessed_by, assessed_at) values ('sra-test', 'mtg-web-sprint', 's-web-14', 'not_ready',"
+                + " 'Two blockers left', 'u-4', utc_timestamp(3))");
+    }
 
     private int perform(Endpoint endpoint) throws Exception {
         MvcResult result = mvc.perform(endpoint.build().with(signedIn()).with(csrf())).andReturn();
