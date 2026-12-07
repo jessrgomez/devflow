@@ -207,6 +207,20 @@ class EndpointSecurityIT extends ApiIntegrationTest {
             e("POST", "/api/meetings/{meetingId}/sprint-review/assessments/{assessmentId}/approve",
                     "/api/meetings/mtg-web-sprint/sprint-review/assessments/sra-test/approve", null,
                     Scope.PROJECT_WRITE),
+            // Meeting attachments (ma-test, a file on the review prep, is added in typedMeetings()).
+            e("GET", "/api/meetings/{meetingId}/attachments", "/api/meetings/mtg-web-review/attachments", null,
+                    Scope.PROJECT_READ),
+            new Endpoint(HttpMethod.POST, "/api/meetings/{meetingId}/attachments",
+                    "/api/meetings/mtg-web-review/attachments", null, Scope.PROJECT_WRITE, true),
+            e("POST", "/api/meetings/{meetingId}/attachments/announce",
+                    "/api/meetings/mtg-web-review/attachments/announce", "{\"attachmentIds\": [\"ma-test\"]}",
+                    Scope.PROJECT_WRITE),
+            e("GET", "/api/meeting-attachments/{attachmentId}", "/api/meeting-attachments/ma-test", null,
+                    Scope.PROJECT_READ),
+            e("GET", "/api/meeting-attachments/{attachmentId}/content", "/api/meeting-attachments/ma-test/content",
+                    null, Scope.PROJECT_READ),
+            e("DELETE", "/api/meeting-attachments/{attachmentId}", "/api/meeting-attachments/ma-test", null,
+                    Scope.PROJECT_WRITE),
             e("POST", "/api/projects/{projectId}/calls", "/api/projects/p-web/calls", null, Scope.PROJECT_CALL),
             e("GET", "/api/projects/{projectId}/calls/latest", "/api/projects/p-web/calls/latest", null,
                     Scope.PROJECT_READ),
@@ -252,6 +266,7 @@ class EndpointSecurityIT extends ApiIntegrationTest {
      * The demo meetings are all plain meetings: here the standup, the review prep and a new one become a
      * Daily Standup, a Bug Review (with WEB-147 under review and a proposed decision) and a Sprint Review
      * (with an assessment), each with a blocker or record to change, so their endpoints answer for real.
+     * The review prep also gets an attached file (ma-test), for the attachment endpoints.
      */
     @BeforeEach
     void typedMeetings() {
@@ -272,6 +287,10 @@ class EndpointSecurityIT extends ApiIntegrationTest {
         jdbc.update("insert into sprint_review_assessments (id, meeting_id, sprint_id, result, justification,"
                 + " assessed_by, assessed_at) values ('sra-test', 'mtg-web-sprint', 's-web-14', 'not_ready',"
                 + " 'Two blockers left', 'u-4', utc_timestamp(3))");
+        jdbc.update("insert into meeting_attachments (id, meeting_id, name, content_type, size, content_sha256,"
+                + " uploaded_by_id, created_at) values ('ma-test', 'mtg-web-review', 'notes.txt', 'text/plain', 5,"
+                + " 'test-hash', 'u-4', utc_timestamp(3))");
+        jdbc.update("insert into meeting_attachment_files (attachment_id, content) values ('ma-test', 'notes')");
     }
 
     private int perform(Endpoint endpoint) throws Exception {

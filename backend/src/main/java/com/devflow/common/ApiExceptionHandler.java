@@ -126,7 +126,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleMaxUploadSizeExceededException(MaxUploadSizeExceededException ex,
             HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(status,
-                "Files can be up to 10 MB, and a result can have up to 6 evidence items.");
+                "Files can be up to 10 MB each, and up to 6 can be sent at a time.");
         problem.setProperty("code", ErrorCodes.UPLOAD_TOO_LARGE);
         return handleExceptionInternal(ex, problem, headers, status, request);
     }

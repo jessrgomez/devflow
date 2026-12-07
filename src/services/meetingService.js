@@ -13,6 +13,12 @@
  *   linkMeetingWorkItems(meetingId, taskIds) -> POST   /api/meetings/{meetingId}/work-items  (returns the list)
  *   unlinkMeetingWorkItem(meetingId, taskId) -> DELETE /api/meetings/{meetingId}/work-items/{taskId}
  *   fetchTaskMeetings(taskId)                -> GET    /api/tasks/{taskId}/meetings
+ *   fetchMeetingAttachments(meetingId)       -> GET    /api/meetings/{meetingId}/attachments
+ *   uploadMeetingAttachment(meetingId, file, { signal }) -> POST /api/meetings/{meetingId}/attachments?notify=false
+ *                                               (multipart, one file per request so each can be followed and cancelled)
+ *   announceMeetingAttachments(meetingId, ids) -> POST /api/meetings/{meetingId}/attachments/announce
+ *                                               (one notification for the files just attached)
+ *   deleteMeetingAttachment(attachmentId)    -> DELETE /api/meeting-attachments/{attachmentId}
  * The project's call link is a project setting: workspaceStore.updateProject(id, { meetingUrl }).
  * Ranges are { from, to } as Dates or ISO strings: at most 62 days for a project, 14 for upcoming.
  */
@@ -79,4 +85,28 @@ export function unlinkMeetingWorkItem(meetingId, taskId) {
 
 export function fetchTaskMeetings(taskId) {
   return api.get(`/tasks/${encodeURIComponent(taskId)}/meetings`)
+}
+
+// ---------- Meeting attachments (utils/meetingAttachments.js) ----------
+
+export function fetchMeetingAttachments(meetingId) {
+  return api.get(`/meetings/${encodeURIComponent(meetingId)}/attachments`, { simulatable: true })
+}
+
+/**
+ * Attaches one file quietly (announceMeetingAttachments tells people about the batch once it's done).
+ * Resolves with the meeting's files as they are now; rejects with an AbortError when cancelled.
+ */
+export function uploadMeetingAttachment(meetingId, file, { signal } = {}) {
+  const form = new FormData()
+  form.append('files', file)
+  return api.post(`/meetings/${encodeURIComponent(meetingId)}/attachments?notify=false`, { body: form, signal })
+}
+
+export function announceMeetingAttachments(meetingId, attachmentIds) {
+  return api.post(`/meetings/${encodeURIComponent(meetingId)}/attachments/announce`, { body: { attachmentIds } })
+}
+
+export function deleteMeetingAttachment(attachmentId) {
+  return api.delete(`/meeting-attachments/${encodeURIComponent(attachmentId)}`)
 }

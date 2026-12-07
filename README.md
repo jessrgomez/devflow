@@ -829,6 +829,15 @@ announces calls and schedules meetings with reminders. It does not host video.
   for everyone who works in the project; approving uses `bugs.triage` and `releases.manage`. Sprints are
   read-only in DevFlow (no sprint planning yet), so a Sprint Review needs a project with sprints. Online only,
   and not in demo mode (the demo app is unchanged).
+- **Meeting attachments:** an opened meeting keeps its files: screenshots, specs, reports, slides and test
+  evidence. Drag files in or choose them (images, videos, PDFs, text files, Word, Excel and PowerPoint; up to
+  10 MB each, 6 at a time, 20 per meeting); each shows its progress and can be cancelled. Files are grouped
+  by day, with a name search and a type filter. Images open in DevFlow's viewer and PDFs in the browser's;
+  everything can be downloaded (Office files and CSV only ever are). Whoever sees the meeting sees its files;
+  people who take part in it (or schedule meetings) attach; the uploader, the organizer or whoever schedules
+  meetings removes. The server checks each file's type from its contents, not its name, and the same file
+  can't be attached twice. People invited are notified ("Meetings and calls" setting). Stored in the database
+  like bug attachments. Online only, not in demo mode; the Android app can't open files yet.
 - **Notifications:** invites, time changes and cancellations notify the people invited, and a reminder goes
   out 10 minutes before each occurrence (once, however many servers run the job), as a notification and, on
   open pages, a toast with Join. Settings › Notifications has a "Meetings and calls" switch.
