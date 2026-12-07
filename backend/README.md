@@ -338,6 +338,19 @@ endpoints it maps to.
 | GET    | `/meeting-attachments/{id}` | `meetings.view` on its meeting: one file's details | |
 | GET    | `/meeting-attachments/{id}/content` | `meetings.view` on its meeting: the file (sandboxed, nosniff). Shown in the browser, or saved with `?download=true`; Word, Excel, PowerPoint and CSV files are always saved. **404** when it (or its bytes) are gone | attachment links |
 | DELETE | `/meeting-attachments/{id}` | Removes it and its bytes (**204**): `meetings.manage`, or `meetings.participate` and its uploader or the meeting's organizer. **409** when the meeting is cancelled. Activity and live; no notification | `meetingService.deleteMeetingAttachment` |
+| GET    | `/meetings/{meetingId}/minutes` | `meetings.view`: the dates the meeting met (the last 180 days, latest 30) and its next one, newest first, each with its minutes `{ id, status, revision, revisionInProgress, ... }` (drafts only for people who may write them) and uploaded minutes documents; `canWrite`, `canManage` | `meetingMinutesService.fetchMinutesOverview` |
+| GET    | `/meetings/{meetingId}/minutes/{date}` | One date's minutes: `published` (latest revision: `{ revision, content, publishedBy, publishedAt }`), `draft` (writers only), `revisions`, `items` (published action items' progress), `tasks` (linked tasks you can see), `files`, `permissions`, `version`. **404** when there are none (or only a draft you can't see) | `meetingMinutesService.fetchMinutes` |
+| GET    | `/meetings/{meetingId}/minutes/{date}/template` | Writers: new minutes filled in from the meeting (title, times, organizer, the people invited, agenda topics, next date) | `meetingMinutesService.fetchMinutesTemplate` |
+| POST   | `/meetings/{meetingId}/minutes/{date}` | Writers (`meetings.manage`, or `meetings.participate` and the organizer or invited): starts the date's minutes as a draft `{ content }` (**201**). **400** for a date the meeting didn't meet, **409** when the date has minutes or the meeting is cancelled | `meetingMinutesService.createMinutes` |
+| POST   | `/meetings/{meetingId}/minutes/{date}/documents` | Organizers and meetings managers: uploads minutes documents (multipart `files`: PDF, .docx or text; `.doc` refused), listed with the minutes, not in Attachments. Notifies (`meeting_minutes`) and DevFlow Bot posts a link | `meetingMinutesService.uploadMinutesDocument` |
+| PUT    | `/meeting-minutes/{id}/draft` | Writers: saves the draft `{ content }` (If-Match; **409** `version_conflict` with the current minutes). **409** when published without a revision in progress, or archived. No notification | `meetingMinutesService.saveMinutesDraft` |
+| POST   | `/meeting-minutes/{id}/publish` | Organizers and meetings managers: publishes the draft as the next revision (kept as published, never changed); status `published` (1) or `revised` (2+). Notifies the people invited and attendees (`meeting_minutes`), owners of newly assigned action items (`meeting_action`, instead), and DevFlow Bot posts a link in the project group | `meetingMinutesService.publishMinutes` |
+| POST   | `/meeting-minutes/{id}/revise` | Writers: starts a revision (a draft copy of the published version, with its items' progress); the published version stays | `meetingMinutesService.reviseMinutes` |
+| DELETE | `/meeting-minutes/{id}/draft` | Discards the revision in progress (writers), or deletes never-published minutes (managers, or whoever started them) (**204**) | `meetingMinutesService.discardMinutesDraft` |
+| POST   | `/meeting-minutes/{id}/archive` | Organizers and meetings managers: archives published minutes (read-only, still readable) | `meetingMinutesService.archiveMinutes` |
+| GET    | `/meeting-minutes/{id}/revisions/{revision}` | `meetings.view`: a published version, as it was | `meetingMinutesService.fetchMinutesRevision` |
+| PATCH  | `/meeting-minutes/{id}/action-items/{itemId}` | A published action item's status `{ status }` (open, in_progress, done, cancelled), without a new revision: its owner or a writer. **409** for an item that follows a linked task, or archived minutes | `meetingMinutesService.updateMinutesItem` |
+| GET    | `/meeting-minutes/{id}/export?format=pdf\|docx` | `meetings.view`: the latest revision as PDF (A4, Noto Sans) or Word, saved (attachment, nosniff); `&revision=n` an earlier one; `&draft=true` the draft (writers; marked DRAFT) | export links |
 | POST   | `/projects/{projectId}/calls` | `meetings.start_call` (viewers too, by default): announces a call on the project's call link (DevFlow Bot's "Name started a call." with a Join button in the project group, activity, `call.started` live; no stored notification). **409** without a call link, **429** (`Retry-After`) within 3 minutes of the project's last call | `meetingService.startCall` |
 | GET    | `/projects/{projectId}/calls/latest` | Who last started a call and when `{ id, projectId, startedBy, startedByName, url, startedAt }`, or **204**. DevFlow doesn't know who is in a call | `meetingService.fetchLatestCall` |
 | GET    | `/search?q=&limit=5` | Global search: tasks, bugs, projects, people (active only), test cases and releases. Up to `limit` (1–10) per type, exact IDs first; `truncated` lists types with more. Under 2 characters: no results; over 100: **400** | `searchService.search` |
@@ -463,6 +476,7 @@ Project events go to whoever can see the project and the event's module (`chat.v
 | `meeting.work_items` | everyone | `{ meetingId }`: work was linked to or unlinked from it (pages reload the list with their own access) |
 | `meeting.workflow` | everyone | `{ meetingId, part }`: its Daily Standup, Bug Review or Sprint Review section changed (`part`: standup, bug_review, sprint_review; pages reload it with their own access) |
 | `meeting.attachments` | everyone | `{ meetingId }`: files were attached to it or removed (pages reload the list with their own access) |
+| `meeting.minutes` | everyone | `{ meetingId }`: its minutes changed (written, published, revised, archived, an action item's progress, a document) |
 | `call.started` | everyone | the call `{ id, projectId, startedBy, startedByName, url, startedAt }`: pages offer "Join" |
 | `notification.created` | the recipient | the notification, with its `actor` |
 | `notifications.read` | that user | `{ ids }` |
@@ -533,6 +547,11 @@ src/main/resources/
   db/migration/V19__meeting_attachments.sql  meeting_attachments (name, content_type, size, content_sha256 unique
                                        per meeting, uploaded_by_id, announced_at) and meeting_attachment_files (the bytes);
                                        both go with their meeting
+  db/migration/V20__meeting_minutes.sql  Minutes of Meeting: meeting_minutes (one per meeting date: status, revision,
+                                       draft JSON, who and when), meeting_minutes_revisions (every published
+                                       version, never changed), meeting_minutes_action_items (published items'
+                                       progress, task_id); meeting_attachments.category ('file'|'minutes') and
+                                       occurrence_date
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links

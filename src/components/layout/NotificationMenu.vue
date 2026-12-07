@@ -27,6 +27,7 @@ const TYPE_ICONS = {
   meeting_work: 'link',
   meeting_action: 'check-circle',
   meeting_file: 'paperclip',
+  meeting_minutes: 'file',
 }
 
 const workspace = useWorkspaceStore()

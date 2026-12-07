@@ -5,9 +5,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface MeetingAttachmentRepository extends JpaRepository<MeetingAttachment, String> {
 
-    List<MeetingAttachment> findByMeetingIdOrderByCreatedAtDescIdDesc(String meetingId);
+    List<MeetingAttachment> findByMeetingIdAndCategoryOrderByCreatedAtDescIdDesc(String meetingId, String category);
 
-    long countByMeetingId(String meetingId);
+    long countByMeetingIdAndCategory(String meetingId, String category);
 
-    boolean existsByMeetingIdAndContentSha256(String meetingId, String contentSha256);
+    boolean existsByMeetingIdAndCategoryAndContentSha256(String meetingId, String category, String contentSha256);
 }

@@ -140,6 +140,17 @@ class MeetingWorkflows {
         }
     }
 
+    /**
+     * Organizing: meetings.manage, or meetings.participate and the meeting's organizer (publishing and
+     * archiving minutes, their documents).
+     */
+    boolean organizesOrManages(Context context) {
+        if (access.has(context.project(), ProjectPermission.MANAGE_MEETINGS)) {
+            return true;
+        }
+        return access.has(context.project(), ProjectPermission.PARTICIPATE_MEETINGS) && isOrganizer(context.meeting());
+    }
+
     /** Tasks and stories are seen with the project; a bug also needs Issues & Bugs. */
     boolean seesItem(String type, Project project) {
         return !TaskMeta.BUG.equals(type) || access.has(project, ProjectPermission.VIEW_BUGS);

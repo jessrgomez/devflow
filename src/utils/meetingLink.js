@@ -67,3 +67,13 @@ export function meetingProvider(url) {
   if (!isSafeMeetingLink(url)) return ''
   return serviceOf(hostOf(url)) ?? ''
 }
+
+/**
+ * DevFlow Bot's link to a meeting's minutes (MeetingMinutesService): a page of DevFlow,
+ * /meetings/<KEY>?meeting=<id>&minutes=<yyyy-mm-dd>, and nothing else.
+ */
+const MINUTES_LINK = /^\/meetings\/[A-Z][A-Z0-9]{0,9}\?meeting=[A-Za-z0-9-]{1,40}&minutes=\d{4}-\d{2}-\d{2}$/
+
+export function isMinutesLink(url) {
+  return typeof url === 'string' && MINUTES_LINK.test(url)
+}

@@ -20,11 +20,12 @@ public final class MeetingAttachmentResponses {
     /**
      * One file. url shows it (inline, for images and PDFs); downloadUrl saves it. preview: "image"
      * (DevFlow's viewer), "pdf" (the browser's own viewer) or null (download only). canDelete: the
-     * signed-in user may remove it now.
+     * signed-in user may remove it now. category: "file", or "minutes" for an uploaded minutes document
+     * (with the meeting date it records, occurrenceDate).
      */
     public record Attachment(String id, String meetingId, String name, String extension, String contentType,
             long size, String uploadedById, Instant createdAt, String url, String downloadUrl, String preview,
-            boolean canDelete) {
+            boolean canDelete, String category, java.time.LocalDate occurrenceDate) {
     }
 
     /** A file's bytes with what the download needs to send them; saveOnly: never shown in the browser. */

@@ -126,32 +126,60 @@ public class MeetingAttachmentService {
      */
     @Transactional
     public MeetingAttachments upload(String meetingId, List<MultipartFile> uploads, boolean notify) {
-        requireUpload(workflows.read(meetingId, null));
-        List<Checked> checked = readFiles(meetingId, uploads);
+        Context context = store(meetingId, uploads, notify, null, this::requireUpload);
+        return response(context);
+    }
+
+    /**
+     * Uploads minutes documents for one meeting date (PDF, .docx or text), for MeetingMinutesService, which
+     * has checked the date: allowed checks who may (organizers and meetings managers). Returns the names
+     * stored. Nobody is notified here: the minutes service tells people.
+     */
+    @Transactional
+    public List<String> uploadMinutes(String meetingId, java.time.LocalDate date, List<MultipartFile> uploads,
+            java.util.function.Consumer<Context> allowed) {
+        List<String> names = new ArrayList<>();
+        store(meetingId, uploads, false, date, context -> allowed.accept(context), names);
+        return names;
+    }
+
+    private Context store(String meetingId, List<MultipartFile> uploads, boolean notify, java.time.LocalDate minutesDate,
+            java.util.function.Consumer<Context> allowed) {
+        return store(meetingId, uploads, notify, minutesDate, allowed, new ArrayList<>());
+    }
+
+    /** Stores the files (all or none) as the meeting's files, or as minutes documents of minutesDate. */
+    private Context store(String meetingId, List<MultipartFile> uploads, boolean notify, java.time.LocalDate minutesDate,
+            java.util.function.Consumer<Context> allowed, List<String> names) {
+        allowed.accept(workflows.read(meetingId, null));
+        List<Checked> checked = readFiles(meetingId, uploads, minutesDate != null ? MeetingAttachment.MINUTES
+                : MeetingAttachment.FILE);
 
         Context context = workflows.change(meetingId, null); // locked; 404 when gone, 409 when cancelled
-        requireUpload(context);
+        allowed.accept(context);
         Meeting meeting = context.meeting();
         FieldErrors errors = new FieldErrors();
-        String full = tooMany(attachments.countByMeetingId(meeting.getId()), checked.size());
+        String category = minutesDate == null ? MeetingAttachment.FILE : MeetingAttachment.MINUTES;
+        String full = tooMany(attachments.countByMeetingIdAndCategory(meeting.getId(), category), checked.size());
         if (full != null) {
             errors.add("files", full);
         }
         for (Checked file : checked) {
-            if (attachments.existsByMeetingIdAndContentSha256(meeting.getId(), file.hash())) {
+            if (attachments.existsByMeetingIdAndCategoryAndContentSha256(meeting.getId(), category, file.hash())) {
                 errors.add("files." + file.index(), file.name() + " is already attached to this meeting.");
             }
         }
         errors.throwIfAny();
 
         Instant now = time.now();
-        List<String> names = new ArrayList<>();
         for (int i = 0; i < checked.size(); i++) {
             Checked file = checked.get(i);
             // A millisecond apart, in the order they were chosen (the list shows the newest first).
             MeetingAttachment attachment = new MeetingAttachment(Ids.newId("ma"), meeting.getId(), file.name(),
                     MeetingAttachmentRules.CONTENT_TYPES.get(MeetingAttachmentRules.extension(file.name())),
-                    file.content().length, file.hash(), workflows.me(), now.plusMillis(i), notify ? now : null);
+                    file.content().length, file.hash(), workflows.me(), now.plusMillis(i),
+                    notify || minutesDate != null ? now : null,
+                    minutesDate == null ? MeetingAttachment.FILE : MeetingAttachment.MINUTES, minutesDate);
             // persist, not save(): the ids are assigned, and save() would merge (a select and a copy of the bytes).
             entityManager.persist(attachment);
             entityManager.persist(new MeetingAttachmentFile(attachment.getId(), file.content()));
@@ -160,13 +188,25 @@ public class MeetingAttachmentService {
 
         String what = names.size() == 1 ? "a file" : names.size() + " files";
         String list = Text.truncate(String.join(", ", names), 255);
-        activity.record(context.project().getId(), "meeting", "attached " + what + " to",
+        activity.record(context.project().getId(), "meeting",
+                minutesDate == null ? "attached " + what + " to" : "uploaded minutes for",
                 Text.truncate(meeting.getTitle(), ACTIVITY_TARGET_MAX), list);
-        if (notify) {
+        if (notify && minutesDate == null) {
             tell(context, names);
         }
-        live.meetingAttachmentsChanged(context.project().getId(), meeting.getId());
-        return response(context);
+        if (minutesDate == null) {
+            live.meetingAttachmentsChanged(context.project().getId(), meeting.getId());
+        } else {
+            live.meetingMinutesChanged(context.project().getId(), meeting.getId());
+        }
+        return context;
+    }
+
+    /** The meeting's uploaded minutes documents (for MeetingMinutesService), newest first. */
+    @Transactional(readOnly = true)
+    public List<Attachment> minutesFiles(Context context) {
+        return attachments.findByMeetingIdAndCategoryOrderByCreatedAtDescIdDesc(context.meeting().getId(),
+                MeetingAttachment.MINUTES).stream().map(attachment -> toResponse(attachment, context)).toList();
     }
 
     /**
@@ -189,7 +229,7 @@ public class MeetingAttachmentService {
         requireUpload(context);
         List<MeetingAttachment> files = attachments.findAllById(ids).stream()
                 .filter(file -> file.getMeetingId().equals(meetingId) && file.getUploadedById().equals(workflows.me())
-                        && file.getAnnouncedAt() == null)
+                        && file.getAnnouncedAt() == null && !file.isMinutes())
                 .sorted(java.util.Comparator.comparing(MeetingAttachment::getCreatedAt))
                 .toList();
         if (files.isEmpty()) {
@@ -207,15 +247,25 @@ public class MeetingAttachmentService {
         requireDelete(workflows.read(attachment.getMeetingId(), null), attachment);
         Context context = workflows.change(attachment.getMeetingId(), null); // locked; 409 when cancelled
         requireDelete(context, attachment);
+        if (attachment.isMinutes() && !jdbc.queryForList("select id from meeting_minutes where meeting_id = ?"
+                + " and occurrence_date = ? and status = 'archived'", String.class, attachment.getMeetingId(),
+                attachment.getOccurrenceDate()).isEmpty()) {
+            throw new com.devflow.common.ConflictException("These minutes are archived, so their documents stay.");
+        }
         // The meeting is locked, so this is the only removal of it now: 0 rows means it's already gone.
         // Its bytes go with it (ON DELETE CASCADE).
         if (jdbc.update("delete from meeting_attachments where id = ?", attachment.getId()) == 0) {
             throw new NotFoundException("This file was already removed.");
         }
-        activity.record(context.project().getId(), "meeting", "removed a file from",
+        activity.record(context.project().getId(), "meeting",
+                attachment.isMinutes() ? "removed minutes from" : "removed a file from",
                 Text.truncate(context.meeting().getTitle(), ACTIVITY_TARGET_MAX),
                 Text.truncate(attachment.getName(), 255));
-        live.meetingAttachmentsChanged(context.project().getId(), context.meeting().getId());
+        if (attachment.isMinutes()) {
+            live.meetingMinutesChanged(context.project().getId(), context.meeting().getId());
+        } else {
+            live.meetingAttachmentsChanged(context.project().getId(), context.meeting().getId());
+        }
     }
 
     // ---------- Helpers ----------
@@ -242,7 +292,8 @@ public class MeetingAttachmentService {
      * names the file's position among the parts sent: "files.2"). Names and sizes are checked for all of
      * them before any is read; reading stops at the first file whose contents are refused.
      */
-    private List<Checked> readFiles(String meetingId, List<MultipartFile> uploads) {
+    private List<Checked> readFiles(String meetingId, List<MultipartFile> uploads, String category) {
+        boolean minutes = MeetingAttachment.MINUTES.equals(category);
         List<MultipartFile> parts = uploads == null ? List.of() : uploads;
         List<Integer> chosen = new ArrayList<>();
         for (int i = 0; i < parts.size(); i++) {
@@ -257,7 +308,7 @@ public class MeetingAttachmentService {
         } else if (chosen.size() > MeetingAttachmentRules.MAX_PER_UPLOAD) {
             errors.add("files", "Attach up to " + MeetingAttachmentRules.MAX_PER_UPLOAD + " files at a time.");
         } else {
-            String full = tooMany(attachments.countByMeetingId(meetingId), chosen.size());
+            String full = tooMany(attachments.countByMeetingIdAndCategory(meetingId, category), chosen.size());
             if (full != null) {
                 errors.add("files", full);
             }
@@ -266,8 +317,11 @@ public class MeetingAttachmentService {
 
         for (int i : chosen) {
             MultipartFile part = parts.get(i);
-            String problem = MeetingAttachmentRules.check(MeetingAttachmentRules.cleanName(part.getOriginalFilename()),
-                    part.getSize());
+            String name = MeetingAttachmentRules.cleanName(part.getOriginalFilename());
+            String problem = minutes ? MeetingAttachmentRules.checkMinutes(name) : null;
+            if (problem == null) {
+                problem = MeetingAttachmentRules.check(name, part.getSize());
+            }
             if (problem != null) {
                 errors.add("files." + i, problem);
             }
@@ -308,10 +362,18 @@ public class MeetingAttachmentService {
                 + (left == 0 ? "this one has them all" : "this one can take " + left + " more") + ").";
     }
 
-    /** Removing: meetings.manage, or meetings.participate and the uploader or the organizer (403 otherwise). */
+    /**
+     * Removing: meetings.manage, or meetings.participate and the uploader or the organizer; a minutes
+     * document, only organizers and meetings managers (403 otherwise).
+     */
     private void requireDelete(Context context, MeetingAttachment attachment) {
         if (canDelete(context, attachment)) {
             return;
+        }
+        if (attachment.isMinutes()) {
+            workflows.require(context.project(), ProjectPermission.PARTICIPATE_MEETINGS,
+                    MeetingWorkflows.PARTICIPATE_MESSAGE);
+            throw new ForbiddenException("Only the organizer or someone who schedules meetings can remove minutes.");
         }
         workflows.require(context.project(), ProjectPermission.PARTICIPATE_MEETINGS,
                 MeetingWorkflows.PARTICIPATE_MESSAGE);
@@ -350,6 +412,9 @@ public class MeetingAttachmentService {
 
     /** Removing: meetings.manage, or meetings.participate and the uploader or the organizer. */
     private boolean canDelete(Context context, MeetingAttachment attachment) {
+        if (attachment.isMinutes()) {
+            return workflows.organizesOrManages(context);
+        }
         if (workflows.has(context.project(), ProjectPermission.MANAGE_MEETINGS)) {
             return true;
         }
@@ -358,7 +423,8 @@ public class MeetingAttachmentService {
     }
 
     private MeetingAttachments response(Context context) {
-        List<Attachment> items = attachments.findByMeetingIdOrderByCreatedAtDescIdDesc(context.meeting().getId())
+        List<Attachment> items = attachments.findByMeetingIdAndCategoryOrderByCreatedAtDescIdDesc(context.meeting().getId(),
+                MeetingAttachment.FILE)
                 .stream().map(attachment -> toResponse(attachment, context)).collect(Collectors.toList());
         return new MeetingAttachments(context.meeting().getId(), canUpload(context),
                 MeetingAttachmentRules.MAX_PER_MEETING, MeetingAttachmentRules.MAX_PER_UPLOAD,
@@ -372,7 +438,8 @@ public class MeetingAttachmentService {
                 MeetingAttachmentRules.extension(attachment.getName()), attachment.getContentType(),
                 attachment.getSize(), attachment.getUploadedById(), attachment.getCreatedAt(), url,
                 url + "?download=true", MeetingAttachmentRules.preview(attachment.getName()),
-                !context.meeting().isCancelled() && canDelete(context, attachment));
+                !context.meeting().isCancelled() && canDelete(context, attachment), attachment.getCategory(),
+                attachment.getOccurrenceDate());
     }
 
     private static String sha256(byte[] content) {

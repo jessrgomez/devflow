@@ -77,8 +77,9 @@ export function isApiLink(target, location, apiBase = '') {
 export function closeTopmostOverlay(doc) {
   const dialogs = [...doc.querySelectorAll('dialog[open]')]
   if (dialogs.length) {
-    // The dialog on top holds the focus (the ones under it are inert); otherwise the last one opened.
-    const top = dialogs.find((dialog) => dialog.contains(doc.activeElement)) ?? dialogs[dialogs.length - 1]
+    // The dialog on top holds the focus (the ones under it are inert); otherwise the last one opened. A
+    // dialog opened from inside another is inside it too: the innermost one holding the focus is on top.
+    const top = dialogs.filter((dialog) => dialog.contains(doc.activeElement)).pop() ?? dialogs[dialogs.length - 1]
     // BaseDialog answers "cancel" like Escape: it asks before discarding unsaved changes.
     top.dispatchEvent(new Event('cancel', { cancelable: true }))
     return true

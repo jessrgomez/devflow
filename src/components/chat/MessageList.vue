@@ -10,7 +10,7 @@ import { computed, ref, watch } from 'vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import MessageBody from './MessageBody.vue'
-import { isSafeMeetingLink } from '@/utils/meetingLink.js'
+import { isMinutesLink, isSafeMeetingLink } from '@/utils/meetingLink.js'
 import { groupMessagesByDay, liveSystemBody } from '@/utils/chatMessages.js'
 import { formatDateTime, formatDayLabel, formatTime } from '@/utils/dates.js'
 
@@ -41,6 +41,8 @@ const BOT_NAME = 'DevFlow Bot'
 const isSystem = (message) => message.kind === 'system'
 /** DevFlow Bot's button ("Join call"): only for call links DevFlow accepts. */
 const joinLink = (message) => (isSystem(message) && isSafeMeetingLink(message.linkUrl) ? message.linkUrl : '')
+/** DevFlow Bot's link to a meeting's minutes, a page of DevFlow (never anything else). */
+const minutesLink = (message) => (isSystem(message) && isMinutesLink(message.linkUrl) ? message.linkUrl : '')
 const authorOf = (message) => props.usersById[message.authorId] ?? null
 const authorName = (message) => (isSystem(message) ? BOT_NAME : (authorOf(message)?.name ?? 'Someone'))
 const mentionedUsers = (message) => message.mentionIds.map((id) => props.usersById[id]).filter(Boolean)
@@ -158,6 +160,10 @@ watch(
                   <AppIcon name="video" :size="14" />
                   Join call
                 </a>
+                <RouterLink v-else-if="minutesLink(item.message)" :to="minutesLink(item.message)" class="btn btn--secondary btn--sm message__join">
+                  <AppIcon name="file" :size="14" />
+                  Open minutes
+                </RouterLink>
               </div>
             </li>
           </template>

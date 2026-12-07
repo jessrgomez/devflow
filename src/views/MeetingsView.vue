@@ -10,7 +10,8 @@
  *
  * Views (?view=, online and outside demo mode): all meetings, mine (the ones I'm invited to), or one
  * kind: Daily Standups, Bug Reviews, Sprint Reviews. The opened meeting shows its kind's own section
- * (MeetingWorkflow) above its related tasks and issues, then its attached files (MeetingAttachments).
+ * (MeetingWorkflow) above its related tasks and issues, then its attached files (MeetingAttachments) and
+ * its Minutes of Meeting (MeetingMinutes; ?minutes=<date> opens a date's minutes).
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -21,6 +22,7 @@ import StateMessage from '@/components/base/StateMessage.vue'
 import CallActions from '@/components/meetings/CallActions.vue'
 import MeetingAgenda from '@/components/meetings/MeetingAgenda.vue'
 import MeetingAttachments from '@/components/meetings/MeetingAttachments.vue'
+import MeetingMinutes from '@/components/meetings/minutes/MeetingMinutes.vue'
 import MeetingFormDialog from '@/components/meetings/MeetingFormDialog.vue'
 import MeetingWorkItems from '@/components/meetings/MeetingWorkItems.vue'
 import MeetingWorkflow from '@/components/meetings/workflows/MeetingWorkflow.vue'
@@ -119,6 +121,7 @@ const view = computed(() => {
 const viewLink = (key) => {
   const query = { ...route.query }
   delete query.meeting
+  delete query.minutes
   if (key === 'all') delete query.view
   else query.view = key
   return { query }
@@ -373,6 +376,14 @@ async function cancel(meeting) {
           :meeting="highlighted"
           :project="project"
         />
+        <MeetingMinutes
+          v-if="showsWorkItems"
+          :key="`minutes-${highlighted.id}`"
+          class="meeting-card__work"
+          :meeting="highlighted"
+          :project="project"
+          :can-create-tasks="canCreateTasks"
+        />
       </section>
 
       <StateMessage
@@ -424,7 +435,7 @@ async function cancel(meeting) {
               </div>
               <div class="meeting-card__body">
                 <p class="meeting-card__title">
-                  <RouterLink :to="{ query: { ...route.query, meeting: item.meeting.id } }" class="meeting-card__link">
+                  <RouterLink :to="{ query: { ...route.query, meeting: item.meeting.id, minutes: undefined } }" class="meeting-card__link">
                     {{ item.meeting.title }}
                   </RouterLink>
                   <BaseBadge
@@ -505,6 +516,14 @@ async function cancel(meeting) {
                 class="meeting-card__work"
                 :meeting="item.meeting"
                 :project="project"
+              />
+              <MeetingMinutes
+                v-if="showsWorkItems && item.key === openedKey"
+                :key="`minutes-${item.meeting.id}`"
+                class="meeting-card__work"
+                :meeting="item.meeting"
+                :project="project"
+                :can-create-tasks="canCreateTasks"
               />
             </li>
           </ul>
