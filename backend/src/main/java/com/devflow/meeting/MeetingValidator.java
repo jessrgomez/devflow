@@ -38,7 +38,8 @@ final class MeetingValidator {
      * (the raw text decides the message); {@code url} is null for the project's link.
      */
     record Values(String title, String agenda, Instant startsAt, String timeZone, int durationMinutes, String repeat,
-            boolean allMembers, List<String> attendeeIds, String url, List<AgendaInput> agendaItems) {
+            boolean allMembers, List<String> attendeeIds, String url, List<AgendaInput> agendaItems,
+            String meetingType, String sprintId) {
     }
 
     /**
@@ -98,10 +99,22 @@ final class MeetingValidator {
      * @param timeChanged   a new meeting, or its start, time zone or repeat changed: it can't be in the past
      * @param now           for that check
      * @param memberIds     the project's members (the people who can be invited)
+     * @param sprintIds     the project's sprints (the ones a Sprint Review can be about)
      */
     static FieldErrors validate(Values values, String startsAtText, boolean timeChanged, Instant now,
-            List<String> memberIds) {
+            List<String> memberIds, List<String> sprintIds) {
         FieldErrors errors = new FieldErrors();
+        if (!MeetingTypes.isValid(values.meetingType())) {
+            errors.add("meetingType", "Choose the kind of meeting.");
+        } else if (MeetingTypes.SPRINT_REVIEW.equals(values.meetingType())) {
+            if (values.sprintId() == null) {
+                errors.add("sprintId", sprintIds.isEmpty()
+                        ? "This project has no sprints yet, so there’s no sprint to review."
+                        : "Choose the sprint to review.");
+            } else if (!sprintIds.contains(values.sprintId())) {
+                errors.add("sprintId", "Choose a sprint of this project.");
+            }
+        }
         String title = values.title();
         if (title.isEmpty()) {
             errors.add("title", "Enter a title.");

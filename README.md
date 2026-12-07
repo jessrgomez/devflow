@@ -807,6 +807,28 @@ announces calls and schedules meetings with reminders. It does not host video.
   the meeting's own project, and only what you can see (bugs need Issues & Bugs, for listing too). A newly
   linked item's assignee is notified ("Meetings and calls" setting). Online only, and not in demo mode
   (the demo data has no links).
+- **Developer & QA meeting workflows:** a meeting now has a kind: a plain meeting, a **Daily Standup**, a **Bug
+  Review** or a **Sprint Review** (about one of the project's existing sprints). New ones start with their kind's
+  agenda; changing a meeting's kind never touches its agenda. The Meetings page has views: All meetings, My
+  meetings, Daily Standups, Bug Reviews, Sprint Reviews. The opened meeting shows its kind's section:
+  - *Daily Standup*: one standup day at a time (a weekday standup gets new updates each day). Each participant
+    posts their own update (yesterday, today, dependencies, "I need help", and the existing tasks they
+    completed or plan; naming a task never changes it), reports blockers (the task or bug, who can unblock it,
+    a follow-up date) and records how they were resolved. A summary counts what was posted. Participants, the
+    organizer and whoever may schedule meetings see the updates; others see the counts.
+  - *Bug Review*: the bugs linked to the meeting are under review, with their details as the bug has them.
+    Participants record a decision (confirmed, duplicate, cannot reproduce, deferred...) and what it proposes
+    (severity, priority, developer, target date); someone who may triage bugs approves it; **Apply to bug**
+    then changes the bug through its own rules and the applier's permissions. Nothing is closed from here.
+  - *Sprint Review*: progress of the sprint's own tasks, completed and pending work, QA results from the QA
+    Center (the pass rate counts executed tests only), blockers (standup blockers, open bugs, overdue work,
+    failing tests), and **release readiness** assessments recorded and approved by people (kept as history;
+    they never change a release or a deployment).
+  - "Create task" in Related Tasks & Issues opens the board's new-task form and links the new task.
+  New permission `meetings.participate` ("Take part in meetings": your standup update, proposing decisions),
+  for everyone who works in the project; approving uses `bugs.triage` and `releases.manage`. Sprints are
+  read-only in DevFlow (no sprint planning yet), so a Sprint Review needs a project with sprints. Online only,
+  and not in demo mode (the demo app is unchanged).
 - **Notifications:** invites, time changes and cancellations notify the people invited, and a reminder goes
   out 10 minutes before each occurrence (once, however many servers run the job), as a notification and, on
   open pages, a toast with Join. Settings › Notifications has a "Meetings and calls" switch.

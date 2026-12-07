@@ -100,6 +100,14 @@ public class LiveUpdates {
         toEveryone("meeting.work_items", projectId, java.util.Map.of("meetingId", meetingId));
     }
 
+    /**
+     * A Daily Standup, Bug Review or Sprint Review section changed (part: standup, bug_review or
+     * sprint_review): open pages reload it with their own access, so only the meeting's id goes out.
+     */
+    public void meetingWorkflowChanged(String projectId, String meetingId, String part) {
+        toEveryone("meeting.workflow", projectId, java.util.Map.of("meetingId", meetingId, "part", part));
+    }
+
     /** Someone started a call on the project's call link: open pages offer "Join". */
     public void callStarted(com.devflow.meeting.CallResponse call) {
         toEveryone("call.started", call.projectId(), call);

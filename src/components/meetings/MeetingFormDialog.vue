@@ -5,6 +5,10 @@
  * title, details and minutes, added, removed and moved up or down here) and an optional link of
  * its own (else the project's call link). Validation runs on submit, then live while fixing.
  * `submit` saves and throws on failure (the API's field errors are shown at their fields).
+ *
+ * Its kind (online, outside demo mode): a plain meeting, a Daily Standup, a Bug Review or a Sprint
+ * Review (about one of the project's sprints). A new meeting starts with its kind's agenda (while the
+ * agenda is empty or still that template); changing the kind of a saved meeting never touches its agenda.
  */
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
@@ -12,6 +16,10 @@ import BaseDialog from '@/components/base/BaseDialog.vue'
 import FormField from '@/components/base/FormField.vue'
 import MemberChecklist from '@/components/base/MemberChecklist.vue'
 import { useDiscardConfirm } from '@/composables/useDiscardConfirm.js'
+import { MEETING_TYPES } from '@/constants/meetingTypes.js'
+import { IS_DEMO } from '@/demo/demoMode.js'
+import { fetchProjectSprints } from '@/services/meetingWorkflowService.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { MEETING_URL_MAX, isSafeMeetingLink } from '@/utils/meetingLink.js'
 import {
   AGENDA_ITEM_DESCRIPTION_MAX,
@@ -33,6 +41,14 @@ import {
   validateMeetingForm,
 } from '@/utils/meetingValidation.js'
 import { formatDuration } from '@/utils/meetings.js'
+import {
+  agendaTemplate,
+  defaultSprint,
+  meetingTypeFields,
+  meetingTypeOf,
+  replacesAgenda,
+  validateMeetingType,
+} from '@/utils/meetingWorkflows.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -51,6 +67,8 @@ const emit = defineEmits(['close'])
 
 const FIELD_ELEMENT_IDS = {
   title: 'meeting-title',
+  meetingType: 'meeting-type',
+  sprintId: 'meeting-sprint',
   startsAt: 'meeting-date',
   timeZone: 'meeting-zone',
   durationMinutes: 'meeting-duration',
@@ -73,6 +91,8 @@ const form = reactive({
   attendeeIds: [],
   url: '',
   agendaItems: [],
+  meetingType: 'general',
+  sprintId: '',
 })
 const errors = ref({})
 const submitted = ref(false)
@@ -83,6 +103,28 @@ const isDirty = computed(() => JSON.stringify(form) !== initialSnapshot.value)
 const zones = ref([])
 const durations = computed(() => [...new Set([...DURATION_OPTIONS, Number(form.durationMinutes)])].sort((a, b) => a - b))
 const projectHasLink = computed(() => isSafeMeetingLink(props.project.meetingUrl))
+
+// ---------- Kind and sprint (the server's; not in demo mode, nor offline) ----------
+const auth = useAuthStore()
+const showsType = computed(() => !IS_DEMO && !auth.isOffline)
+/** The project's sprints for a Sprint Review: null until loaded; loadError when they couldn't be. */
+const sprints = ref(null)
+const sprintsError = ref('')
+/** Only the answer to the latest request counts (the dialog may reopen for another project meanwhile). */
+let sprintsRequest = 0
+async function loadSprints() {
+  const request = ++sprintsRequest
+  sprints.value = null
+  sprintsError.value = ''
+  try {
+    const list = await fetchProjectSprints(props.project.id)
+    if (request === sprintsRequest) sprints.value = list
+  } catch (err) {
+    if (request === sprintsRequest) sprintsError.value = err?.message || 'Couldn’t load the sprints.'
+  }
+}
+/** The kind the agenda was last set for (declared before the watcher below: it runs at once). */
+let previousType = 'general'
 
 // Agenda items get a local id so Vue keeps each input with its item when one is moved or removed.
 // (Declared before the watcher below: it runs at once when the dialog is created already open.)
@@ -121,7 +163,13 @@ watch(
       attendeeIds: meeting ? [...meeting.attendeeIds] : props.currentUserId ? [props.currentUserId] : [],
       url: meeting?.url ?? '',
       agendaItems: agendaFormItems(meeting?.agendaItems).map(withUid),
+      meetingType: meetingTypeOf(meeting),
+      sprintId: meeting?.sprintId ?? '',
     })
+    previousType = form.meetingType
+    sprints.value = null
+    sprintsRequest++
+    if (showsType.value) loadSprints()
     agendaAnnouncement.value = ''
     zones.value = timeZoneOptions(zone)
     initialSnapshot.value = JSON.stringify(form)
@@ -131,6 +179,27 @@ watch(
   },
   { immediate: true },
 )
+
+// A new meeting takes its kind's agenda, only while nothing of its own was typed (replacesAgenda);
+// a Sprint Review suggests the running sprint. A saved meeting's agenda is never changed here.
+watch(
+  () => form.meetingType,
+  (type) => {
+    if (!isEdit.value && replacesAgenda(form.agendaItems, previousType)) {
+      form.agendaItems = agendaTemplate(type).map(withUid)
+    }
+    if (!isEdit.value && type === 'standup' && previousType !== 'standup' && form.repeat === 'none') {
+      form.repeat = 'weekdays'
+    }
+    if (type === 'sprint_review' && !form.sprintId && sprints.value?.length) {
+      form.sprintId = defaultSprint(sprints.value)
+    }
+    previousType = type
+  },
+)
+watch(sprints, (list) => {
+  if (form.meetingType === 'sprint_review' && !form.sprintId && list?.length) form.sprintId = defaultSprint(list)
+})
 
 // ---------- Agenda ----------
 async function addAgendaItem() {
@@ -191,8 +260,10 @@ const timeChanged = computed(() => {
   )
 })
 
-const validate = () =>
-  validateMeetingForm(form, { memberIds: props.members.map((user) => user.id), timeChanged: timeChanged.value })
+const validate = () => ({
+  ...validateMeetingForm(form, { memberIds: props.members.map((user) => user.id), timeChanged: timeChanged.value }),
+  ...(showsType.value && sprints.value ? validateMeetingType(form, sprints.value) : {}),
+})
 
 watch(
   form,
@@ -214,7 +285,7 @@ async function handleSubmit() {
   saving.value = true
   saveError.value = ''
   try {
-    await props.submit(toMeetingPayload(form))
+    await props.submit({ ...toMeetingPayload(form), ...(showsType.value ? meetingTypeFields(form) : {}) })
     initialSnapshot.value = JSON.stringify(form)
     emit('close')
   } catch (err) {
@@ -285,6 +356,60 @@ async function cancel() {
                 :aria-invalid="invalid"
                 aria-required="true"
               />
+            </template>
+          </FormField>
+
+          <FormField
+            v-if="showsType"
+            id="meeting-type"
+            label="Kind of meeting"
+            :hint="isEdit ? 'Changing it keeps the agenda and what was recorded.' : 'Daily Standups, Bug Reviews and Sprint Reviews start with their own agenda.'"
+            :error="errors.meetingType"
+            required
+            :class="form.meetingType === 'sprint_review' ? '' : 'form-grid__full'"
+          >
+            <template #default="{ describedBy, invalid }">
+              <select
+                id="meeting-type"
+                v-model="form.meetingType"
+                class="form-control"
+                :aria-describedby="describedBy"
+                :aria-invalid="invalid"
+              >
+                <option v-for="type in MEETING_TYPES" :key="type.key" :value="type.key">{{ type.label }}</option>
+              </select>
+            </template>
+          </FormField>
+
+          <FormField
+            v-if="showsType && form.meetingType === 'sprint_review'"
+            id="meeting-sprint"
+            label="Sprint"
+            :hint="sprints && !sprints.length ? 'This project has no sprints yet.' : 'The sprint this review is about.'"
+            :error="errors.sprintId"
+            required
+          >
+            <template #default="{ describedBy, invalid }">
+              <select
+                id="meeting-sprint"
+                v-model="form.sprintId"
+                class="form-control"
+                :disabled="!sprints || !sprints.length"
+                :aria-describedby="describedBy"
+                :aria-invalid="invalid"
+                aria-required="true"
+              >
+                <option value="" disabled>
+                  {{ sprints ? 'Choose a sprint' : sprintsError ? 'Couldn’t load the sprints' : 'Loading sprints…' }}
+                </option>
+                <option v-for="sprint in sprints ?? []" :key="sprint.id" :value="sprint.id">
+                  {{ sprint.name }} ({{ sprint.startDate }} to {{ sprint.endDate }})
+                </option>
+              </select>
+              <p v-if="sprintsError" class="meeting-form__sprints-error" role="alert">
+                {{ sprintsError }}
+                <button type="button" class="btn btn--ghost btn--sm" @click="loadSprints">Try again</button>
+              </p>
             </template>
           </FormField>
 
@@ -620,6 +745,16 @@ async function cancel() {
 }
 
 .meeting-form__error {
+  color: var(--tone-red-fg);
+  font-size: var(--text-sm);
+}
+
+.meeting-form__sprints-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
   color: var(--tone-red-fg);
   font-size: var(--text-sm);
 }

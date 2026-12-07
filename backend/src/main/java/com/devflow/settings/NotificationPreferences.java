@@ -40,7 +40,7 @@ public class NotificationPreferences {
             case "mention" -> mentions;
             case "discussion" -> discussions;
             case "bug_status" -> bugUpdates;
-            case "meeting_invite", "meeting_reminder", "meeting_work" -> meetings;
+            case "meeting_invite", "meeting_reminder", "meeting_work", "meeting_action" -> meetings;
             default -> true;
         };
     }

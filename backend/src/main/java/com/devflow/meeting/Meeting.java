@@ -64,6 +64,14 @@ public class Meeting {
     /** Null: the project's call link. */
     private String url;
 
+    /** general, standup, bug_review or sprint_review (MeetingTypes). */
+    @Column(name = "meeting_type")
+    private String meetingType = MeetingTypes.GENERAL;
+
+    /** The sprint a Sprint Review is about; null for other types. */
+    @Column(name = "sprint_id")
+    private String sprintId;
+
     @Column(name = "created_by")
     private String createdBy;
 
@@ -109,7 +117,22 @@ public class Meeting {
             agendaItems = new ArrayList<>(agenda);
         }
         url = values.url();
+        // Changing the type keeps the agenda (above, only what was sent) and what the old type recorded.
+        meetingType = values.meetingType();
+        sprintId = MeetingTypes.SPRINT_REVIEW.equals(meetingType) ? values.sprintId() : null;
         updatedAt = now;
+    }
+
+    public boolean isOfType(String type) {
+        return type.equals(meetingType);
+    }
+
+    public String getMeetingType() {
+        return meetingType;
+    }
+
+    public String getSprintId() {
+        return sprintId;
     }
 
     void cancel(String userId, Instant now) {
