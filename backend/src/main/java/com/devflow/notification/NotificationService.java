@@ -112,7 +112,7 @@ public class NotificationService {
             case "test_failed" -> ProjectPermission.VIEW_QA;
             case "deploy" -> ProjectPermission.VIEW_RELEASES;
             case "meeting_invite", "meeting_reminder", "meeting_work", "meeting_action", "meeting_file",
-                    "meeting_minutes" ->
+                    "meeting_minutes", "meeting_followup" ->
                     ProjectPermission.VIEW_MEETINGS;
             default -> ProjectPermission.VIEW;
         };
