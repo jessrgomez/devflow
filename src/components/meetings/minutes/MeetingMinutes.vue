@@ -429,6 +429,7 @@ async function removeDocument(file) {
           :project-key="project.key"
           :progress="minutes.published ? minutes.items : []"
           :tasks="minutes.tasks"
+          :decision-numbers="minutes.published ? (minutes.decisionNumbers ?? []) : []"
           :updating="updating"
           @update-item="updateItem"
         />
