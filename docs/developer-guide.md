@@ -862,6 +862,13 @@ announces calls and schedules meetings with reminders. It does not host video.
 - **Notifications:** invites, time changes and cancellations notify the people invited, and a reminder goes
   out 10 minutes before each occurrence (once, however many servers run the job), as a notification and, on
   open pages, a toast with Join. Settings › Notifications has a "Meetings and calls" switch.
+- **Follow-up reminders:** the action items of published minutes (with an owner and a due date, not done or
+  cancelled; one linked to a task follows the task) and the open blockers of Daily Standups (with a
+  follow-up date) are reminded about the day before they're due and the day after they passed, from 9:00 in
+  the meeting's time zone. The owner is told (a blocker's responsible person, else its reporter); when it's
+  overdue, the meeting's organizer too. Each reminder goes out once per date (a new date brings new ones),
+  never for archived minutes or cancelled meetings, under the "Meetings and calls" switch. An action item's
+  reminder opens its minutes.
 - **Dashboard:** "Today's meetings", across your projects, with Join for the one that's on or next.
 - **Permissions** (role permission matrix, new "Meetings" group): `meetings.view` (see meetings and join calls)
   and `meetings.start_call` for every role, viewers included (starting a call changes nothing in the project,

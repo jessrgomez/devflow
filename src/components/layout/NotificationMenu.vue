@@ -28,6 +28,7 @@ const TYPE_ICONS = {
   meeting_action: 'check-circle',
   meeting_file: 'paperclip',
   meeting_minutes: 'file',
+  meeting_followup: 'clock',
 }
 
 const workspace = useWorkspaceStore()
@@ -137,6 +138,11 @@ function openNotification(item) {
                 <span class="notification__target">{{ item.target }}</span>
                 {{ item.message }}
               </span>
+              <!-- A follow-up reminder is DevFlow's own: "Action item due tomorrow: Fix the saved-card flow". -->
+              <span v-else-if="item.type === 'meeting_followup'" class="notification__text">
+                <strong>{{ item.message }}:</strong>
+                {{ item.target }}
+              </span>
               <!-- Your task linked to a meeting: "Alex Rivera linked WEB-147 to “Daily standup”". -->
               <span v-else-if="item.type === 'meeting_work'" class="notification__text">
                 <strong>{{ item.actor?.name ?? 'Someone' }}</strong>
@@ -149,7 +155,8 @@ function openNotification(item) {
                 {{ item.message }}
                 <span class="notification__target">{{ item.target }}</span>
               </span>
-              <span v-if="item.excerpt && item.type !== 'meeting_work'" class="notification__excerpt">“{{ item.excerpt }}”</span>
+              <span v-if="item.type === 'meeting_followup' && item.excerpt" class="notification__excerpt">{{ item.excerpt }}</span>
+              <span v-else-if="item.excerpt && item.type !== 'meeting_work'" class="notification__excerpt">“{{ item.excerpt }}”</span>
               <span class="notification__meta">
                 <span class="task-key">{{ item.projectKey }}</span>
                 · {{ formatRelativeTime(item.createdAt) }}
@@ -299,6 +306,11 @@ function openNotification(item) {
 .notification__icon--deploy {
   background: var(--tone-teal-bg);
   color: var(--tone-teal-fg);
+}
+
+.notification__icon--meeting_followup {
+  background: var(--tone-amber-bg);
+  color: var(--tone-amber-fg);
 }
 
 .notification__body {

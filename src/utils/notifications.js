@@ -12,6 +12,9 @@
  *           <meeting>", excerpt the file names)
  *         | meeting_minutes (a meeting's minutes published, revised or uploaded: "<actor> published the minutes
  *           of <meeting>", excerpt the date; action items assigned to you come as meeting_action)
+ *         | meeting_followup (DevFlow's own reminder about an action item or standup blocker due tomorrow, or
+ *           overdue: "<message>: <target>", e.g. "Action item due tomorrow: Fix the saved-card flow"; excerpt
+ *           "From <meeting> (<date>)", or "For <owner> · From ..." for the organizer)
  *   message + target  rendered as "<actor> <message> <target>", e.g. "mentioned you in #general"
  *   excerpt           optional quote (the message text for mentions and discussions)
  *   subject           what the notification opens, or null:
@@ -21,6 +24,7 @@
  *     { type: 'bug', taskKey }           (the bug's page in Issues & Bugs)
  *     { type: 'test_case', caseKey }
  *     { type: 'meeting', meetingId }     (the meeting in Meetings)
+ *     { type: 'meeting', meetingId, minutesDate }  (the meeting, with that date's minutes open)
  */
 
 /** The page a notification opens, as a router location, or null if it has none (e.g. deploys). */
@@ -52,7 +56,9 @@ export function notificationLink(notification, projectKey) {
     return { name: 'qa', params: { projectKey }, query: { case: subject.caseKey } }
   }
   if (subject.type === 'meeting') {
-    return { name: 'meetings', params: { projectKey }, query: { meeting: subject.meetingId } }
+    const query = { meeting: subject.meetingId }
+    if (subject.minutesDate) query.minutes = subject.minutesDate
+    return { name: 'meetings', params: { projectKey }, query }
   }
   return null
 }

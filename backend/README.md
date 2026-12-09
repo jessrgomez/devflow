@@ -255,7 +255,7 @@ endpoints it maps to.
 | GET    | `/admin/audit-log?userId=&page=&size=` | Admins: account operations, newest first | `accountService.fetchAccountHistory` |
 | GET    | `/me` | The signed-in user | (the session answer has it too) |
 | PATCH  | `/me` | Your own `{ name?, title?, avatarColor? }`; email and role can't change here | `settingsService.updateProfile` |
-| GET    | `/me/preferences` | Your notification settings `{ assigned, mentions, discussions, bugUpdates, meetings }` (`meetings`: invites, changes, cancellations and reminders) | `settingsService.fetchPreferences` |
+| GET    | `/me/preferences` | Your notification settings `{ assigned, mentions, discussions, bugUpdates, meetings }` (`meetings`: invites, changes, cancellations, reminders and follow-up reminders) | `settingsService.fetchPreferences` |
 | PATCH  | `/me/preferences` | Any of those; a kind that's off isn't created for you | `settingsService.updatePreferences` |
 | GET    | `/workspace` | `{ name, sessionTimeoutMinutes }`, for every signed-in page | `settingsService.fetchWorkspace` |
 | GET    | `/admin/settings` | Admins (`settings.manage_system`): the workspace settings, the timeout choices and a read-only `security` overview | `settingsService.fetchSystemSettings` |
@@ -291,7 +291,7 @@ endpoints it maps to.
 | GET    | `/channels/{channelId}/messages`, `/tasks/{taskId}/messages` | `{ messages, lastReadAt }`; a message's `kind` is `user`, or `system` for DevFlow Bot ("Project created"); a bot message may have a `linkUrl` it offers as a button (a call link) | `chatService.fetchConversation` |
 | POST   | `/channels/{channelId}/messages`, `/tasks/{taskId}/messages` | Posts `{ body }`; returns `{ message, notifiedUserIds }` | `chatService.postMessage` |
 | PUT    | `/channels/{channelId}/read`, `/tasks/{taskId}/read` | Marks the conversation (and your notifications about it) read; returns `{ lastReadAt }` | `chatService.markConversationRead` |
-| GET    | `/notifications` | Your notifications, newest first, each with its `actor` | `notificationService.fetchNotifications` |
+| GET    | `/notifications` | Your notifications, newest first, each with its `actor`. `meeting_followup`: DevFlow's reminder about an action item or standup blocker due tomorrow or overdue (`message` "Action item due tomorrow", `target` the item, `excerpt` the meeting and date); its `subject` `{ type: meeting, meetingId, minutesDate }` opens the minutes | `notificationService.fetchNotifications` |
 | PATCH  | `/notifications` | `{ ids, read: true }`; returns `{ ids }` that changed | `notificationService.markNotificationsRead` |
 | GET    | `/live` | WebSocket: pushes every saved change (see Live updates) | `liveService.js` |
 | GET    | `/projects/{projectId}/releases` | The project's releases, newest first | `releaseService.fetchProjectReleases` |
@@ -558,6 +558,11 @@ src/main/resources/
                                        version, never changed), meeting_minutes_action_items (published items'
                                        progress, task_id); meeting_attachments.category ('file'|'minutes') and
                                        occurrence_date
+  db/migration/V21__project_decisions.sql  Decision Log: project_decisions (number per project, title, rationale,
+                                       decided_on, decider_ids JSON, source manual|minutes, status, superseded_by,
+                                       version) and project_decision_links (tasks and bugs)
+  db/migration/V22__follow_up_reminders.sql  follow_up_reminders (kind, item_id, stage due_soon|overdue, due_date:
+                                       each reminder sent once) and notifications.subject_minutes_date
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links
