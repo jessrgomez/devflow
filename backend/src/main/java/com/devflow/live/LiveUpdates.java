@@ -124,6 +124,15 @@ public class LiveUpdates {
         toEveryone("meeting.minutes", projectId, java.util.Map.of("meetingId", meetingId));
     }
 
+    /**
+     * The project's decision log changed (a decision recorded, edited or its status changed, or minutes
+     * published): open Decision Logs reload it with their own access, so nothing of it goes out. A
+     * "meeting." event, so only people who see Meetings get it (LiveConnections).
+     */
+    public void meetingDecisionsChanged(String projectId) {
+        toEveryone("meeting.decisions", projectId, java.util.Map.of("projectId", projectId));
+    }
+
     /** Someone started a call on the project's call link: open pages offer "Join". */
     public void callStarted(com.devflow.meeting.CallResponse call) {
         toEveryone("call.started", call.projectId(), call);

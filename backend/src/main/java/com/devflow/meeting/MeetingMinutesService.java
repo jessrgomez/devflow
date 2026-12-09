@@ -11,6 +11,7 @@ import com.devflow.common.NotFoundException;
 import com.devflow.common.Text;
 import com.devflow.common.TimeSource;
 import com.devflow.common.ValidationException;
+import com.devflow.decision.DecisionService;
 import com.devflow.live.LiveUpdates;
 import com.devflow.meeting.MeetingAttachmentResponses.Attachment;
 import com.devflow.meeting.MeetingWorkflows.Context;
@@ -112,10 +113,12 @@ public class MeetingMinutesService {
     private final CurrentUser currentUser;
     private final UserRepository users;
     private final TimeSource time;
+    private final DecisionService decisions;
 
     public MeetingMinutesService(MeetingWorkflows workflows, MeetingAttachmentService attachments, JdbcTemplate jdbc,
             JsonMapper json, ActivityService activity, NotificationService notifications, LiveUpdates live,
-            ChatService chat, CurrentUser currentUser, UserRepository users, TimeSource time) {
+            ChatService chat, CurrentUser currentUser, UserRepository users, TimeSource time,
+            DecisionService decisions) {
         this.workflows = workflows;
         this.attachments = attachments;
         this.jdbc = jdbc;
@@ -127,6 +130,7 @@ public class MeetingMinutesService {
         this.currentUser = currentUser;
         this.users = users;
         this.time = time;
+        this.decisions = decisions;
     }
 
     /** A row of meeting_minutes. draft: the working copy's JSON, or null. */
@@ -256,6 +260,9 @@ public class MeetingMinutesService {
                 + " published_by = ?, published_at = ?, version = version + 1 where id = ?",
                 revision == 1 ? "published" : "revised", revision, workflows.me(), utcNow, workflows.me(), utcNow, row.id());
         syncItems(row.id(), content.actionItems(), utcNow);
+        // The decisions go into the project's Decision Log (removed ones are withdrawn there).
+        decisions.syncFromMinutes(context.project(), context.meeting().getId(), context.meeting().getTitle(), row.id(),
+                row.date(), revision, content.decisions(), content.attendeeIds());
 
         String title = context.meeting().getTitle();
         String what = revision == 1 ? "published the minutes of" : "revised the minutes of";
@@ -723,7 +730,8 @@ public class MeetingMinutesService {
         return new Detail(row.id(), row.meetingId(), row.date(), row.status(), row.revision(), row.version(),
                 row.isPublished() && row.draft() != null, published, draft, revisions, items, tasks(taskIds, context),
                 files, permissions, row.createdBy(), row.createdAt(), row.updatedBy(), row.updatedAt(), row.archivedBy(),
-                row.archivedAt());
+                row.archivedAt(), published == null ? List.of()
+                        : decisions.numbersFor(row.id(), published.content().decisions()));
     }
 
     /** The linked tasks the signed-in user may see (bugs need Issues & Bugs), by id. */

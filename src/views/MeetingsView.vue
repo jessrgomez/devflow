@@ -12,6 +12,9 @@
  * kind: Daily Standups, Bug Reviews, Sprint Reviews. The opened meeting shows its kind's own section
  * (MeetingWorkflow) above its related tasks and issues, then its attached files (MeetingAttachments) and
  * its Minutes of Meeting (MeetingMinutes; ?minutes=<date> opens a date's minutes).
+ *
+ * Tabs (online and outside demo mode): Meetings, and the project's Decision Log (?tab=decisions;
+ * DecisionLog, where ?decision=<number> highlights one).
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -26,6 +29,7 @@ import MeetingMinutes from '@/components/meetings/minutes/MeetingMinutes.vue'
 import MeetingFormDialog from '@/components/meetings/MeetingFormDialog.vue'
 import MeetingWorkItems from '@/components/meetings/MeetingWorkItems.vue'
 import MeetingWorkflow from '@/components/meetings/workflows/MeetingWorkflow.vue'
+import DecisionLog from '@/components/meetings/decisions/DecisionLog.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { usePermissions } from '@/composables/usePermissions.js'
@@ -89,12 +93,35 @@ watch(
   { immediate: true },
 )
 
+// ---------- Tabs (?tab=): the meetings, or the project's Decision Log (needs the server) ----------
+const showsDecisions = computed(() => !IS_DEMO && !auth.isOffline)
+const tab = computed(() => (showsDecisions.value && route.query.tab === 'decisions' ? 'decisions' : 'meetings'))
+const tabLink = (key) => {
+  const query = { ...route.query }
+  delete query.meeting
+  delete query.minutes
+  delete query.decision
+  if (key === 'decisions') {
+    delete query.view
+    query.tab = 'decisions'
+  } else {
+    delete query.tab
+  }
+  return { query }
+}
+
 watch(
   project,
   (current) => {
-    if (!current) return
-    workspace.selectProject(current.id)
-    document.title = `Meetings · ${current.name} · DevFlow`
+    if (current) workspace.selectProject(current.id)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => [project.value?.name, tab.value],
+  ([name, current]) => {
+    if (name) document.title = `${current === 'decisions' ? 'Decisions' : 'Meetings'} · ${name} · DevFlow`
   },
   { immediate: true },
 )
@@ -318,217 +345,249 @@ async function cancel(meeting) {
         <CallActions :project="project" />
       </section>
 
-      <nav v-if="showsViews" class="meeting-views" aria-label="Meeting views">
+      <nav v-if="showsDecisions" class="meetings-tabs" aria-label="Meetings page">
         <RouterLink
-          v-for="option in MEETING_VIEWS"
-          :key="option.key"
-          :to="viewLink(option.key)"
-          class="meeting-views__link"
-          :class="{ 'is-active': view === option.key }"
-          :aria-current="view === option.key ? 'page' : undefined"
+          :to="tabLink('meetings')"
+          class="meetings-tabs__link"
+          :class="{ 'is-active': tab === 'meetings' }"
+          :aria-current="tab === 'meetings' ? 'page' : undefined"
         >
-          {{ option.label }}
+          <AppIcon name="calendar" :size="16" />
+          Meetings
+        </RouterLink>
+        <RouterLink
+          :to="tabLink('decisions')"
+          class="meetings-tabs__link"
+          :class="{ 'is-active': tab === 'decisions' }"
+          :aria-current="tab === 'decisions' ? 'page' : undefined"
+        >
+          <AppIcon name="flag" :size="16" />
+          Decisions
         </RouterLink>
       </nav>
 
-      <section
-        v-if="showsHighlighted"
-        class="meeting-card meeting-card--single"
-        :class="{ 'is-cancelled': highlighted.cancelledAt }"
-        aria-label="The meeting you opened"
-      >
-        <div class="meeting-card__body">
-          <p class="meeting-card__title">
-            {{ highlighted.title }}
-            <BaseBadge v-if="meetingTypeOf(highlighted) !== 'general'" :tone="getMeetingTypeMeta(meetingTypeOf(highlighted)).tone">
-              {{ getMeetingTypeMeta(meetingTypeOf(highlighted)).label }}
-            </BaseBadge>
-            <BaseBadge v-if="highlighted.cancelledAt" tone="red">Cancelled</BaseBadge>
-          </p>
-          <p class="meeting-card__meta">
-            {{ repeatLabel(highlighted) }} · {{ formatMeetingDay(highlighted.occurrences[0] ?? highlighted.startsAt) }},
-            {{ formatMeetingTime(highlighted.occurrences[0] ?? highlighted.startsAt) }} ·
-            {{ formatDuration(highlighted.durationMinutes) }} · {{ invitedLabel(highlighted) }}
-          </p>
-          <p v-if="highlighted.agenda" class="meeting-card__agenda">{{ highlighted.agenda }}</p>
-          <MeetingAgenda :meeting="highlighted" open show-empty />
-        </div>
-        <MeetingWorkflow
-          v-if="showsWorkItems"
-          :key="highlighted.id"
-          class="meeting-card__work"
-          :meeting="highlighted"
-          :project="project"
-        />
-        <MeetingWorkItems
-          v-if="showsWorkItems"
-          class="meeting-card__work"
-          :meeting="highlighted"
-          :project="project"
-          :can-manage="canManage"
-          :can-see-bugs="canSeeBugs"
-          :can-create-tasks="canCreateTasks"
-        />
-        <MeetingAttachments
-          v-if="showsWorkItems"
-          :key="`files-${highlighted.id}`"
-          class="meeting-card__work"
-          :meeting="highlighted"
-          :project="project"
-        />
-        <MeetingMinutes
-          v-if="showsWorkItems"
-          :key="`minutes-${highlighted.id}`"
-          class="meeting-card__work"
-          :meeting="highlighted"
-          :project="project"
-          :can-create-tasks="canCreateTasks"
-        />
-      </section>
-
-      <StateMessage
-        v-if="data.status.value === 'error'"
-        variant="error"
-        title="Couldn't load meetings"
-        :description="data.error.value?.message"
-        retryable
-        @retry="data.reload()"
+      <DecisionLog
+        v-if="tab === 'decisions'"
+        :key="`decisions-${project.id}`"
+        :project="project"
+        :members="members"
+        :users-by-id="workspace.usersById"
+        :current-user-id="auth.user?.id ?? null"
       />
 
-      <div v-else-if="isLoading" class="meetings-list" aria-busy="true" aria-label="Loading meetings">
-        <span v-for="n in 3" :key="n" class="skeleton" style="height: 76px; border-radius: 8px" />
-      </div>
+      <template v-else>
+        <nav v-if="showsViews" class="meeting-views" aria-label="Meeting views">
+          <RouterLink
+            v-for="option in MEETING_VIEWS"
+            :key="option.key"
+            :to="viewLink(option.key)"
+            class="meeting-views__link"
+            :class="{ 'is-active': view === option.key }"
+            :aria-current="view === option.key ? 'page' : undefined"
+          >
+            {{ option.label }}
+          </RouterLink>
+        </nav>
 
-      <StateMessage
-        v-else-if="days.length === 0"
-        icon="calendar"
-        :title="emptyTitle"
-        :description="
-          canManage
-            ? 'Schedule a standup, a planning session or a review. Everyone invited gets a reminder 10 minutes before.'
-            : 'Meetings scheduled for this project will be listed here.'
-        "
-        class="meetings-page__state"
-      >
-        <button v-if="canManage" type="button" class="btn btn--primary btn--sm" @click="openSchedule">
-          Schedule meeting
-        </button>
-      </StateMessage>
-
-      <div v-else class="meetings-list">
-        <section v-for="day in days" :key="day.day" class="meetings-day" :aria-label="day.day">
-          <h2 class="meetings-day__title">{{ day.day }}</h2>
-          <ul role="list" class="meetings-day__items">
-            <li
-              v-for="item in day.items"
-              :key="item.key"
-              class="meeting-card"
-              :class="{
-                'is-live': isLive(item, now),
-                'is-past': isPast(item),
-                'is-highlighted': item.meeting.id === requestedId,
-              }"
-            >
-              <div class="meeting-card__time">
-                <strong>{{ formatMeetingTime(item.startsAt) }}</strong>
-                <span>{{ formatMeetingTime(item.endsAt) }}</span>
-              </div>
-              <div class="meeting-card__body">
-                <p class="meeting-card__title">
-                  <RouterLink :to="{ query: { ...route.query, meeting: item.meeting.id, minutes: undefined } }" class="meeting-card__link">
-                    {{ item.meeting.title }}
-                  </RouterLink>
-                  <BaseBadge
-                    v-if="meetingTypeOf(item.meeting) !== 'general'"
-                    :tone="getMeetingTypeMeta(meetingTypeOf(item.meeting)).tone"
-                  >
-                    {{ getMeetingTypeMeta(meetingTypeOf(item.meeting)).label }}
-                  </BaseBadge>
-                  <BaseBadge v-if="isLive(item, now)" tone="teal" dot>Now</BaseBadge>
-                </p>
-                <p class="meeting-card__meta">
-                  {{ repeatLabel(item.meeting) }} · {{ formatDuration(item.meeting.durationMinutes) }} ·
-                  {{ invitedLabel(item.meeting) }}
-                  <template v-if="zoneNote(item.meeting, item.startsAt, viewerZone)">
-                    · {{ zoneNote(item.meeting, item.startsAt, viewerZone) }}
-                  </template>
-                </p>
-                <p v-if="item.meeting.agenda" class="meeting-card__agenda">{{ item.meeting.agenda }}</p>
-                <MeetingAgenda
-                  :meeting="item.meeting"
-                  :open="item.key === openedKey"
-                  :show-empty="item.key === openedKey"
-                />
-                <p class="meeting-card__by">Scheduled by {{ nameOf(item.meeting.createdBy) }}</p>
-              </div>
-              <div class="meeting-card__actions">
-                <a
-                  v-if="joinUrlOf(item.meeting) && !isPast(item) && !auth.isOffline"
-                  :href="joinUrlOf(item.meeting)"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="btn btn--sm"
-                  :class="isLive(item, now) ? 'btn--primary' : 'btn--secondary'"
-                >
-                  <AppIcon name="video" :size="16" />
-                  Join
-                </a>
-                <template v-if="canManage">
-                  <button
-                    type="button"
-                    class="btn btn--ghost btn--sm"
-                    :aria-label="`Edit ${item.meeting.title}`"
-                    @click="openEdit(item.meeting)"
-                  >
-                    <AppIcon name="pencil" :size="16" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn--ghost btn--sm"
-                    :aria-label="`Cancel ${item.meeting.title}`"
-                    @click="cancel(item.meeting)"
-                  >
-                    <AppIcon name="ban" :size="16" />
-                    Cancel
-                  </button>
-                </template>
-              </div>
-              <MeetingWorkflow
-                v-if="showsWorkItems && item.key === openedKey"
-                :key="item.meeting.id"
-                class="meeting-card__work"
-                :meeting="item.meeting"
-                :project="project"
-              />
-              <MeetingWorkItems
-                v-if="showsWorkItems && item.key === openedKey"
-                class="meeting-card__work"
-                :meeting="item.meeting"
-                :project="project"
-                :can-manage="canManage"
-                :can-see-bugs="canSeeBugs"
-                :can-create-tasks="canCreateTasks"
-              />
-              <MeetingAttachments
-                v-if="showsWorkItems && item.key === openedKey"
-                :key="`files-${item.meeting.id}`"
-                class="meeting-card__work"
-                :meeting="item.meeting"
-                :project="project"
-              />
-              <MeetingMinutes
-                v-if="showsWorkItems && item.key === openedKey"
-                :key="`minutes-${item.meeting.id}`"
-                class="meeting-card__work"
-                :meeting="item.meeting"
-                :project="project"
-                :can-create-tasks="canCreateTasks"
-              />
-            </li>
-          </ul>
+        <section
+          v-if="showsHighlighted"
+          class="meeting-card meeting-card--single"
+          :class="{ 'is-cancelled': highlighted.cancelledAt }"
+          aria-label="The meeting you opened"
+        >
+          <div class="meeting-card__body">
+            <p class="meeting-card__title">
+              {{ highlighted.title }}
+              <BaseBadge v-if="meetingTypeOf(highlighted) !== 'general'" :tone="getMeetingTypeMeta(meetingTypeOf(highlighted)).tone">
+                {{ getMeetingTypeMeta(meetingTypeOf(highlighted)).label }}
+              </BaseBadge>
+              <BaseBadge v-if="highlighted.cancelledAt" tone="red">Cancelled</BaseBadge>
+            </p>
+            <p class="meeting-card__meta">
+              {{ repeatLabel(highlighted) }} · {{ formatMeetingDay(highlighted.occurrences[0] ?? highlighted.startsAt) }},
+              {{ formatMeetingTime(highlighted.occurrences[0] ?? highlighted.startsAt) }} ·
+              {{ formatDuration(highlighted.durationMinutes) }} · {{ invitedLabel(highlighted) }}
+            </p>
+            <p v-if="highlighted.agenda" class="meeting-card__agenda">{{ highlighted.agenda }}</p>
+            <MeetingAgenda :meeting="highlighted" open show-empty />
+          </div>
+          <MeetingWorkflow
+            v-if="showsWorkItems"
+            :key="highlighted.id"
+            class="meeting-card__work"
+            :meeting="highlighted"
+            :project="project"
+          />
+          <MeetingWorkItems
+            v-if="showsWorkItems"
+            class="meeting-card__work"
+            :meeting="highlighted"
+            :project="project"
+            :can-manage="canManage"
+            :can-see-bugs="canSeeBugs"
+            :can-create-tasks="canCreateTasks"
+          />
+          <MeetingAttachments
+            v-if="showsWorkItems"
+            :key="`files-${highlighted.id}`"
+            class="meeting-card__work"
+            :meeting="highlighted"
+            :project="project"
+          />
+          <MeetingMinutes
+            v-if="showsWorkItems"
+            :key="`minutes-${highlighted.id}`"
+            class="meeting-card__work"
+            :meeting="highlighted"
+            :project="project"
+            :can-create-tasks="canCreateTasks"
+          />
         </section>
-      </div>
+
+        <StateMessage
+          v-if="data.status.value === 'error'"
+          variant="error"
+          title="Couldn't load meetings"
+          :description="data.error.value?.message"
+          retryable
+          @retry="data.reload()"
+        />
+
+        <div v-else-if="isLoading" class="meetings-list" aria-busy="true" aria-label="Loading meetings">
+          <span v-for="n in 3" :key="n" class="skeleton" style="height: 76px; border-radius: 8px" />
+        </div>
+
+        <StateMessage
+          v-else-if="days.length === 0"
+          icon="calendar"
+          :title="emptyTitle"
+          :description="
+            canManage
+              ? 'Schedule a standup, a planning session or a review. Everyone invited gets a reminder 10 minutes before.'
+              : 'Meetings scheduled for this project will be listed here.'
+          "
+          class="meetings-page__state"
+        >
+          <button v-if="canManage" type="button" class="btn btn--primary btn--sm" @click="openSchedule">
+            Schedule meeting
+          </button>
+        </StateMessage>
+
+        <div v-else class="meetings-list">
+          <section v-for="day in days" :key="day.day" class="meetings-day" :aria-label="day.day">
+            <h2 class="meetings-day__title">{{ day.day }}</h2>
+            <ul role="list" class="meetings-day__items">
+              <li
+                v-for="item in day.items"
+                :key="item.key"
+                class="meeting-card"
+                :class="{
+                  'is-live': isLive(item, now),
+                  'is-past': isPast(item),
+                  'is-highlighted': item.meeting.id === requestedId,
+                }"
+              >
+                <div class="meeting-card__time">
+                  <strong>{{ formatMeetingTime(item.startsAt) }}</strong>
+                  <span>{{ formatMeetingTime(item.endsAt) }}</span>
+                </div>
+                <div class="meeting-card__body">
+                  <p class="meeting-card__title">
+                    <RouterLink :to="{ query: { ...route.query, meeting: item.meeting.id, minutes: undefined } }" class="meeting-card__link">
+                      {{ item.meeting.title }}
+                    </RouterLink>
+                    <BaseBadge
+                      v-if="meetingTypeOf(item.meeting) !== 'general'"
+                      :tone="getMeetingTypeMeta(meetingTypeOf(item.meeting)).tone"
+                    >
+                      {{ getMeetingTypeMeta(meetingTypeOf(item.meeting)).label }}
+                    </BaseBadge>
+                    <BaseBadge v-if="isLive(item, now)" tone="teal" dot>Now</BaseBadge>
+                  </p>
+                  <p class="meeting-card__meta">
+                    {{ repeatLabel(item.meeting) }} · {{ formatDuration(item.meeting.durationMinutes) }} ·
+                    {{ invitedLabel(item.meeting) }}
+                    <template v-if="zoneNote(item.meeting, item.startsAt, viewerZone)">
+                      · {{ zoneNote(item.meeting, item.startsAt, viewerZone) }}
+                    </template>
+                  </p>
+                  <p v-if="item.meeting.agenda" class="meeting-card__agenda">{{ item.meeting.agenda }}</p>
+                  <MeetingAgenda
+                    :meeting="item.meeting"
+                    :open="item.key === openedKey"
+                    :show-empty="item.key === openedKey"
+                  />
+                  <p class="meeting-card__by">Scheduled by {{ nameOf(item.meeting.createdBy) }}</p>
+                </div>
+                <div class="meeting-card__actions">
+                  <a
+                    v-if="joinUrlOf(item.meeting) && !isPast(item) && !auth.isOffline"
+                    :href="joinUrlOf(item.meeting)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="btn btn--sm"
+                    :class="isLive(item, now) ? 'btn--primary' : 'btn--secondary'"
+                  >
+                    <AppIcon name="video" :size="16" />
+                    Join
+                  </a>
+                  <template v-if="canManage">
+                    <button
+                      type="button"
+                      class="btn btn--ghost btn--sm"
+                      :aria-label="`Edit ${item.meeting.title}`"
+                      @click="openEdit(item.meeting)"
+                    >
+                      <AppIcon name="pencil" :size="16" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn--ghost btn--sm"
+                      :aria-label="`Cancel ${item.meeting.title}`"
+                      @click="cancel(item.meeting)"
+                    >
+                      <AppIcon name="ban" :size="16" />
+                      Cancel
+                    </button>
+                  </template>
+                </div>
+                <MeetingWorkflow
+                  v-if="showsWorkItems && item.key === openedKey"
+                  :key="item.meeting.id"
+                  class="meeting-card__work"
+                  :meeting="item.meeting"
+                  :project="project"
+                />
+                <MeetingWorkItems
+                  v-if="showsWorkItems && item.key === openedKey"
+                  class="meeting-card__work"
+                  :meeting="item.meeting"
+                  :project="project"
+                  :can-manage="canManage"
+                  :can-see-bugs="canSeeBugs"
+                  :can-create-tasks="canCreateTasks"
+                />
+                <MeetingAttachments
+                  v-if="showsWorkItems && item.key === openedKey"
+                  :key="`files-${item.meeting.id}`"
+                  class="meeting-card__work"
+                  :meeting="item.meeting"
+                  :project="project"
+                />
+                <MeetingMinutes
+                  v-if="showsWorkItems && item.key === openedKey"
+                  :key="`minutes-${item.meeting.id}`"
+                  class="meeting-card__work"
+                  :meeting="item.meeting"
+                  :project="project"
+                  :can-create-tasks="canCreateTasks"
+                />
+              </li>
+            </ul>
+          </section>
+        </div>
+      </template>
 
       <MeetingFormDialog
         :open="dialog.open"
@@ -708,6 +767,34 @@ async function cancel(meeting) {
 
 .meeting-card__work {
   flex-basis: 100%;
+}
+
+.meetings-tabs {
+  display: flex;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.meetings-tabs__link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--color-text-secondary);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+
+.meetings-tabs__link:hover {
+  color: var(--color-text);
+}
+
+.meetings-tabs__link.is-active {
+  border-bottom-color: var(--tone-blue-fg);
+  color: var(--color-text);
 }
 
 .meeting-views {
