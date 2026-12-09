@@ -182,9 +182,13 @@ class MeetingMinutesIT extends ApiIntegrationTest {
                 .andExpect(jsonPath("$.draft").value(nullValue()))
                 .andExpect(jsonPath("$.permissions.canRevise").value(false));
         getJson("/api/meeting-minutes/" + minutesId() + "/revisions/1").andExpect(status().isOk());
-        getJson("/api/projects/p-web/activity?limit=1")
-                .andExpect(jsonPath("$[0].action").value("revised the minutes of"))
-                .andExpect(jsonPath("$[0].target").value("Sprint review prep"));
+        // Publishing also updates the Decision Log (the new decision logged, the two removed ones withdrawn)
+        // in the same instant: the three newest entries, in any order.
+        getJson("/api/projects/p-web/activity?limit=3")
+                .andExpect(jsonPath("$[*].action", hasItems("revised the minutes of",
+                        "logged a decision from the minutes of", "withdrew 2 decisions removed from the minutes of")))
+                .andExpect(jsonPath("$[*].target", contains("Sprint review prep", "Sprint review prep",
+                        "Sprint review prep")));
     }
 
     @Test
