@@ -2,7 +2,8 @@
 /*
  * Minutes as read: the meeting's information, each section, the action items with their progress now
  * (a linked task's own status; the owner or a writer may change an unlinked item's status, which needs
- * no new revision), and the next meeting. Plain text only (never HTML).
+ * no new revision), and the next meeting. Plain text only (never HTML). Published decisions link to their
+ * entry in the project's Decision Log.
  */
 import { computed } from 'vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
@@ -21,6 +22,8 @@ const props = defineProps({
   tasks: { type: Object, default: () => ({}) },
   /** Ids of items whose status is being saved. */
   updating: { type: Array, default: () => [] },
+  /** The Decision Log number of each decision, in order (null: not in the log); empty to show no links. */
+  decisionNumbers: { type: Array, default: () => [] },
   /** The sections' heading level: h4 on the page (under the section's h3), h3 in a dialog. */
   headingTag: { type: String, default: 'h4' },
 })
@@ -45,11 +48,16 @@ const next = computed(() => {
 })
 const lists = computed(() =>
   [
-    ['Discussion points', props.content.discussion],
-    ['Important observations', props.content.observations],
-    ['Decisions made', props.content.decisions],
+    ['Discussion points', props.content.discussion, false],
+    ['Important observations', props.content.observations, false],
+    ['Decisions made', props.content.decisions, true],
   ].filter(([, entries]) => entries?.length),
 )
+/** The Decision Log entry of the decision at this position, as a link (or null). */
+function decisionLink(index) {
+  const number = props.decisionNumbers[index]
+  return number ? { name: 'meetings', params: { projectKey: props.projectKey }, query: { tab: 'decisions', decision: String(number) } } : null
+}
 const canUpdate = (item) => !item.taskId && Boolean(progressById.value[item.id]?.canUpdate)
 </script>
 
@@ -95,10 +103,20 @@ const canUpdate = (item) => !item.taskId && Boolean(progressById.value[item.id]?
       </ol>
     </section>
 
-    <section v-for="[title, entries] in lists" :key="title" class="minutes-view__section">
+    <section v-for="[title, entries, areDecisions] in lists" :key="title" class="minutes-view__section">
       <component :is="headingTag" class="minutes-view__heading">{{ title }}</component>
       <ul class="minutes-view__list">
-        <li v-for="(entry, index) in entries" :key="index" class="minutes-view__text">{{ entry }}</li>
+        <li v-for="(entry, index) in entries" :key="index" class="minutes-view__text">
+          {{ entry }}
+          <RouterLink
+            v-if="areDecisions && decisionLink(index)"
+            :to="decisionLink(index)"
+            class="minutes-view__decision-link"
+            :aria-label="`Decision #${decisionNumbers[index]} in the Decision Log`"
+          >
+            #{{ decisionNumbers[index] }}
+          </RouterLink>
+        </li>
       </ul>
     </section>
 
@@ -195,6 +213,13 @@ const canUpdate = (item) => !item.taskId && Boolean(progressById.value[item.id]?
 .minutes-view__text {
   overflow-wrap: anywhere;
   white-space: pre-line;
+}
+
+.minutes-view__decision-link {
+  margin-left: var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
 }
 
 .minutes-view__muted {

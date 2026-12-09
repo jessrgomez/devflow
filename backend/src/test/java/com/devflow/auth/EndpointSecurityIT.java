@@ -248,6 +248,15 @@ class EndpointSecurityIT extends ApiIntegrationTest {
                     "{\"status\": \"done\"}", Scope.PROJECT_WRITE),
             e("GET", "/api/meeting-minutes/{minutesId}/export", "/api/meeting-minutes/mm-test/export", null,
                     Scope.PROJECT_READ),
+            // Decision Log (dec-test: a decision of Customer Portal, added in typedMeetings()).
+            e("GET", "/api/projects/{projectId}/decisions", "/api/projects/p-web/decisions", null, Scope.PROJECT_READ),
+            e("POST", "/api/projects/{projectId}/decisions", "/api/projects/p-web/decisions",
+                    "{\"title\": \"Sneaky\", \"decidedOn\": \"2026-11-26\"}", Scope.PROJECT_WRITE),
+            e("GET", "/api/decisions/{decisionId}", "/api/decisions/dec-test", null, Scope.PROJECT_READ),
+            e("PUT", "/api/decisions/{decisionId}", "/api/decisions/dec-test",
+                    "{\"title\": \"Sneaky\", \"decidedOn\": \"2026-11-26\"}", Scope.PROJECT_WRITE),
+            e("POST", "/api/decisions/{decisionId}/status", "/api/decisions/dec-test/status",
+                    "{\"status\": \"reversed\", \"reason\": \"Sneaky\"}", Scope.PROJECT_WRITE),
             e("POST", "/api/projects/{projectId}/calls", "/api/projects/p-web/calls", null, Scope.PROJECT_CALL),
             e("GET", "/api/projects/{projectId}/calls/latest", "/api/projects/p-web/calls/latest", null,
                     Scope.PROJECT_READ),
@@ -330,6 +339,9 @@ class EndpointSecurityIT extends ApiIntegrationTest {
                 + " values ('mm-test', 1, ?, 'u-4', utc_timestamp(3))", minutes);
         jdbc.update("insert into meeting_minutes_action_items (id, minutes_id, position, title, owner_id, status)"
                 + " values ('ai-00000000-0000-0000-0000-000000000001', 'mm-test', 0, 'Retest', 'u-3', 'open')");
+        jdbc.update("insert into project_decisions (id, project_id, number, title, decided_on, decider_ids, source,"
+                + " recorded_by, recorded_at, updated_by, updated_at) values ('dec-test', 'p-web', 1,"
+                + " 'Ship 2.14 on Monday', '2026-11-26', '[]', 'manual', 'u-4', utc_timestamp(3), 'u-4', utc_timestamp(3))");
     }
 
     private int perform(Endpoint endpoint) throws Exception {

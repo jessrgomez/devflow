@@ -851,6 +851,14 @@ announces calls and schedules meetings with reminders. It does not host video.
   Publishing tells the people invited, gives action item owners their items, and DevFlow Bot posts a link
   in the project group. The organizer and meetings managers publish; participants write drafts; an item's
   owner can mark its progress. Online only, not in demo mode.
+- **Decision Log** (the Meetings page's Decisions tab): every decision of the project in one place, so none
+  is lost in the minutes of one meeting. A decision says what was decided, why, when, who decided, the
+  meeting it was decided in and the tasks and bugs it concerns. Published minutes add their decisions
+  automatically (a revision that removes one marks it withdrawn; its text stays the minutes' own), and
+  whoever schedules meetings records others by hand. Nothing is deleted: a decision that no longer holds is
+  superseded (linked to the one that replaced it) or reversed (with the reason). Search and filters by
+  status, source, meeting and date; the minutes link each decision to its entry. Online only, not in demo
+  mode.
 - **Notifications:** invites, time changes and cancellations notify the people invited, and a reminder goes
   out 10 minutes before each occurrence (once, however many servers run the job), as a notification and, on
   open pages, a toast with Join. Settings › Notifications has a "Meetings and calls" switch.

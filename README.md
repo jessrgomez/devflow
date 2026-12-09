@@ -34,6 +34,7 @@ change appears live for everyone.
 | **Releases** | Plan versions, link tasks and commits, record deployments, and a readiness check (tasks done, no open bugs, tests passing, deployed to staging) |
 | **Team Chat** | Project groups, channels, private channels and a discussion per ticket, with @mentions, unread counts and notifications |
 | **Meetings** | Scheduling with time zones and repeats, call links (Meet, Teams, Zoom, Jitsi), agendas, attachments, linked work items and **Minutes of Meeting** with revisions, action items and PDF / Word export |
+| **Decision Log** | Every decision of a project in one place: what, why, when and who decided, linked to its meeting and work items. Published minutes add their decisions automatically; nothing is deleted, a decision is superseded or reversed |
 | **Access control** | Workspace and project roles with module-level permissions, enforced on every API endpoint |
 | **Android app** | The same app on Android (Capacitor), signed in with secure tokens; My Tasks, Issues & Bugs and the QA Center work **offline** and sync when the phone is back online |
 
