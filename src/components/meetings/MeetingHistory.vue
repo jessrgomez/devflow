@@ -87,6 +87,9 @@ useLiveEvents((event) => {
   refreshTimer = setTimeout(() => loadFirst({ quiet: true }), 300)
 })
 
+/** " · renamed from “Prep”" after the target (right after it, so the space is in the text). */
+const detailText = (entry) => (entry.detail ? ` · ${entry.detail}` : '')
+
 function actorName(entry) {
   if (!entry.actorId) return 'Someone'
   return workspace.usersById[entry.actorId]?.name ?? 'A former member'
@@ -132,8 +135,7 @@ function actorName(entry) {
               <p class="history-entry__text">
                 <strong>{{ actorName(entry) }}</strong>
                 {{ entry.action }}
-                <span class="history-entry__target">{{ entry.target }}</span
-                >{{ entry.detail ? ` · ${entry.detail}` : '' }}
+                <span class="history-entry__target">{{ entry.target }}</span>{{ detailText(entry) }}
               </p>
               <time class="history-entry__time" :datetime="entry.createdAt" :title="formatDateTime(entry.createdAt)">
                 {{ formatRelativeTime(entry.createdAt) }}

@@ -9,6 +9,10 @@
  * Its kind (online, outside demo mode): a plain meeting, a Daily Standup, a Bug Review or a Sprint
  * Review (about one of the project's sprints). A new meeting starts with its kind's agenda (while the
  * agenda is empty or still that template); changing the kind of a saved meeting never touches its agenda.
+ *
+ * Meeting templates (online, outside demo mode): a new meeting can start from one of the project's
+ * templates ("Start from": everything but the date). mode="template" edits a template instead: a name,
+ * what it's for and an optional usual start time, no date and no sprint (utils/meetingTemplates.js).
  */
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
@@ -20,6 +24,7 @@ import { MEETING_TYPES } from '@/constants/meetingTypes.js'
 import { IS_DEMO } from '@/demo/demoMode.js'
 import { fetchProjectSprints } from '@/services/meetingWorkflowService.js'
 import { useAuthStore } from '@/stores/authStore.js'
+import { useConfirmStore } from '@/stores/confirmStore.js'
 import { MEETING_URL_MAX, isSafeMeetingLink } from '@/utils/meetingLink.js'
 import {
   AGENDA_ITEM_DESCRIPTION_MAX,
@@ -42,6 +47,14 @@ import {
 } from '@/utils/meetingValidation.js'
 import { formatDuration } from '@/utils/meetings.js'
 import {
+  TEMPLATE_NAME_MAX,
+  TEMPLATE_PURPOSE_MAX,
+  meetingFormFromTemplate,
+  templateFormValues,
+  toTemplatePayload,
+  validateTemplateForm,
+} from '@/utils/meetingTemplates.js'
+import {
   agendaTemplate,
   defaultSprint,
   meetingTypeFields,
@@ -61,6 +74,16 @@ const props = defineProps({
   /** A new meeting's title to start with (a meeting about a ticket: "WEB-147: ..."). */
   suggestedTitle: { type: String, default: '' },
   submit: { type: Function, required: true },
+  /** 'meeting', or 'template' to edit a meeting template. */
+  mode: { type: String, default: 'meeting' },
+  /** Template mode: the template to edit; null for a new one. */
+  template: { type: Object, default: null },
+  /** Template mode, a new one: the values to start with (templateFromMeeting: "Save as template"). */
+  initialTemplate: { type: Object, default: null },
+  /** A new meeting: the project's templates it can start from. */
+  templates: { type: Array, default: () => [] },
+  /** A new meeting: the id of the template to start from (Templates' "Schedule from it"). */
+  startTemplateId: { type: String, default: '' },
 })
 
 const emit = defineEmits(['close'])
@@ -76,10 +99,20 @@ const FIELD_ELEMENT_IDS = {
   attendeeIds: 'meeting-attendees-first',
   agenda: 'meeting-agenda',
   url: 'meeting-url',
+  name: 'meeting-template-name',
+  purpose: 'meeting-template-purpose',
+  startTime: 'meeting-time',
 }
 
-const isEdit = computed(() => Boolean(props.meeting))
+const isTemplate = computed(() => props.mode === 'template')
+const isEdit = computed(() => Boolean(isTemplate.value ? props.template : props.meeting))
+const dialogTitle = computed(() => {
+  if (isTemplate.value) return isEdit.value ? `Edit template ${props.template.name}` : 'New meeting template'
+  return isEdit.value ? `Edit ${props.meeting.title}` : 'Schedule a meeting'
+})
 const form = reactive({
+  name: '',
+  purpose: '',
   title: '',
   agenda: '',
   date: '',
@@ -123,6 +156,9 @@ async function loadSprints() {
     if (request === sprintsRequest) sprintsError.value = err?.message || 'Couldn’t load the sprints.'
   }
 }
+const confirm = useConfirmStore()
+/** The template a new meeting was filled in from ('' for none; declared before the watcher below). */
+const startFrom = ref('')
 /** The kind the agenda was last set for (declared before the watcher below: it runs at once). */
 let previousType = 'general'
 
@@ -148,10 +184,27 @@ watch(
   () => props.open,
   (open) => {
     if (!open) return
+    if (isTemplate.value) {
+      const values = templateFormValues(props.template ?? props.initialTemplate)
+      Object.assign(form, { ...values, agendaItems: values.agendaItems.map(withUid) })
+      startFrom.value = ''
+      previousType = form.meetingType
+      sprints.value = null
+      sprintsRequest++
+      agendaAnnouncement.value = ''
+      zones.value = timeZoneOptions(form.timeZone)
+      initialSnapshot.value = JSON.stringify(form)
+      errors.value = {}
+      submitted.value = false
+      saveError.value = ''
+      return
+    }
     const meeting = props.meeting
     const zone = meeting?.timeZone ?? localTimeZone()
     const { date, time } = dateAndTimeIn(meeting?.startsAt ?? nextHalfHour(), zone)
     Object.assign(form, {
+      name: '',
+      purpose: '',
       title: meeting?.title ?? props.suggestedTitle,
       agenda: meeting?.agenda ?? '',
       date,
@@ -171,7 +224,10 @@ watch(
     sprintsRequest++
     if (showsType.value) loadSprints()
     agendaAnnouncement.value = ''
-    zones.value = timeZoneOptions(zone)
+    startFrom.value = ''
+    const chosen = !meeting && props.startTemplateId && props.templates.find((item) => item.id === props.startTemplateId)
+    if (chosen) applyTemplate(chosen)
+    zones.value = timeZoneOptions(form.timeZone)
     initialSnapshot.value = JSON.stringify(form)
     errors.value = {}
     submitted.value = false
@@ -185,6 +241,7 @@ watch(
 watch(
   () => form.meetingType,
   (type) => {
+    if (type === previousType) return // set together with its agenda (a template, or the dialog opening)
     if (!isEdit.value && replacesAgenda(form.agendaItems, previousType)) {
       form.agendaItems = agendaTemplate(type).map(withUid)
     }
@@ -198,8 +255,47 @@ watch(
   },
 )
 watch(sprints, (list) => {
+  if (isTemplate.value) return
   if (form.meetingType === 'sprint_review' && !form.sprintId && list?.length) form.sprintId = defaultSprint(list)
 })
+
+// ---------- Start from a template (a new meeting) ----------
+const showsStartFrom = computed(() => !isTemplate.value && !isEdit.value && showsType.value && props.templates.length > 0)
+
+/** Fills the form in from a template: everything but the date. */
+function applyTemplate(template) {
+  const values = meetingFormFromTemplate(template, {
+    memberIds: props.members.map((user) => user.id),
+    time: form.time,
+  })
+  previousType = values.meetingType
+  Object.assign(form, { ...values, agendaItems: values.agendaItems.map(withUid) })
+  if (values.meetingType === 'sprint_review' && sprints.value?.length) form.sprintId = defaultSprint(sprints.value)
+  zones.value = timeZoneOptions(form.timeZone)
+  startFrom.value = template.id
+}
+
+async function chooseStartFrom(event) {
+  const id = event.target.value
+  const template = props.templates.find((item) => item.id === id)
+  if (!template) {
+    startFrom.value = ''
+    return
+  }
+  if (isDirty.value) {
+    const ok = await confirm.ask({
+      title: `Fill the form in from “${template.name}”?`,
+      message: 'It replaces what you entered, except the date.',
+      confirmLabel: 'Use template',
+      cancelLabel: 'Keep what I entered',
+    })
+    if (!ok) {
+      event.target.value = startFrom.value
+      return
+    }
+  }
+  applyTemplate(template)
+}
 
 // ---------- Agenda ----------
 async function addAgendaItem() {
@@ -260,10 +356,13 @@ const timeChanged = computed(() => {
   )
 })
 
-const validate = () => ({
-  ...validateMeetingForm(form, { memberIds: props.members.map((user) => user.id), timeChanged: timeChanged.value }),
-  ...(showsType.value && sprints.value ? validateMeetingType(form, sprints.value) : {}),
-})
+const validate = () =>
+  isTemplate.value
+    ? validateTemplateForm(form, { memberIds: props.members.map((user) => user.id) })
+    : {
+        ...validateMeetingForm(form, { memberIds: props.members.map((user) => user.id), timeChanged: timeChanged.value }),
+        ...(showsType.value && sprints.value ? validateMeetingType(form, sprints.value) : {}),
+      }
 
 watch(
   form,
@@ -285,7 +384,11 @@ async function handleSubmit() {
   saving.value = true
   saveError.value = ''
   try {
-    await props.submit({ ...toMeetingPayload(form), ...(showsType.value ? meetingTypeFields(form) : {}) })
+    await props.submit(
+      isTemplate.value
+        ? toTemplatePayload(form)
+        : { ...toMeetingPayload(form), ...(showsType.value ? meetingTypeFields(form) : {}) },
+    )
     initialSnapshot.value = JSON.stringify(form)
     emit('close')
   } catch (err) {
@@ -308,7 +411,8 @@ const confirmDiscard = useDiscardConfirm()
 
 async function confirmClose() {
   if (saving.value) return false
-  return !isDirty.value || (await confirmDiscard(isEdit.value ? 'Discard your changes?' : 'Discard this meeting?'))
+  const what = isTemplate.value ? 'Discard this template?' : 'Discard this meeting?'
+  return !isDirty.value || (await confirmDiscard(isEdit.value ? 'Discard your changes?' : what))
 }
 
 async function cancel() {
@@ -319,12 +423,16 @@ async function cancel() {
 <template>
   <BaseDialog
     :open="open"
-    :title="isEdit ? `Edit ${meeting.title}` : 'Schedule a meeting'"
+    :title="dialogTitle"
     :before-close="confirmClose"
     @close="emit('close')"
   >
     <form id="meeting-form" novalidate @submit.prevent="handleSubmit">
-      <p class="meeting-form__intro">
+      <p v-if="isTemplate" class="meeting-form__intro">
+        A meeting setup {{ project.name }} can schedule from: everything but the date. Meetings scheduled from it
+        keep no link to it, so changing it later changes none of them.
+      </p>
+      <p v-else class="meeting-form__intro">
         A meeting of {{ project.name }}. The people invited are notified now and reminded 10 minutes before it starts.
       </p>
       <p class="form-required-note">Fields marked <span aria-hidden="true">*</span> are required.</p>
@@ -337,8 +445,74 @@ async function cancel() {
       <fieldset class="form-fieldset" :disabled="saving">
         <div class="form-grid">
           <FormField
+            v-if="showsStartFrom"
+            id="meeting-start-from"
+            label="Start from"
+            hint="A template of this project fills the form in. You choose the date."
+            class="form-grid__full"
+          >
+            <template #default="{ describedBy }">
+              <select
+                id="meeting-start-from"
+                class="form-control"
+                :value="startFrom"
+                :aria-describedby="describedBy"
+                @change="chooseStartFrom"
+              >
+                <option value="">A blank meeting</option>
+                <option v-for="item in templates" :key="item.id" :value="item.id">{{ item.name }}</option>
+              </select>
+            </template>
+          </FormField>
+
+          <template v-if="isTemplate">
+            <FormField
+              id="meeting-template-name"
+              label="Template name"
+              :hint="`${form.name.length} / ${TEMPLATE_NAME_MAX}`"
+              :error="errors.name"
+              required
+              class="form-grid__full"
+            >
+              <template #default="{ describedBy, invalid }">
+                <input
+                  id="meeting-template-name"
+                  v-model="form.name"
+                  class="form-control"
+                  type="text"
+                  autocomplete="off"
+                  placeholder="Weekly client sync"
+                  :aria-describedby="describedBy"
+                  :aria-invalid="invalid"
+                  aria-required="true"
+                />
+              </template>
+            </FormField>
+            <FormField
+              id="meeting-template-purpose"
+              label="What it’s for"
+              :hint="`Optional. ${form.purpose.length} / ${TEMPLATE_PURPOSE_MAX}`"
+              :error="errors.purpose"
+              class="form-grid__full"
+            >
+              <template #default="{ describedBy, invalid }">
+                <input
+                  id="meeting-template-purpose"
+                  v-model="form.purpose"
+                  class="form-control"
+                  type="text"
+                  autocomplete="off"
+                  placeholder="When to use this template."
+                  :aria-describedby="describedBy"
+                  :aria-invalid="invalid"
+                />
+              </template>
+            </FormField>
+          </template>
+
+          <FormField
             id="meeting-title"
-            label="Title"
+            :label="isTemplate ? 'Meeting title' : 'Title'"
             :hint="`${form.title.length} / ${MEETING_TITLE_MAX}`"
             :error="errors.title"
             required
@@ -363,10 +537,16 @@ async function cancel() {
             v-if="showsType"
             id="meeting-type"
             label="Kind of meeting"
-            :hint="isEdit ? 'Changing it keeps the agenda and what was recorded.' : 'Daily Standups, Bug Reviews and Sprint Reviews start with their own agenda.'"
+            :hint="
+              isTemplate
+                ? 'A Sprint Review’s sprint is chosen when it’s scheduled.'
+                : isEdit
+                  ? 'Changing it keeps the agenda and what was recorded.'
+                  : 'Daily Standups, Bug Reviews and Sprint Reviews start with their own agenda.'
+            "
             :error="errors.meetingType"
             required
-            :class="form.meetingType === 'sprint_review' ? '' : 'form-grid__full'"
+            :class="form.meetingType === 'sprint_review' && !isTemplate ? '' : 'form-grid__full'"
           >
             <template #default="{ describedBy, invalid }">
               <select
@@ -382,7 +562,7 @@ async function cancel() {
           </FormField>
 
           <FormField
-            v-if="showsType && form.meetingType === 'sprint_review'"
+            v-if="showsType && form.meetingType === 'sprint_review' && !isTemplate"
             id="meeting-sprint"
             label="Sprint"
             :hint="sprints && !sprints.length ? 'This project has no sprints yet.' : 'The sprint this review is about.'"
@@ -413,7 +593,7 @@ async function cancel() {
             </template>
           </FormField>
 
-          <FormField id="meeting-date" label="Date" :error="errors.startsAt" required>
+          <FormField v-if="!isTemplate" id="meeting-date" label="Date" :error="errors.startsAt" required>
             <template #default="{ describedBy, invalid }">
               <input
                 id="meeting-date"
@@ -427,7 +607,26 @@ async function cancel() {
             </template>
           </FormField>
 
-          <FormField id="meeting-time" label="Start time" required>
+          <FormField
+            v-if="isTemplate"
+            id="meeting-time"
+            label="Usual start time"
+            hint="Optional. Filled in when a meeting is scheduled from it."
+            :error="errors.startTime"
+          >
+            <template #default="{ describedBy, invalid }">
+              <input
+                id="meeting-time"
+                v-model="form.time"
+                class="form-control"
+                type="time"
+                step="300"
+                :aria-describedby="describedBy"
+                :aria-invalid="invalid"
+              />
+            </template>
+          </FormField>
+          <FormField v-else id="meeting-time" label="Start time" required>
             <template #default="{ describedBy }">
               <input
                 id="meeting-time"
@@ -711,7 +910,7 @@ async function cancel() {
     <template #footer>
       <button type="button" class="btn btn--secondary" :disabled="saving" @click="cancel">Cancel</button>
       <button type="submit" form="meeting-form" class="btn btn--primary" :disabled="saving">
-        {{ saving ? 'Saving…' : isEdit ? 'Save changes' : 'Schedule meeting' }}
+        {{ saving ? 'Saving…' : isEdit ? 'Save changes' : isTemplate ? 'Save template' : 'Schedule meeting' }}
       </button>
     </template>
   </BaseDialog>

@@ -133,6 +133,14 @@ public class LiveUpdates {
         toEveryone("meeting.decisions", projectId, java.util.Map.of("projectId", projectId));
     }
 
+    /**
+     * The project's meeting templates changed (one saved or deleted): open lists and schedule forms reload
+     * them. A "meeting." event, so only people who see Meetings get it (LiveConnections).
+     */
+    public void meetingTemplatesChanged(String projectId) {
+        toEveryone("meeting.templates", projectId, java.util.Map.of("projectId", projectId));
+    }
+
     /** Someone started a call on the project's call link: open pages offer "Join". */
     public void callStarted(com.devflow.meeting.CallResponse call) {
         toEveryone("call.started", call.projectId(), call);

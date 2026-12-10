@@ -227,6 +227,17 @@ class EndpointSecurityIT extends ApiIntegrationTest {
                     Scope.PROJECT_READ),
             e("GET", "/api/projects/{projectId}/meetings/past", "/api/projects/p-web/meetings/past", null,
                     Scope.PROJECT_READ),
+            e("GET", "/api/projects/{projectId}/meeting-templates", "/api/projects/p-web/meeting-templates", null,
+                    Scope.PROJECT_READ),
+            e("POST", "/api/projects/{projectId}/meeting-templates", "/api/projects/p-web/meeting-templates",
+                    "{\"name\": \"Sync\", \"title\": \"Weekly sync\", \"durationMinutes\": 30, \"repeat\": \"none\","
+                    + " \"timeZone\": \"UTC\"}", Scope.PROJECT_WRITE),
+            e("GET", "/api/meeting-templates/{templateId}", "/api/meeting-templates/mtpl-test", null, Scope.PROJECT_READ),
+            e("PUT", "/api/meeting-templates/{templateId}", "/api/meeting-templates/mtpl-test",
+                    "{\"name\": \"Sync 2\", \"title\": \"Weekly sync\", \"durationMinutes\": 30, \"repeat\": \"none\","
+                    + " \"timeZone\": \"UTC\"}", Scope.PROJECT_WRITE),
+            e("DELETE", "/api/meeting-templates/{templateId}", "/api/meeting-templates/mtpl-test", null,
+                    Scope.PROJECT_WRITE),
             e("GET", "/api/meetings/{meetingId}/minutes/{date}", "/api/meetings/mtg-web-review/minutes/2026-11-26", null,
                     Scope.PROJECT_READ),
             e("GET", "/api/meetings/{meetingId}/minutes/{date}/template",
@@ -346,6 +357,10 @@ class EndpointSecurityIT extends ApiIntegrationTest {
         jdbc.update("insert into project_decisions (id, project_id, number, title, decided_on, decider_ids, source,"
                 + " recorded_by, recorded_at, updated_by, updated_at) values ('dec-test', 'p-web', 1,"
                 + " 'Ship 2.14 on Monday', '2026-11-26', '[]', 'manual', 'u-4', utc_timestamp(3), 'u-4', utc_timestamp(3))");
+        jdbc.update("insert into meeting_templates (id, project_id, name, meeting_type, title, agenda_items,"
+                + " duration_minutes, repeat_rule, time_zone, all_members, attendee_ids, created_by, created_at,"
+                + " updated_by, updated_at) values ('mtpl-test', 'p-web', 'Weekly', 'general', 'Weekly sync', '[]', 30,"
+                + " 'none', 'UTC', true, '[]', 'u-4', utc_timestamp(3), 'u-4', utc_timestamp(3))");
     }
 
     private int perform(Endpoint endpoint) throws Exception {
