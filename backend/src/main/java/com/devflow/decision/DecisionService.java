@@ -220,14 +220,14 @@ public class DecisionService {
                 rationale, decidedOn, json.writeValueAsString(deciders), meetingId, currentUser.id(), now,
                 currentUser.id(), now);
         insertLinks(id, taskIds);
-        activity.record(project.getId(), "meeting", "recorded decision", "#" + number,
+        activity.recordForMeeting(project.getId(), meetingId, "recorded decision", "#" + number,
                 Text.truncate(title, ACTIVITY_DETAIL_MAX));
         if (replaced != null) {
             jdbc.update("update project_decisions set status = 'superseded', superseded_by = ?, status_reason = '',"
                     + " status_changed_by = ?, status_changed_at = ?, updated_by = ?, updated_at = ?,"
                     + " version = version + 1 where id = ?", id, currentUser.id(), now, currentUser.id(), now,
                     replaced.id());
-            activity.record(project.getId(), "meeting", "marked decision", "#" + replaced.number(),
+            activity.recordForMeeting(project.getId(), replaced.meetingId(), "marked decision", "#" + replaced.number(),
                     "superseded by #" + number);
         }
         live.meetingDecisionsChanged(project.getId());
@@ -290,7 +290,7 @@ public class DecisionService {
                 decidedOn, json.writeValueAsString(deciders), meetingId, currentUser.id(), now, row.id());
         jdbc.update("delete from project_decision_links where decision_id = ?", row.id());
         insertLinks(row.id(), List.copyOf(kept));
-        activity.record(project.getId(), "meeting", "edited decision", "#" + row.number(),
+        activity.recordForMeeting(project.getId(), meetingId, "edited decision", "#" + row.number(),
                 Text.truncate(title, ACTIVITY_DETAIL_MAX));
         live.meetingDecisionsChanged(project.getId());
         return response(project, find(row.id()));
@@ -353,7 +353,7 @@ public class DecisionService {
             case "reversed" -> "reversed: " + Text.truncate(reason, ACTIVITY_DETAIL_MAX - 10);
             default -> "active again";
         };
-        activity.record(project.getId(), "meeting", "marked decision", "#" + row.number(), detail);
+        activity.recordForMeeting(project.getId(), row.meetingId(), "marked decision", "#" + row.number(), detail);
         live.meetingDecisionsChanged(project.getId());
         return response(project, find(row.id()));
     }
@@ -417,12 +417,12 @@ public class DecisionService {
         String day = DAY.format(date);
         int logged = added.size() + restored.size();
         if (logged > 0) {
-            activity.record(project.getId(), "meeting",
+            activity.recordForMeeting(project.getId(), meetingId,
                     logged == 1 ? "logged a decision from the minutes of" : "logged " + logged
                             + " decisions from the minutes of", target, day);
         }
         if (!withdrawn.isEmpty()) {
-            activity.record(project.getId(), "meeting",
+            activity.recordForMeeting(project.getId(), meetingId,
                     withdrawn.size() == 1 ? "withdrew a decision removed from the minutes of" : "withdrew "
                             + withdrawn.size() + " decisions removed from the minutes of", target, day);
         }

@@ -49,6 +49,15 @@ public class ActivityService {
         record(projectId, type, action, target, detail, null);
     }
 
+    /**
+     * Records something the signed-in user did about one meeting (type "meeting"): it's in the project's
+     * feed and in the meeting's history.
+     */
+    public void recordForMeeting(String projectId, String meetingId, String action, String target, String detail) {
+        activity.save(new Activity(Ids.newId("a"), projectId, "meeting", currentUser.id(), action, target, detail,
+                null, meetingId, time.now()));
+    }
+
     /** Records something CI or an integration did: there is no DevFlow user (the feed shows "CI"). */
     public void recordAutomated(String projectId, String type, String action, String target, String detail) {
         activity.save(new Activity(Ids.newId("a"), projectId, type, null, action, target, detail, null, time.now()));

@@ -10,11 +10,13 @@
  *
  * Views (?view=, online and outside demo mode): all meetings, mine (the ones I'm invited to), or one
  * kind: Daily Standups, Bug Reviews, Sprint Reviews. The opened meeting shows its kind's own section
- * (MeetingWorkflow) above its related tasks and issues, then its attached files (MeetingAttachments) and
- * its Minutes of Meeting (MeetingMinutes; ?minutes=<date> opens a date's minutes).
+ * (MeetingWorkflow) above its related tasks and issues, then its attached files (MeetingAttachments),
+ * its Minutes of Meeting (MeetingMinutes; ?minutes=<date> opens a date's minutes) and its History
+ * (MeetingHistory: what happened to it).
  *
- * Tabs (online and outside demo mode): Meetings, and the project's Decision Log (?tab=decisions;
- * DecisionLog, where ?decision=<number> highlights one).
+ * Tabs (online and outside demo mode): Meetings, Past meetings (?tab=past; PastMeetings, each opening
+ * the meeting with that day's minutes) and the project's Decision Log (?tab=decisions; DecisionLog,
+ * where ?decision=<number> highlights one).
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -27,6 +29,8 @@ import MeetingAgenda from '@/components/meetings/MeetingAgenda.vue'
 import MeetingAttachments from '@/components/meetings/MeetingAttachments.vue'
 import MeetingMinutes from '@/components/meetings/minutes/MeetingMinutes.vue'
 import MeetingFormDialog from '@/components/meetings/MeetingFormDialog.vue'
+import MeetingHistory from '@/components/meetings/MeetingHistory.vue'
+import PastMeetings from '@/components/meetings/PastMeetings.vue'
 import MeetingWorkItems from '@/components/meetings/MeetingWorkItems.vue'
 import MeetingWorkflow from '@/components/meetings/workflows/MeetingWorkflow.vue'
 import DecisionLog from '@/components/meetings/decisions/DecisionLog.vue'
@@ -93,17 +97,19 @@ watch(
   { immediate: true },
 )
 
-// ---------- Tabs (?tab=): the meetings, or the project's Decision Log (needs the server) ----------
+// ---------- Tabs (?tab=): the meetings, past meetings or the project's Decision Log (need the server) ----------
 const showsDecisions = computed(() => !IS_DEMO && !auth.isOffline)
-const tab = computed(() => (showsDecisions.value && route.query.tab === 'decisions' ? 'decisions' : 'meetings'))
+const TABS = ['past', 'decisions']
+const tab = computed(() => (showsDecisions.value && TABS.includes(route.query.tab) ? route.query.tab : 'meetings'))
+const TAB_TITLES = { meetings: 'Meetings', past: 'Past meetings', decisions: 'Decisions' }
 const tabLink = (key) => {
   const query = { ...route.query }
   delete query.meeting
   delete query.minutes
   delete query.decision
-  if (key === 'decisions') {
+  if (TABS.includes(key)) {
     delete query.view
-    query.tab = 'decisions'
+    query.tab = key
   } else {
     delete query.tab
   }
@@ -121,7 +127,7 @@ watch(
 watch(
   () => [project.value?.name, tab.value],
   ([name, current]) => {
-    if (name) document.title = `${current === 'decisions' ? 'Decisions' : 'Meetings'} · ${name} · DevFlow`
+    if (name) document.title = `${TAB_TITLES[current]} · ${name} · DevFlow`
   },
   { immediate: true },
 )
@@ -356,6 +362,15 @@ async function cancel(meeting) {
           Meetings
         </RouterLink>
         <RouterLink
+          :to="tabLink('past')"
+          class="meetings-tabs__link"
+          :class="{ 'is-active': tab === 'past' }"
+          :aria-current="tab === 'past' ? 'page' : undefined"
+        >
+          <AppIcon name="clock" :size="16" />
+          Past meetings
+        </RouterLink>
+        <RouterLink
           :to="tabLink('decisions')"
           class="meetings-tabs__link"
           :class="{ 'is-active': tab === 'decisions' }"
@@ -374,6 +389,8 @@ async function cancel(meeting) {
         :users-by-id="workspace.usersById"
         :current-user-id="auth.user?.id ?? null"
       />
+
+      <PastMeetings v-else-if="tab === 'past'" :key="`past-${project.id}`" :project="project" />
 
       <template v-else>
         <nav v-if="showsViews" class="meeting-views" aria-label="Meeting views">
@@ -441,6 +458,13 @@ async function cancel(meeting) {
             :meeting="highlighted"
             :project="project"
             :can-create-tasks="canCreateTasks"
+          />
+          <MeetingHistory
+            v-if="showsWorkItems"
+            :key="`history-${highlighted.id}`"
+            class="meeting-card__work"
+            :meeting="highlighted"
+            :project="project"
           />
         </section>
 
@@ -582,6 +606,13 @@ async function cancel(meeting) {
                   :meeting="item.meeting"
                   :project="project"
                   :can-create-tasks="canCreateTasks"
+                />
+                <MeetingHistory
+                  v-if="showsWorkItems && item.key === openedKey"
+                  :key="`history-${item.meeting.id}`"
+                  class="meeting-card__work"
+                  :meeting="item.meeting"
+                  :project="project"
                 />
               </li>
             </ul>
@@ -772,7 +803,9 @@ async function cancel(meeting) {
 .meetings-tabs {
   display: flex;
   gap: var(--space-1);
+  overflow-x: auto;
   border-bottom: 1px solid var(--color-border);
+  scrollbar-width: none;
 }
 
 .meetings-tabs__link {
@@ -786,6 +819,14 @@ async function cancel(meeting) {
   color: var(--color-text-secondary);
   font-weight: var(--weight-medium);
   text-decoration: none;
+  white-space: nowrap;
+}
+
+@media (max-width: 479px) {
+  .meetings-tabs__link {
+    gap: var(--space-1);
+    padding: 0 var(--space-2);
+  }
 }
 
 .meetings-tabs__link:hover {

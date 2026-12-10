@@ -19,6 +19,10 @@
  *   announceMeetingAttachments(meetingId, ids) -> POST /api/meetings/{meetingId}/attachments/announce
  *                                               (one notification for the files just attached)
  *   deleteMeetingAttachment(attachmentId)    -> DELETE /api/meeting-attachments/{attachmentId}
+ *   fetchMeetingHistory(meetingId, { before, limit }) -> GET /api/meetings/{meetingId}/history?before=&limit=
+ *                                               ({ entries, nextCursor }: pass nextCursor as before for the page after)
+ *   fetchPastMeetings(projectId, { before })  -> GET /api/projects/{projectId}/meetings/past?before=
+ *                                               ({ items, nextBefore }: pass nextBefore as before for earlier ones)
  * The project's call link is a project setting: workspaceStore.updateProject(id, { meetingUrl }).
  * Ranges are { from, to } as Dates or ISO strings: at most 62 days for a project, 14 for upcoming.
  */
@@ -109,4 +113,17 @@ export function announceMeetingAttachments(meetingId, attachmentIds) {
 
 export function deleteMeetingAttachment(attachmentId) {
   return api.delete(`/meeting-attachments/${encodeURIComponent(attachmentId)}`)
+}
+
+export function fetchMeetingHistory(meetingId, { before = null, limit = null } = {}) {
+  const params = new URLSearchParams()
+  if (before) params.set('before', before)
+  if (limit) params.set('limit', String(limit))
+  const query = params.toString()
+  return api.get(`/meetings/${encodeURIComponent(meetingId)}/history${query ? `?${query}` : ''}`)
+}
+
+export function fetchPastMeetings(projectId, { before = null } = {}) {
+  const query = before ? `?before=${encodeURIComponent(new Date(before).toISOString())}` : ''
+  return api.get(`/projects/${encodeURIComponent(projectId)}/meetings/past${query}`)
 }
