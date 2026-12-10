@@ -1,0 +1,233 @@
+/*
+ * Meetings, read-only offline (Android app, Step 1A): the rules for what the phone keeps of the
+ * Meetings pages, as pure functions. No storage and no requests here: platform/offlineMeetings.js
+ * keeps and reads the snapshots (localRepository.js: meeting_snapshots), composables/useMeetingCache.js
+ * decides when.
+ *
+ * A snapshot is one API answer, as the server sent it for the person signed in, kept under a kind
+ * (resource) and what it was for (scope key). Nothing is ever changed offline: scheduling, editing,
+ * minutes, decisions, templates, files and workflow entries all need the server, which checks them.
+ *
+ *   resource          scope key                 the answer of
+ *   meetings          <project ID>              GET /projects/{id}/meetings (a wide window, see MEETINGS_WINDOW_DAYS)
+ *   meeting           <meeting ID>              GET /meetings/{id} (a meeting opened from a link, cancelled ones too)
+ *   past              <project ID>|<before>     GET /projects/{id}/meetings/past (one page; "latest" for the first)
+ *   decisions         <project ID>              GET /projects/{id}/decisions, unfiltered (filtered here offline)
+ *   templates         <project ID>              GET /projects/{id}/meeting-templates
+ *   work_items        <meeting ID>              GET /meetings/{id}/work-items
+ *   attachments       <meeting ID>              GET /meetings/{id}/attachments (metadata only, see below)
+ *   minutes_overview  <meeting ID>              GET /meetings/{id}/minutes
+ *   minutes           <meeting ID>|<date>       GET /meetings/{id}/minutes/{date}
+ *   minutes_revision  <minutes ID>|<revision>   GET /meeting-minutes/{id}/revisions/{n}
+ *   history           <meeting ID>              GET /meetings/{id}/history (its first page)
+ *   standup           <meeting ID>|<date>       GET /meetings/{id}/standup?date= ("today" without a date)
+ *   bug_review        <meeting ID>              GET /meetings/{id}/bug-review
+ *   sprint_review     <meeting ID>              GET /meetings/{id}/sprint-review
+ *
+ * Attachments are kept as metadata only (approved): name, size, type, who uploaded them and when. Their
+ * links are dropped, so nothing on the phone can open or download a file offline.
+ *
+ * Meetings GETs that aren't kept, on purpose:
+ *   GET /meeting-attachments/{id}, .../content, /meeting-minutes/{id}/export   files (metadata only, above)
+ *   GET /meetings/{id}/minutes/{date}/template, /projects/{id}/sprints         only for writing (minutes, the form)
+ *   GET /projects/{id}/calls/latest                                            a call needs the internet anyway
+ *   GET /meetings/upcoming, /tasks/{id}/meetings                               the Dashboard's and a task's
+ *                                                                              (outside the Meetings page, Step 1A)
+ *   GET /decisions/{id}, /meeting-templates/{id}                               no screen reads one alone (the
+ *                                                                              lists hold them all)
+ *
+ * The kinds are the repository's registry (MEETING_SNAPSHOT_RESOURCES), which refuses any other name;
+ * MEETING_RESOURCES only names them for the code that uses them.
+ */
+import { DECISION_LIMITS } from '@/utils/decisions.js'
+import { MEETING_SNAPSHOT_RESOURCES } from './localRepository.js'
+
+export const MEETING_RESOURCES = Object.freeze({
+  MEETINGS: 'meetings',
+  MEETING: 'meeting',
+  PAST: 'past',
+  DECISIONS: 'decisions',
+  TEMPLATES: 'templates',
+  WORK_ITEMS: 'work_items',
+  ATTACHMENTS: 'attachments',
+  MINUTES_OVERVIEW: 'minutes_overview',
+  MINUTES: 'minutes',
+  MINUTES_REVISION: 'minutes_revision',
+  HISTORY: 'history',
+  STANDUP: 'standup',
+  BUG_REVIEW: 'bug_review',
+  SPRINT_REVIEW: 'sprint_review',
+})
+
+for (const name of Object.values(MEETING_RESOURCES)) {
+  if (!MEETING_SNAPSHOT_RESOURCES.includes(name)) throw new Error(`"${name}" isn't a registered meeting snapshot kind.`)
+}
+
+/** The days of meetings kept per project: the API's longest range, so the list stays right offline for weeks. */
+export const MEETINGS_WINDOW_DAYS = 62
+/** How often, at most, a project's Meetings are brought up to date ahead of time (prefetch, Step 7). */
+export const PREFETCH_INTERVAL_MS = 15 * 60_000
+/** The first page of Past meetings (the API's newest 30 days), as a scope key. */
+export const LATEST_PAGE = 'latest'
+
+/** Whether `resource` is one of the kinds kept (the repository's registry). */
+export function isMeetingResource(resource) {
+  return MEETING_SNAPSHOT_RESOURCES.includes(resource)
+}
+
+/** "a|b": a scope key of several parts; each part must be text without "|". */
+function joinKey(...parts) {
+  for (const part of parts) {
+    if (typeof part !== 'string' || !part.trim() || part.includes('|')) {
+      throw new TypeError(`A meeting snapshot key part must be text without "|": ${JSON.stringify(part)}`)
+    }
+  }
+  return parts.join('|')
+}
+
+/** Scope keys, one per resource kind (see the table above). */
+export const snapshotKeys = Object.freeze({
+  project: (projectId) => joinKey(projectId),
+  meeting: (meetingId) => joinKey(meetingId),
+  past: (projectId, before = null) => joinKey(projectId, before ? String(before) : LATEST_PAGE),
+  minutes: (meetingId, date) => joinKey(meetingId, date),
+  revision: (minutesId, revision) => joinKey(minutesId, String(revision)),
+  standup: (meetingId, date = null) => joinKey(meetingId, date || 'today'),
+})
+
+// ---------- Attachments: metadata only ----------
+
+const ATTACHMENT_FIELDS = [
+  'id',
+  'meetingId',
+  'name',
+  'extension',
+  'contentType',
+  'size',
+  'uploadedById',
+  'createdAt',
+  'category',
+  'occurrenceDate',
+]
+
+/** An attachment as the phone keeps it: what it is and who added it; no link, no preview, nothing to delete. */
+export function attachmentMetadata(attachment) {
+  const kept = {}
+  for (const field of ATTACHMENT_FIELDS) {
+    if (attachment?.[field] !== undefined) kept[field] = attachment[field]
+  }
+  return { ...kept, url: null, downloadUrl: null, preview: null, canDelete: false }
+}
+
+const metadataList = (files) => (Array.isArray(files) ? files.map(attachmentMetadata) : files)
+
+/**
+ * The answer as the phone keeps it: the attachments it lists without their links (a meeting's files,
+ * the minutes overview's documents per date, one date's minutes documents). Other answers stay as they are.
+ */
+export function forKeeping(resource, payload) {
+  if (!payload || typeof payload !== 'object') return payload
+  if (resource === MEETING_RESOURCES.ATTACHMENTS) {
+    return { ...payload, attachments: metadataList(payload.attachments) }
+  }
+  if (resource === MEETING_RESOURCES.MINUTES_OVERVIEW) {
+    const dates = Array.isArray(payload.dates)
+      ? payload.dates.map((entry) => ({ ...entry, files: metadataList(entry.files) }))
+      : payload.dates
+    return { ...payload, dates }
+  }
+  if (resource === MEETING_RESOURCES.MINUTES) {
+    return { ...payload, files: metadataList(payload.files) }
+  }
+  return payload
+}
+
+// ---------- Decision Log, filtered on the phone ----------
+
+const STATUSES = ['active', 'superseded', 'reversed', 'withdrawn']
+const SOURCES = ['manual', 'minutes']
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
+/** The longest search, after trimming (DecisionService.QUERY_MAX, the same for the online form). */
+export const DECISION_QUERY_MAX = DECISION_LIMITS.query
+
+/**
+ * A filter the server would refuse with 400 validation_failed, refused the same way on the phone: the
+ * same field messages (errors), so the Decision Log shows them as it does online.
+ */
+export class DecisionFilterError extends Error {
+  constructor(errors) {
+    super(Object.values(errors)[0])
+    this.name = 'DecisionFilterError'
+    this.status = 400
+    this.code = 'validation_failed'
+    this.errors = errors
+  }
+}
+
+/** A real calendar day as YYYY-MM-DD (as Java's LocalDate.parse accepts it), else null. */
+function calendarDay(text) {
+  const match = DATE.exec(text)
+  if (!match) return null
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? text : null
+}
+
+/** Lower case without accents: the server's search ignores both (MySQL's accent- and case-insensitive collation). */
+function folded(text) {
+  return String(text ?? '')
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+}
+
+/**
+ * The Decision Log as GET /projects/{id}/decisions would answer these filters, from the whole log kept
+ * (the unfiltered answer): q in what was decided or why; status, one or several (an array, or
+ * comma-separated); source; meetingId; from and to (YYYY-MM-DD, decided on or between). Newest decided
+ * first, as kept. A filter the server would refuse throws DecisionFilterError with the server's messages:
+ * a search over DECISION_QUERY_MAX characters (after trimming), an unknown status or source, a date that
+ * isn't a real YYYY-MM-DD day, or an end before the start. Offline nothing can be changed, so canManage
+ * is false.
+ */
+export function filterDecisions(kept, { q = '', status = '', source = '', meetingId = '', from = '', to = '' } = {}) {
+  const items = Array.isArray(kept?.items) ? kept.items : []
+  const query = String(q ?? '').trim()
+  const statuses = (Array.isArray(status) ? status : String(status ?? '').split(','))
+    .map((value) => String(value).trim())
+    .filter(Boolean)
+  const sourceText = String(source ?? '').trim()
+  const meeting = String(meetingId ?? '').trim()
+  const fromText = String(from ?? '').trim()
+  const toText = String(to ?? '').trim()
+
+  const errors = {}
+  if (query.length > DECISION_QUERY_MAX) errors.q = `Search for at most ${DECISION_QUERY_MAX} characters.`
+  if (statuses.some((value) => !STATUSES.includes(value))) errors.status = 'Choose active, superseded, reversed or withdrawn.'
+  if (sourceText && !SOURCES.includes(sourceText)) errors.source = 'Choose manual or minutes.'
+  const fromDay = fromText ? calendarDay(fromText) : null
+  const toDay = toText ? calendarDay(toText) : null
+  if (fromText && !fromDay) errors.from = 'Use a date like 2026-12-09.'
+  if (toText && !toDay) errors.to = 'Use a date like 2026-12-09.'
+  if (fromDay && toDay && toDay < fromDay) errors.to = 'The end date can’t be before the start date.'
+  if (Object.keys(errors).length) throw new DecisionFilterError(errors)
+
+  const text = folded(query)
+  const matches = items.filter(
+    (decision) =>
+      (!text || folded(decision.title).includes(text) || folded(decision.rationale).includes(text)) &&
+      (!statuses.length || statuses.includes(decision.status)) &&
+      (!sourceText || decision.source === sourceText) &&
+      (!meeting || decision.meetingId === meeting) &&
+      (!fromDay || String(decision.decidedOn) >= fromDay) &&
+      (!toDay || String(decision.decidedOn) <= toDay),
+  )
+  return {
+    projectId: kept?.projectId ?? null,
+    items: matches,
+    total: matches.length,
+    // The kept log was cut at the server's limit: some older decisions may match but aren't on the phone.
+    truncated: Boolean(kept?.truncated),
+    canManage: false,
+  }
+}

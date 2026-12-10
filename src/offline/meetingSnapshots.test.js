@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'vitest'
+import { MEETING_SNAPSHOT_RESOURCES } from './localRepository.js'
+import {
+  DECISION_QUERY_MAX,
+  DecisionFilterError,
+  LATEST_PAGE,
+  MEETING_RESOURCES,
+  attachmentMetadata,
+  filterDecisions,
+  forKeeping,
+  isMeetingResource,
+  snapshotKeys,
+} from './meetingSnapshots.js'
+
+const file = (extra = {}) => ({
+  id: 'ma-1',
+  meetingId: 'mtg-web-review',
+  name: 'Demo notes.pdf',
+  extension: 'pdf',
+  contentType: 'application/pdf',
+  size: 120_000,
+  uploadedById: 'u-4',
+  createdAt: '2026-12-03T14:00:00.000Z',
+  url: '/api/meeting-attachments/ma-1',
+  downloadUrl: '/api/meeting-attachments/ma-1?download=true',
+  preview: 'pdf',
+  canDelete: true,
+  category: 'file',
+  occurrenceDate: null,
+  ...extra,
+})
+
+describe('meeting snapshots: kinds and keys', () => {
+  it('names exactly the kinds the repository accepts', () => {
+    expect([...Object.values(MEETING_RESOURCES)].sort()).toEqual([...MEETING_SNAPSHOT_RESOURCES].sort())
+    expect(isMeetingResource(MEETING_RESOURCES.DECISIONS)).toBe(true)
+    expect(isMeetingResource('tasks')).toBe(false)
+    expect(Object.isFrozen(MEETING_RESOURCES)).toBe(true)
+  })
+
+  it('builds one scope key per kind, refusing parts that would make keys collide', () => {
+    expect(snapshotKeys.project('p-web')).toBe('p-web')
+    expect(snapshotKeys.past('p-web')).toBe(`p-web|${LATEST_PAGE}`)
+    expect(snapshotKeys.past('p-web', '2026-11-10T00:00:00.000Z')).toBe('p-web|2026-11-10T00:00:00.000Z')
+    expect(snapshotKeys.minutes('mtg-web-review', '2026-12-03')).toBe('mtg-web-review|2026-12-03')
+    expect(snapshotKeys.revision('mm-1', 2)).toBe('mm-1|2')
+    expect(snapshotKeys.standup('mtg-web-standup')).toBe('mtg-web-standup|today')
+    expect(snapshotKeys.standup('mtg-web-standup', '2026-12-09')).toBe('mtg-web-standup|2026-12-09')
+    expect(() => snapshotKeys.minutes('mtg|x', '2026-12-03')).toThrow(TypeError)
+    expect(() => snapshotKeys.project('')).toThrow(TypeError)
+    expect(() => snapshotKeys.meeting(null)).toThrow(TypeError)
+  })
+})
+
+describe('meeting snapshots: attachments are kept as metadata only', () => {
+  it('drops links and previews, and nothing can be deleted', () => {
+    expect(attachmentMetadata(file())).toEqual({
+      id: 'ma-1',
+      meetingId: 'mtg-web-review',
+      name: 'Demo notes.pdf',
+      extension: 'pdf',
+      contentType: 'application/pdf',
+      size: 120_000,
+      uploadedById: 'u-4',
+      createdAt: '2026-12-03T14:00:00.000Z',
+      category: 'file',
+      occurrenceDate: null,
+      url: null,
+      downloadUrl: null,
+      preview: null,
+      canDelete: false,
+    })
+  })
+
+  it('strips the files of every answer that lists them, leaving the rest as the server sent it', () => {
+    const attachments = forKeeping(MEETING_RESOURCES.ATTACHMENTS, { meetingId: 'mtg-web-review', canUpload: true, attachments: [file()] })
+    expect(attachments.canUpload).toBe(true) // the screens hide uploading offline, whatever this says
+    expect(attachments.attachments[0]).toMatchObject({ url: null, downloadUrl: null, canDelete: false })
+
+    const overview = forKeeping(MEETING_RESOURCES.MINUTES_OVERVIEW, {
+      meetingId: 'mtg-web-review',
+      dates: [{ date: '2026-12-03', minutes: null, files: [file({ category: 'minutes' })] }],
+    })
+    expect(overview.dates[0].files[0]).toMatchObject({ name: 'Demo notes.pdf', downloadUrl: null })
+
+    const minutes = forKeeping(MEETING_RESOURCES.MINUTES, { id: 'mm-1', revision: 2, files: [file()] })
+    expect(minutes).toMatchObject({ id: 'mm-1', revision: 2 })
+    expect(minutes.files[0].url).toBeNull()
+
+    const decisions = { items: [{ id: 'dec-1' }] }
+    expect(forKeeping(MEETING_RESOURCES.DECISIONS, decisions)).toBe(decisions)
+    expect(forKeeping(MEETING_RESOURCES.ATTACHMENTS, null)).toBeNull()
+  })
+})
+
+describe('meeting snapshots: the Decision Log filtered on the phone', () => {
+  const decision = (number, extra = {}) => ({
+    id: `dec-${number}`,
+    number,
+    title: `Decision ${number}`,
+    rationale: '',
+    decidedOn: '2026-12-01',
+    status: 'active',
+    source: 'manual',
+    meetingId: null,
+    ...extra,
+  })
+  const kept = {
+    projectId: 'p-web',
+    canManage: true,
+    truncated: false,
+    items: [
+      decision(4, { title: 'Use Stripe Connect for payouts', decidedOn: '2026-12-08', source: 'minutes', meetingId: 'mtg-web-review' }),
+      decision(3, { title: 'Ship behind a flag', rationale: 'Safari café tests failed', status: 'reversed', decidedOn: '2026-12-05' }),
+      decision(2, { title: 'Keep weekly releases', status: 'superseded', decidedOn: '2026-12-03', meetingId: 'mtg-web-review' }),
+      decision(1, { title: 'Use Stripe', decidedOn: '2026-11-26' }),
+    ],
+  }
+  const numbers = (filters) => filterDecisions(kept, filters).items.map((item) => item.number)
+
+  it('answers with no filters as the server did, but never offers changes offline', () => {
+    expect(filterDecisions(kept)).toEqual({ projectId: 'p-web', items: kept.items, total: 4, truncated: false, canManage: false })
+  })
+
+  it('searches what was decided and why, ignoring case and accents', () => {
+    expect(numbers({ q: 'stripe' })).toEqual([4, 1])
+    expect(numbers({ q: '  CAFE ' })).toEqual([3])
+    expect(numbers({ q: 'nothing like this' })).toEqual([])
+  })
+
+  it('filters by status (one or several), source, meeting and decision date', () => {
+    expect(numbers({ status: 'reversed' })).toEqual([3])
+    expect(numbers({ status: 'active,superseded' })).toEqual([4, 2, 1])
+    expect(numbers({ status: ['superseded', 'reversed'] })).toEqual([3, 2])
+    expect(numbers({ source: 'minutes' })).toEqual([4])
+    expect(numbers({ meetingId: 'mtg-web-review' })).toEqual([4, 2])
+    expect(numbers({ from: '2026-12-03' })).toEqual([4, 3, 2])
+    expect(numbers({ to: '2026-12-03' })).toEqual([2, 1])
+    expect(numbers({ from: '2026-12-03', to: '2026-12-05', status: 'reversed' })).toEqual([3])
+  })
+
+  it('allows a search of up to 200 characters, trimmed first, as the server does', () => {
+    expect(DECISION_QUERY_MAX).toBe(200)
+    const atLimit = 'stripe'.padEnd(DECISION_QUERY_MAX, 'x')
+    expect(atLimit).toHaveLength(200)
+    expect(numbers({ q: atLimit })).toEqual([])
+    // Spaces around it don't count: still 200 once trimmed.
+    expect(numbers({ q: `   ${atLimit}   ` })).toEqual([])
+    expect(numbers({ q: `  ${'x'.repeat(DECISION_QUERY_MAX - 1)}  ` })).toEqual([])
+  })
+
+  it('refuses a search over 200 characters with the server’s message', () => {
+    const over = () => filterDecisions(kept, { q: 'x'.repeat(DECISION_QUERY_MAX + 1) })
+    expect(over).toThrow(DecisionFilterError)
+    expect(over).toThrow('Search for at most 200 characters.')
+    try {
+      over()
+    } catch (error) {
+      expect(error).toMatchObject({ status: 400, code: 'validation_failed', errors: { q: 'Search for at most 200 characters.' } })
+    }
+  })
+
+  it('refuses the other filters the server would refuse, with its messages', () => {
+    const errorsOf = (filters) => {
+      try {
+        filterDecisions(kept, filters)
+        return null
+      } catch (error) {
+        expect(error).toBeInstanceOf(DecisionFilterError)
+        return error.errors
+      }
+    }
+    expect(errorsOf({ status: 'deleted' })).toEqual({ status: 'Choose active, superseded, reversed or withdrawn.' })
+    expect(errorsOf({ status: 'active,deleted' })).toEqual({ status: 'Choose active, superseded, reversed or withdrawn.' })
+    expect(errorsOf({ source: 'email' })).toEqual({ source: 'Choose manual or minutes.' })
+    expect(errorsOf({ from: 'last week' })).toEqual({ from: 'Use a date like 2026-12-09.' })
+    expect(errorsOf({ to: '2026-02-30' })).toEqual({ to: 'Use a date like 2026-12-09.' })
+    expect(errorsOf({ from: '2026-12-05', to: '2026-12-01' })).toEqual({ to: 'The end date can’t be before the start date.' })
+    expect(errorsOf({ q: 'x'.repeat(201), source: 'email' })).toEqual({
+      q: 'Search for at most 200 characters.',
+      source: 'Choose manual or minutes.',
+    })
+    expect(errorsOf({ status: ' , ', from: ' ', to: '' })).toBeNull() // blank filters are no filters
+  })
+
+  it('says when the kept log was cut short, and answers nothing kept with an empty log', () => {
+    expect(filterDecisions({ ...kept, truncated: true }, { q: 'stripe' })).toMatchObject({ total: 2, truncated: true })
+    expect(filterDecisions(null)).toEqual({ projectId: null, items: [], total: 0, truncated: false, canManage: false })
+  })
+})
