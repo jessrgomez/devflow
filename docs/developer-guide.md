@@ -878,6 +878,13 @@ announces calls and schedules meetings with reminders. It does not host video.
   each with its minutes (drafts only for people who may write them), the decisions logged from them and its
   action items still open, and opens the meeting with that day's minutes. `meetings.view` for both; entries
   about a bug need `bugs.view`. Online only, not in demo mode.
+- **Meeting templates:** a project's saved meeting setups (kind, title, description, agenda, length, repeat,
+  usual start time and time zone, who's invited, link), so a recurring meeting is scheduled in a few clicks.
+  The schedule form's "Start from" fills everything in but the date (people who left the project aren't
+  invited); "Save as template" on a meeting starts one from it; the Templates tab lists, edits and deletes
+  them. A meeting keeps no link to its template, so changing or deleting one changes no meeting. Whoever
+  schedules meetings (`meetings.manage`) manages them; up to 50 per project, names unique in it. The
+  built-in agenda of each kind stays the default. Online only, not in demo mode.
 - **Dashboard:** "Today's meetings", across your projects, with Join for the one that's on or next.
 - **Permissions** (role permission matrix, new "Meetings" group): `meetings.view` (see meetings and join calls)
   and `meetings.start_call` for every role, viewers included (starting a call changes nothing in the project,

@@ -15,8 +15,10 @@
  * (MeetingHistory: what happened to it).
  *
  * Tabs (online and outside demo mode): Meetings, Past meetings (?tab=past; PastMeetings, each opening
- * the meeting with that day's minutes) and the project's Decision Log (?tab=decisions; DecisionLog,
- * where ?decision=<number> highlights one).
+ * the meeting with that day's minutes), the project's Decision Log (?tab=decisions; DecisionLog,
+ * where ?decision=<number> highlights one) and, for whoever schedules meetings, its meeting templates
+ * (?tab=templates; MeetingTemplates). A new meeting can start from a template, and a meeting can be
+ * saved as one (MeetingFormDialog's template mode).
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -30,6 +32,7 @@ import MeetingAttachments from '@/components/meetings/MeetingAttachments.vue'
 import MeetingMinutes from '@/components/meetings/minutes/MeetingMinutes.vue'
 import MeetingFormDialog from '@/components/meetings/MeetingFormDialog.vue'
 import MeetingHistory from '@/components/meetings/MeetingHistory.vue'
+import MeetingTemplates from '@/components/meetings/MeetingTemplates.vue'
 import PastMeetings from '@/components/meetings/PastMeetings.vue'
 import MeetingWorkItems from '@/components/meetings/MeetingWorkItems.vue'
 import MeetingWorkflow from '@/components/meetings/workflows/MeetingWorkflow.vue'
@@ -40,6 +43,12 @@ import { usePermissions } from '@/composables/usePermissions.js'
 import { MEETING_VIEWS, getMeetingTypeMeta } from '@/constants/meetingTypes.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { cancelMeeting, createMeeting, fetchMeeting, fetchProjectMeetings, updateMeeting } from '@/services/meetingService.js'
+import {
+  createMeetingTemplate,
+  deleteMeetingTemplate,
+  fetchMeetingTemplates,
+  updateMeetingTemplate,
+} from '@/services/meetingTemplateService.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useConfirmStore } from '@/stores/confirmStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
@@ -48,6 +57,7 @@ import { IS_DEMO } from '@/demo/demoMode.js'
 import { isSafeMeetingLink, meetingProvider } from '@/utils/meetingLink.js'
 import { localTimeZone } from '@/utils/meetingValidation.js'
 import { filterMeetings, meetingTypeOf } from '@/utils/meetingWorkflows.js'
+import { templateFromMeeting } from '@/utils/meetingTemplates.js'
 import {
   flattenOccurrences,
   formatDuration,
@@ -99,9 +109,15 @@ watch(
 
 // ---------- Tabs (?tab=): the meetings, past meetings or the project's Decision Log (need the server) ----------
 const showsDecisions = computed(() => !IS_DEMO && !auth.isOffline)
-const TABS = ['past', 'decisions']
-const tab = computed(() => (showsDecisions.value && TABS.includes(route.query.tab) ? route.query.tab : 'meetings'))
-const TAB_TITLES = { meetings: 'Meetings', past: 'Past meetings', decisions: 'Decisions' }
+const TABS = ['past', 'decisions', 'templates']
+/** Templates are for whoever schedules meetings (the API checks it too). */
+const showsTemplates = computed(() => showsDecisions.value && canManage.value)
+const tab = computed(() => {
+  const asked = route.query.tab
+  if (!showsDecisions.value || !TABS.includes(asked)) return 'meetings'
+  return asked === 'templates' && !showsTemplates.value ? 'meetings' : asked
+})
+const TAB_TITLES = { meetings: 'Meetings', past: 'Past meetings', decisions: 'Decisions', templates: 'Meeting templates' }
 const tabLink = (key) => {
   const query = { ...route.query }
   delete query.meeting
@@ -183,8 +199,12 @@ const members = computed(() =>
 )
 
 useLiveEvents((event) => {
-  if (event.type === 'resync') data.refreshSoon()
+  if (event.type === 'resync') {
+    data.refreshSoon()
+    templatesData.refreshSoon()
+  }
   if (event.projectId !== project.value?.id) return
+  if (event.type === 'meeting.templates') templatesData.refreshSoon()
   if (event.type === 'meeting.saved') {
     data.refreshSoon()
     if (event.data?.id === highlighted.value?.id) highlighted.value = event.data
@@ -235,16 +255,79 @@ function isPast(occurrence) {
 }
 
 // ---------- Schedule, edit, cancel ----------
-const dialog = reactive({ open: false, meeting: null })
+const dialog = reactive({ open: false, meeting: null, startTemplateId: '' })
 
 function openSchedule() {
   dialog.meeting = null
+  dialog.startTemplateId = ''
   dialog.open = true
 }
 
 function openEdit(meeting) {
   dialog.meeting = meeting
+  dialog.startTemplateId = ''
   dialog.open = true
+}
+
+// ---------- Meeting templates (whoever schedules meetings; the server's) ----------
+const templatesData = useAsyncData(
+  () => (showsTemplates.value ? project.value?.id : null),
+  (projectId) => fetchMeetingTemplates(projectId),
+)
+const templates = computed(() => templatesData.data.value?.items ?? [])
+const templatesStatus = computed(() => {
+  const status = templatesData.status.value
+  if (status === 'error') return 'error'
+  return status === 'success' || templatesData.data.value ? 'success' : 'loading'
+})
+const templateDialog = reactive({ open: false, template: null, initial: null })
+
+function openNewTemplate() {
+  Object.assign(templateDialog, { open: true, template: null, initial: null })
+}
+
+function openEditTemplate(template) {
+  Object.assign(templateDialog, { open: true, template, initial: null })
+}
+
+function saveAsTemplate(meeting) {
+  Object.assign(templateDialog, { open: true, template: null, initial: templateFromMeeting(meeting) })
+}
+
+function scheduleFromTemplate(template) {
+  dialog.meeting = null
+  dialog.startTemplateId = template.id
+  dialog.open = true
+}
+
+/** Called by MeetingFormDialog (template mode). Throws on failure so the form can show the error. */
+async function saveTemplate(payload) {
+  if (templateDialog.template) {
+    const saved = await updateMeetingTemplate(templateDialog.template.id, payload, templateDialog.template.version)
+    toast.success(`Saved the template “${saved.name}”.`)
+  } else {
+    const created = await createMeetingTemplate(project.value.id, payload)
+    toast.success(`Saved “${created.name}” as a template.`)
+  }
+  templatesData.refresh()
+}
+
+async function removeTemplate(template) {
+  const ok = await confirm.ask({
+    title: `Delete the template “${template.name}”?`,
+    message: 'Meetings scheduled from it stay as they are. This can’t be undone.',
+    confirmLabel: 'Delete template',
+    cancelLabel: 'Keep it',
+    tone: 'danger',
+  })
+  if (!ok) return
+  try {
+    await deleteMeetingTemplate(template.id, template.version)
+    toast.success(`Deleted the template “${template.name}”.`)
+  } catch (err) {
+    toast.error(err.message)
+  }
+  templatesData.refresh()
 }
 
 /** Called by MeetingFormDialog. Throws on failure so the form can show the error. */
@@ -379,6 +462,16 @@ async function cancel(meeting) {
           <AppIcon name="flag" :size="16" />
           Decisions
         </RouterLink>
+        <RouterLink
+          v-if="showsTemplates"
+          :to="tabLink('templates')"
+          class="meetings-tabs__link"
+          :class="{ 'is-active': tab === 'templates' }"
+          :aria-current="tab === 'templates' ? 'page' : undefined"
+        >
+          <AppIcon name="copy" :size="16" />
+          Templates
+        </RouterLink>
       </nav>
 
       <DecisionLog
@@ -391,6 +484,19 @@ async function cancel(meeting) {
       />
 
       <PastMeetings v-else-if="tab === 'past'" :key="`past-${project.id}`" :project="project" />
+
+      <MeetingTemplates
+        v-else-if="tab === 'templates'"
+        :templates="templates"
+        :status="templatesStatus"
+        :error="templatesData.error.value"
+        :can-manage="canManage"
+        @create="openNewTemplate"
+        @schedule="scheduleFromTemplate"
+        @edit="openEditTemplate"
+        @delete="removeTemplate"
+        @retry="templatesData.reload()"
+      />
 
       <template v-else>
         <nav v-if="showsViews" class="meeting-views" aria-label="Meeting views">
@@ -574,6 +680,16 @@ async function cancel(meeting) {
                       <AppIcon name="ban" :size="16" />
                       Cancel
                     </button>
+                    <button
+                      v-if="showsTemplates"
+                      type="button"
+                      class="btn btn--ghost btn--sm"
+                      :aria-label="`Save ${item.meeting.title} as a template`"
+                      @click="saveAsTemplate(item.meeting)"
+                    >
+                      <AppIcon name="copy" :size="16" />
+                      Save as template
+                    </button>
                   </template>
                 </div>
                 <MeetingWorkflow
@@ -620,14 +736,31 @@ async function cancel(meeting) {
         </div>
       </template>
 
+      <!-- Mounted only while open: the schedule and template forms use the same field ids. -->
       <MeetingFormDialog
+        v-if="dialog.open"
         :open="dialog.open"
         :meeting="dialog.meeting"
         :project="project"
         :members="members"
         :current-user-id="auth.user?.id ?? null"
         :submit="saveMeeting"
+        :templates="showsTemplates ? templates : []"
+        :start-template-id="dialog.startTemplateId"
         @close="dialog.open = false"
+      />
+
+      <MeetingFormDialog
+        v-if="showsTemplates && templateDialog.open"
+        mode="template"
+        :open="templateDialog.open"
+        :template="templateDialog.template"
+        :initial-template="templateDialog.initial"
+        :project="project"
+        :members="members"
+        :current-user-id="auth.user?.id ?? null"
+        :submit="saveTemplate"
+        @close="templateDialog.open = false"
       />
     </template>
   </div>
@@ -822,10 +955,15 @@ async function cancel(meeting) {
   white-space: nowrap;
 }
 
+/* Four tabs fit a phone without their icons. */
 @media (max-width: 479px) {
   .meetings-tabs__link {
     gap: var(--space-1);
     padding: 0 var(--space-2);
+  }
+
+  .meetings-tabs__link :deep(svg) {
+    display: none;
   }
 }
 

@@ -171,7 +171,7 @@ final class MeetingValidator {
     }
 
     /** No agenda is fine; each item needs a title, and its minutes (if any) are 1 to 480. */
-    private static void validateAgenda(FieldErrors errors, List<AgendaInput> items) {
+    static void validateAgenda(FieldErrors errors, List<AgendaInput> items) {
         if (items.size() > AGENDA_ITEMS_MAX) {
             errors.add("agendaItems", "An agenda can have up to " + AGENDA_ITEMS_MAX + " items.");
             return;
