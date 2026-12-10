@@ -188,7 +188,7 @@ public class MeetingAttachmentService {
 
         String what = names.size() == 1 ? "a file" : names.size() + " files";
         String list = Text.truncate(String.join(", ", names), 255);
-        activity.record(context.project().getId(), "meeting",
+        activity.recordForMeeting(context.project().getId(), meeting.getId(),
                 minutesDate == null ? "attached " + what + " to" : "uploaded minutes for",
                 Text.truncate(meeting.getTitle(), ACTIVITY_TARGET_MAX), list);
         if (notify && minutesDate == null) {
@@ -257,7 +257,7 @@ public class MeetingAttachmentService {
         if (jdbc.update("delete from meeting_attachments where id = ?", attachment.getId()) == 0) {
             throw new NotFoundException("This file was already removed.");
         }
-        activity.record(context.project().getId(), "meeting",
+        activity.recordForMeeting(context.project().getId(), context.meeting().getId(),
                 attachment.isMinutes() ? "removed minutes from" : "removed a file from",
                 Text.truncate(context.meeting().getTitle(), ACTIVITY_TARGET_MAX),
                 Text.truncate(attachment.getName(), 255));

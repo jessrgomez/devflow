@@ -145,7 +145,7 @@ public class SprintReviewService {
                 notes.get("bugNotes"), notes.get("blockerNotes"), notes.get("deploymentNotes"), justification, concerns,
                 workflows.me(), MeetingWorkflows.utc(time.now()));
         String label = SprintReviewResponses.RESULTS.get(result);
-        activity.record(context.project().getId(), "meeting", "assessed release readiness in",
+        activity.recordForMeeting(context.project().getId(), context.meeting().getId(), "assessed release readiness in",
                 Text.truncate(context.meeting().getTitle(), 60), Text.truncate(sprint.getName() + ": " + label, 255));
         notifications.notify(context.meeting().getCreatedBy(), "meeting_action", context.project().getId(),
                 "assessed release readiness in", Text.truncate(context.meeting().getTitle(), 60),
@@ -181,7 +181,7 @@ public class SprintReviewService {
         }
         jdbc.update("update sprint_review_assessments set approved_by = ?, approved_at = ?, approval_notes = ?"
                 + " where id = ?", workflows.me(), MeetingWorkflows.utc(time.now()), notes, assessmentId);
-        activity.record(context.project().getId(), "meeting", "approved the release readiness assessment in",
+        activity.recordForMeeting(context.project().getId(), context.meeting().getId(), "approved the release readiness assessment in",
                 Text.truncate(context.meeting().getTitle(), 60), null);
         live.meetingWorkflowChanged(context.project().getId(), context.meeting().getId(), "sprint_review");
         return review(context);

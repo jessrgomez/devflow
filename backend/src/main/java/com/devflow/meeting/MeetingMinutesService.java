@@ -267,7 +267,7 @@ public class MeetingMinutesService {
         String title = context.meeting().getTitle();
         String what = revision == 1 ? "published the minutes of" : "revised the minutes of";
         String day = DAY.format(row.date());
-        activity.record(context.project().getId(), "meeting", what, Text.truncate(title, ACTIVITY_TARGET_MAX), day);
+        activity.recordForMeeting(context.project().getId(), context.meeting().getId(), what, Text.truncate(title, ACTIVITY_TARGET_MAX), day);
 
         // Owners of newly assigned items get one notification naming them (instead of the general one).
         Map<String, List<ActionItem>> assigned = new LinkedHashMap<>();
@@ -326,7 +326,7 @@ public class MeetingMinutesService {
                         + " schedules meetings can delete them.");
             }
             jdbc.update("delete from meeting_minutes where id = ?", row.id());
-            activity.record(context.project().getId(), "meeting", "deleted draft minutes of",
+            activity.recordForMeeting(context.project().getId(), context.meeting().getId(), "deleted draft minutes of",
                     Text.truncate(context.meeting().getTitle(), ACTIVITY_TARGET_MAX), DAY.format(row.date()));
         } else {
             if (row.draft() == null) {
@@ -353,7 +353,7 @@ public class MeetingMinutesService {
         jdbc.update("update meeting_minutes set status = 'archived', draft = null, archived_by = ?, archived_at = ?,"
                 + " updated_by = ?, updated_at = ?, version = version + 1 where id = ?", workflows.me(), now,
                 workflows.me(), now, row.id());
-        activity.record(locked.context().project().getId(), "meeting", "archived the minutes of",
+        activity.recordForMeeting(locked.context().project().getId(), locked.context().meeting().getId(), "archived the minutes of",
                 Text.truncate(locked.context().meeting().getTitle(), ACTIVITY_TARGET_MAX), DAY.format(row.date()));
         changed(locked.context());
         return detail(locked.context(), find(row.id(), false));
@@ -390,7 +390,7 @@ public class MeetingMinutesService {
         }
         jdbc.update("update meeting_minutes_action_items set status = ?, status_updated_by = ?, status_updated_at = ?"
                 + " where id = ?", clean, workflows.me(), MeetingWorkflows.utc(time.now()), itemId);
-        activity.record(context.project().getId(), "meeting", "updated an action item in",
+        activity.recordForMeeting(context.project().getId(), context.meeting().getId(), "updated an action item in",
                 Text.truncate(context.meeting().getTitle(), ACTIVITY_TARGET_MAX),
                 Text.truncate(found.get(0).get("title") + ": " + clean.replace('_', ' '), 255));
         changed(context);

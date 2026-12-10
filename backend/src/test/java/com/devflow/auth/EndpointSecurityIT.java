@@ -223,6 +223,10 @@ class EndpointSecurityIT extends ApiIntegrationTest {
                     Scope.PROJECT_WRITE),
             // Minutes of Meeting (mm-test: published minutes of the review prep, with an action item; typedMeetings()).
             e("GET", "/api/meetings/{meetingId}/minutes", "/api/meetings/mtg-web-review/minutes", null, Scope.PROJECT_READ),
+            e("GET", "/api/meetings/{meetingId}/history", "/api/meetings/mtg-web-review/history", null,
+                    Scope.PROJECT_READ),
+            e("GET", "/api/projects/{projectId}/meetings/past", "/api/projects/p-web/meetings/past", null,
+                    Scope.PROJECT_READ),
             e("GET", "/api/meetings/{meetingId}/minutes/{date}", "/api/meetings/mtg-web-review/minutes/2026-11-26", null,
                     Scope.PROJECT_READ),
             e("GET", "/api/meetings/{meetingId}/minutes/{date}/template",

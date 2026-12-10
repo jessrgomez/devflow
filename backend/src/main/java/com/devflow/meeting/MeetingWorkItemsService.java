@@ -137,7 +137,7 @@ public class MeetingWorkItemsService {
             for (Task task : inserted) {
                 // One entry per item, its key as the target: the feed leaves a bug's entry out for
                 // people without Issues & Bugs (ActivityService.latest), as it does for the bug itself.
-                activity.record(project.getId(), "meeting", "linked to meeting", task.getKey(),
+                activity.recordForMeeting(project.getId(), meeting.getId(), "linked to meeting", task.getKey(),
                         Text.truncate(meeting.getTitle(), 255));
             }
             for (Task task : inserted) {
@@ -166,7 +166,7 @@ public class MeetingWorkItemsService {
         if (removed == 0) {
             throw new NotFoundException("This item isn’t linked to the meeting.");
         }
-        activity.record(project.getId(), "meeting", "unlinked from meeting", task.getKey(),
+        activity.recordForMeeting(project.getId(), meeting.getId(), "unlinked from meeting", task.getKey(),
                 Text.truncate(meeting.getTitle(), 255));
         live.meetingWorkItemsChanged(project.getId(), meeting.getId());
     }

@@ -179,7 +179,7 @@ public class BugReviewService {
                     + " proposed_by = ?, updated_at = ?, version = version + 1 where id = ?", decision, discussion,
                     followUp, severity, priority, assignee, targetDate, workflows.me(), now, existing.get("id"));
         }
-        activity.record(context.project().getId(), "meeting", "recorded a review decision on", bug.key(),
+        activity.recordForMeeting(context.project().getId(), context.meeting().getId(), "recorded a review decision on", bug.key(),
                 Text.truncate(BugReviewResponses.DECISIONS.get(decision) + " · " + context.meeting().getTitle(), 255));
         live.meetingWorkflowChanged(context.project().getId(), context.meeting().getId(), "bug_review");
         return review(context);
@@ -214,7 +214,7 @@ public class BugReviewService {
         jdbc.update("update bug_review_decisions set status = 'approved', approved_by = ?, approved_at = ?,"
                 + " updated_at = ?, version = version + 1 where id = ?", workflows.me(), now, now, decision.id());
         String label = BugReviewResponses.DECISIONS.get(decision.decision());
-        activity.record(context.project().getId(), "meeting", "approved the review decision on", bug.key(),
+        activity.recordForMeeting(context.project().getId(), context.meeting().getId(), "approved the review decision on", bug.key(),
                 Text.truncate(label + " · " + context.meeting().getTitle(), 255));
         // The developer: the one the review proposes, else the bug's assignee (the key as the target, so
         // someone who can't see the bug isn't told).
@@ -269,7 +269,7 @@ public class BugReviewService {
         LocalDateTime now = MeetingWorkflows.utc(time.now());
         jdbc.update("update bug_review_decisions set applied_by = ?, applied_at = ?, updated_at = ?,"
                 + " version = version + 1 where id = ?", workflows.me(), now, now, decision.id());
-        activity.record(context.project().getId(), "meeting", "applied the review decision to", bug.key(),
+        activity.recordForMeeting(context.project().getId(), context.meeting().getId(), "applied the review decision to", bug.key(),
                 Text.truncate(BugReviewResponses.DECISIONS.get(decision.decision()) + " · "
                         + context.meeting().getTitle(), 255));
         live.meetingWorkflowChanged(context.project().getId(), context.meeting().getId(), "bug_review");

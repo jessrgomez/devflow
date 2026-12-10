@@ -20,6 +20,8 @@ import com.devflow.project.ProjectRepository;
 import com.devflow.project.ProjectService;
 import com.devflow.sprint.Sprint;
 import com.devflow.sprint.SprintRepository;
+import com.devflow.user.User;
+import com.devflow.user.UserRepository;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZonedDateTime;
@@ -75,10 +77,13 @@ public class MeetingService {
     private final CurrentUser currentUser;
     private final TimeSource time;
     private final SprintRepository sprints;
+    private final UserRepository users;
 
     public MeetingService(MeetingRepository meetings, ProjectService projects, ProjectRepository projectRows,
             AccessPolicy access, ChatService chat, ActivityService activity, NotificationService notifications,
-            LiveUpdates live, CurrentUser currentUser, TimeSource time, SprintRepository sprints) {
+            LiveUpdates live, CurrentUser currentUser, TimeSource time, SprintRepository sprints,
+            UserRepository users) {
+        this.users = users;
         this.sprints = sprints;
         this.meetings = meetings;
         this.projects = projects;
@@ -165,7 +170,7 @@ public class MeetingService {
         meetings.saveAndFlush(meeting);
 
         String schedule = schedule(meeting);
-        activity.record(project.getId(), "meeting", "scheduled meeting", Text.truncate(meeting.getTitle(), 60),
+        activity.recordForMeeting(project.getId(), meeting.getId(), "scheduled meeting", Text.truncate(meeting.getTitle(), 60),
                 Text.truncate(schedule, 255));
         chat.postToProjectGroup(project.getId(), currentUser.user().getName() + " scheduled “" + meeting.getTitle()
                 + "”\n" + capitalize(schedule) + "\n" + invitedText(meeting), joinUrl(meeting, project));
@@ -213,13 +218,14 @@ public class MeetingService {
 
         List<String> invitedBefore = meeting.invitedIds(project.getMemberIds());
         boolean moved = timeChanged || values.durationMinutes() != meeting.getDurationMinutes();
+        Snapshot before = Snapshot.of(meeting);
         meeting.apply(values, time.now());
         meetings.saveAndFlush(meeting);
 
         String schedule = schedule(meeting);
-        activity.record(project.getId(), "meeting", "updated meeting", Text.truncate(meeting.getTitle(), 60),
-                moved ? Text.truncate(schedule, 255) : null);
         List<String> invitedNow = meeting.invitedIds(project.getMemberIds());
+        activity.recordForMeeting(project.getId(), meeting.getId(), "updated meeting",
+                Text.truncate(meeting.getTitle(), 60), changes(before, meeting, moved, invitedBefore, invitedNow));
         notifyPeople(meeting, invitedNow.stream().filter(id -> !invitedBefore.contains(id)).toList(),
                 "invited you to", schedule);
         if (moved) {
@@ -243,12 +249,83 @@ public class MeetingService {
 
         meeting.cancel(currentUser.id(), time.now());
         meetings.saveAndFlush(meeting);
-        activity.record(project.getId(), "meeting", "cancelled meeting", Text.truncate(meeting.getTitle(), 60), null);
+        activity.recordForMeeting(project.getId(), meeting.getId(), "cancelled meeting", Text.truncate(meeting.getTitle(), 60), null);
         chat.postToProjectGroup(project.getId(), currentUser.user().getName() + " cancelled “" + meeting.getTitle()
                 + "”" + (meeting.repeatRule() == MeetingOccurrences.Repeat.NONE ? "." : ", every occurrence of it."),
                 null);
         notifyPeople(meeting, meeting.invitedIds(project.getMemberIds()), "cancelled", schedule(meeting));
         return announce(meeting, project);
+    }
+
+    // ---------- What an edit changed (the history's "updated meeting" entry) ----------
+
+    /** What an edit may change, as it was before it. */
+    record Snapshot(String title, String agenda, List<AgendaItem> agendaItems, boolean allMembers, String url,
+            String meetingType, String sprintId) {
+
+        static Snapshot of(Meeting meeting) {
+            return new Snapshot(meeting.getTitle(), meeting.getAgenda(), List.copyOf(meeting.getAgendaItems()),
+                    meeting.isAllMembers(), meeting.getUrl(), meeting.getMeetingType(), meeting.getSprintId());
+        }
+    }
+
+    /**
+     * "renamed from “Prep”; moved to every Monday at 9:00 AM (Europe/Berlin) from Dec 7, 30 min; invited
+     * Hana Kim; uninvited Leo Park; edited the agenda" (at most 255 characters), or null when nothing changed.
+     */
+    private String changes(Snapshot before, Meeting after, boolean moved, List<String> invitedBefore,
+            List<String> invitedNow) {
+        List<String> parts = new ArrayList<>();
+        if (!before.title().equals(after.getTitle())) {
+            parts.add("renamed from “" + Text.truncate(before.title(), 60) + "”");
+        }
+        if (moved) {
+            parts.add("moved to " + schedule(after));
+        }
+        if (!before.meetingType().equals(after.getMeetingType())) {
+            parts.add("made it a " + MeetingTypes.LABELS.getOrDefault(after.getMeetingType(), "meeting"));
+        } else if (!Objects.equals(before.sprintId(), after.getSprintId())) {
+            parts.add("changed the sprint");
+        }
+        if (before.allMembers() != after.isAllMembers() && after.isAllMembers()) {
+            parts.add("invited everyone on the project");
+        } else {
+            List<String> added = invitedNow.stream().filter(id -> !invitedBefore.contains(id)).toList();
+            List<String> removed = invitedBefore.stream().filter(id -> !invitedNow.contains(id)).toList();
+            List<String> named = new ArrayList<>(added);
+            named.addAll(removed);
+            Map<String, User> byId = users.findAllByIdAsMap(named);
+            if (!added.isEmpty()) {
+                parts.add("invited " + names(added, byId));
+            }
+            if (!removed.isEmpty()) {
+                parts.add("uninvited " + names(removed, byId));
+            }
+        }
+        if (!before.agenda().equals(after.getAgenda()) || !before.agendaItems().equals(after.getAgendaItems())) {
+            parts.add("edited the agenda");
+        }
+        if (!Objects.equals(before.url(), after.getUrl())) {
+            parts.add(after.getUrl() == null ? "switched to the project's call link" : "changed the call link");
+        }
+        return parts.isEmpty() ? null : Text.truncate(String.join("; ", parts), 255);
+    }
+
+    /** "Hana Kim", "Hana Kim and Leo Park", "Hana Kim, Leo Park and 2 others". */
+    private static String names(List<String> ids, Map<String, User> byId) {
+        List<String> names = ids.stream()
+                .map(id -> byId.containsKey(id) ? byId.get(id).getName() : "a former member")
+                .toList();
+        if (names.size() == 1) {
+            return names.get(0);
+        }
+        if (names.size() == 2) {
+            return names.get(0) + " and " + names.get(1);
+        }
+        if (names.size() == 3) {
+            return names.get(0) + ", " + names.get(1) + " and " + names.get(2);
+        }
+        return names.get(0) + ", " + names.get(1) + " and " + (names.size() - 2) + " others";
     }
 
     // ---------- Helpers ----------

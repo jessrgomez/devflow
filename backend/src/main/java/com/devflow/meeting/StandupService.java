@@ -164,7 +164,7 @@ public class StandupService {
             jdbc.batchUpdate("insert into standup_update_tasks (update_id, kind, task_id) values (?, ?, ?)", named);
         }
 
-        activity.record(context.project().getId(), "meeting",
+        activity.recordForMeeting(context.project().getId(), context.meeting().getId(),
                 existing.isEmpty() ? "posted a standup update in" : "edited their standup update in",
                 Text.truncate(context.meeting().getTitle(), 60), DAY.format(date));
         live.meetingWorkflowChanged(context.project().getId(), context.meeting().getId(), "standup");
@@ -304,7 +304,7 @@ public class StandupService {
      * says or which task it's about (only the standup's participants see that).
      */
     private void recordBlocker(Context context, String action) {
-        activity.record(context.project().getId(), "meeting", action + " in",
+        activity.recordForMeeting(context.project().getId(), context.meeting().getId(), action + " in",
                 Text.truncate(context.meeting().getTitle(), 60), null);
     }
 

@@ -869,6 +869,15 @@ announces calls and schedules meetings with reminders. It does not host video.
   overdue, the meeting's organizer too. Each reminder goes out once per date (a new date brings new ones),
   never for archived minutes or cancelled meetings, under the "Meetings and calls" switch. An action item's
   reminder opens its minutes.
+- **Meeting history:** an opened meeting's "History" (closed until opened) lists what happened to it, newest
+  first: scheduled, changed (and what changed: title, time, who is invited, agenda, call link, kind),
+  cancelled, minutes, files, linked work, standup, review and readiness entries, and decisions. They're the
+  meeting's entries of the project's activity feed (`activity.meeting_id`); entries from before V23 are
+  linked when their title names exactly one meeting of the project, and every meeting shows when it was
+  scheduled. The **Past meetings** tab lists the occurrences that are over, newest first, 30 days at a time,
+  each with its minutes (drafts only for people who may write them), the decisions logged from them and its
+  action items still open, and opens the meeting with that day's minutes. `meetings.view` for both; entries
+  about a bug need `bugs.view`. Online only, not in demo mode.
 - **Dashboard:** "Today's meetings", across your projects, with Join for the one that's on or next.
 - **Permissions** (role permission matrix, new "Meetings" group): `meetings.view` (see meetings and join calls)
   and `meetings.start_call` for every role, viewers included (starting a call changes nothing in the project,

@@ -14,6 +14,10 @@ public interface MeetingRepository extends JpaRepository<Meeting, String> {
             + " order by m.startsAt asc")
     List<Meeting> findActive(@Param("projectId") String projectId, @Param("before") Instant before);
 
+    /** The project's meetings that started before {@code before}, cancelled ones too (past meetings). */
+    @Query("select m from Meeting m where m.projectId = :projectId and m.startsAt < :before order by m.startsAt asc")
+    List<Meeting> findStartedBefore(@Param("projectId") String projectId, @Param("before") Instant before);
+
     /** The same across these projects. */
     @Query("select m from Meeting m where m.projectId in :projectIds and m.cancelledAt is null"
             + " and m.startsAt < :before order by m.startsAt asc")
