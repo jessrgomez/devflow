@@ -63,7 +63,52 @@ const TABLES = {
 }
 
 /** Every table holding this user's data (cleared together). */
-const SCOPED_TABLES = [...Object.keys(TABLES), 'sync_state', 'pending_operations', 'id_map', 'discarded_operations']
+const SCOPED_TABLES = [
+  ...Object.keys(TABLES),
+  'sync_state',
+  'pending_operations',
+  'id_map',
+  'discarded_operations',
+  'meeting_snapshots',
+]
+
+/**
+ * Meetings offline (Step 1A): the kinds of snapshot kept, one per API answer the Meetings pages read
+ * (offline/meetingSnapshots.js says what each is for). Any other name is refused, reading or writing.
+ */
+export const MEETING_SNAPSHOT_RESOURCES = Object.freeze([
+  'meetings',
+  'meeting',
+  'past',
+  'decisions',
+  'templates',
+  'work_items',
+  'attachments',
+  'minutes_overview',
+  'minutes',
+  'minutes_revision',
+  'history',
+  'standup',
+  'bug_review',
+  'sprint_review',
+])
+/**
+ * The most snapshots kept per project; saving one more forgets the oldest (by when they were
+ * kept), so a long-used phone doesn't keep every minutes it ever opened.
+ */
+export const MEETING_SNAPSHOTS_PER_PROJECT = 300
+/** The largest snapshot accepted, in UTF-8 bytes of its JSON: a whole Decision Log of 500 fits. */
+export const MEETING_SNAPSHOT_MAX_BYTES = 2_000_000
+
+const utf8 = new TextEncoder()
+
+/** The resource name, or a LocalDatabaseError when it isn't one of MEETING_SNAPSHOT_RESOURCES. */
+function meetingResource(resource) {
+  if (!MEETING_SNAPSHOT_RESOURCES.includes(resource)) {
+    throw new LocalDatabaseError('unknown_resource', `There is no local "${String(resource)}" meeting data.`)
+  }
+  return resource
+}
 
 /** What sending a pending operation keeps about it (Step 8), column -> its name in JS. */
 const SYNC_FIELDS = {
@@ -414,8 +459,106 @@ export function createLocalRepository(db, { workspace, userId } = {}, { now = ()
         // Per-project sync state of those projects too ('' is the overall one).
         removed += (await tx.run(`DELETE FROM sync_state WHERE ${SCOPE} AND scope_key <> ''${outside('scope_key')}`,
           [...scope, ...keep])).changes
+        // And what their Meetings pages showed (Step 1A).
+        removed += (await tx.run(`DELETE FROM meeting_snapshots WHERE ${SCOPE}${outside('project_id')}`,
+          [...scope, ...keep])).changes
         return removed
       })
+    },
+
+    // ---------- Meetings, read-only (Step 1A) ----------
+
+    /**
+     * Keeps one answer of the Meetings pages (`resource` for `scopeKey`, of `projectId`), replacing
+     * the one kept before; then forgets the project's oldest beyond MEETING_SNAPSHOTS_PER_PROJECT.
+     * Resolves to when it was kept. Only called with what the server just sent (a failed request
+     * keeps nothing, so what was kept before stays).
+     */
+    async putMeetingSnapshot(resource, scopeKey, projectId, payload) {
+      // Everything is checked before anything is written: a refused snapshot leaves the one kept before.
+      meetingResource(resource)
+      if (!isText(scopeKey) || !isText(projectId)) {
+        throw new LocalDatabaseError('invalid_record', 'A meeting snapshot needs what it is for and its project.')
+      }
+      const json = payload === undefined ? undefined : JSON.stringify(payload)
+      if (json === undefined) throw new LocalDatabaseError('invalid_record', 'A meeting snapshot needs the answer to keep.')
+      if (utf8.encode(json).length > MEETING_SNAPSHOT_MAX_BYTES) {
+        throw new LocalDatabaseError('too_large', 'This answer is too large to keep on the phone.')
+      }
+      const cachedAt = now()
+      await db.transaction(async (tx) => {
+        await tx.run(
+          'INSERT INTO meeting_snapshots (workspace, user_id, resource, scope_key, project_id, payload, cached_at)'
+            + ' VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace, user_id, resource, scope_key)'
+            + ' DO UPDATE SET project_id = excluded.project_id, payload = excluded.payload, cached_at = excluded.cached_at',
+          [...scope, resource, scopeKey, projectId, json, cachedAt],
+        )
+        // The newest stay; the one just kept is never the one forgotten.
+        await tx.run(
+          `DELETE FROM meeting_snapshots WHERE ${SCOPE} AND project_id = ? AND rowid IN (`
+            + `SELECT rowid FROM meeting_snapshots WHERE ${SCOPE} AND project_id = ?`
+            + ' AND NOT (resource = ? AND scope_key = ?) ORDER BY cached_at DESC, rowid DESC LIMIT -1 OFFSET ?)',
+          [...scope, projectId, ...scope, projectId, resource, scopeKey, MEETING_SNAPSHOTS_PER_PROJECT - 1],
+        )
+      })
+      return cachedAt
+    },
+
+    /** One kept answer as { payload, projectId, cachedAt }, or null. */
+    async getMeetingSnapshot(resource, scopeKey) {
+      meetingResource(resource)
+      const [row] = await db.query(
+        `SELECT project_id AS projectId, payload, cached_at AS cachedAt FROM meeting_snapshots WHERE ${SCOPE}`
+          + ' AND resource = ? AND scope_key = ?',
+        [...scope, resource, scopeKey],
+      )
+      return row ? { projectId: row.projectId, payload: JSON.parse(row.payload), cachedAt: row.cachedAt } : null
+    },
+
+    /**
+     * The kept answers of one kind, optionally of one project, as [{ scopeKey, projectId, payload,
+     * cachedAt }], newest first (e.g. every page of Past meetings kept, every minutes of a meeting).
+     */
+    async listMeetingSnapshots(resource, { projectId } = {}) {
+      meetingResource(resource)
+      const where = [SCOPE, 'resource = ?']
+      const params = [...scope, resource]
+      if (projectId !== undefined) {
+        where.push('project_id = ?')
+        params.push(projectId)
+      }
+      const rows = await db.query(
+        'SELECT scope_key AS scopeKey, project_id AS projectId, payload, cached_at AS cachedAt FROM meeting_snapshots'
+          + ` WHERE ${where.join(' AND ')} ORDER BY cached_at DESC, rowid DESC`,
+        params,
+      )
+      return rows.map((row) => ({ ...row, payload: JSON.parse(row.payload) }))
+    },
+
+    /** Forgets one kept answer (e.g. a meeting the server says no longer exists); returns whether it was there. */
+    async removeMeetingSnapshot(resource, scopeKey) {
+      meetingResource(resource)
+      const { changes } = await db.run(
+        `DELETE FROM meeting_snapshots WHERE ${SCOPE} AND resource = ? AND scope_key = ?`,
+        [...scope, resource, scopeKey],
+      )
+      return changes > 0
+    },
+
+    /**
+     * Forgets the kept Meetings answers of every project outside `projectIds`: the projects whose
+     * Meetings the person sees now. Call it only with the list from a successful server answer (the
+     * workspace's permissions, loaded online): an empty list forgets every project's, so a failed or
+     * missing answer must never be passed as one. Returns how many went.
+     */
+    async keepOnlyMeetingProjects(projectIds) {
+      if (!Array.isArray(projectIds)) {
+        throw new LocalDatabaseError('invalid_filter', 'Keeping Meetings data needs the list of projects the server confirmed.')
+      }
+      const keep = [...new Set(projectIds.filter(isText))]
+      const outside = keep.length ? ` AND project_id NOT IN (${keep.map(() => '?').join(', ')})` : ''
+      const { changes } = await db.run(`DELETE FROM meeting_snapshots WHERE ${SCOPE}${outside}`, [...scope, ...keep])
+      return changes
     },
 
     /** Deletes all of this user's local data on this server (cache, sync state, pending changes). */

@@ -8,7 +8,18 @@ import { nodeSqliteAvailable, openNodeSqlite } from './nodeSqliteDriver.js'
 
 const sqlite = await nodeSqliteAvailable()
 
-const TABLES = ['bugs', 'discarded_operations', 'id_map', 'pending_operations', 'projects', 'sync_state', 'tasks', 'test_cases', 'test_results']
+const TABLES = [
+  'bugs',
+  'discarded_operations',
+  'id_map',
+  'meeting_snapshots',
+  'pending_operations',
+  'projects',
+  'sync_state',
+  'tasks',
+  'test_cases',
+  'test_results',
+]
 
 const dirs = []
 function tempFile() {
@@ -55,6 +66,21 @@ describe.skipIf(!sqlite)('local database: opening and migrations', () => {
     expect(await tables(again)).toEqual(TABLES)
     expect(await again.query('SELECT entity FROM sync_state')).toEqual([{ entity: 'tasks' }])
     await again.close()
+  })
+
+  it('upgrades a phone from version 2 to the Meetings snapshots (Step 1A), keeping what it had', async () => {
+    const file = tempFile()
+    const v2 = createLocalDatabase(() => openNodeSqlite(file), { migrations: MIGRATIONS.slice(0, 2) })
+    await v2.run("INSERT INTO sync_state (workspace, user_id, entity, synced_at) VALUES ('w', 'u', 'tasks', 'x')")
+    expect(await v2.schemaVersion()).toBe(2)
+    expect(await tables(v2)).not.toContain('meeting_snapshots')
+    await v2.close()
+
+    const v3 = createLocalDatabase(() => openNodeSqlite(file))
+    expect(await v3.schemaVersion()).toBe(MIGRATIONS.length)
+    expect(await tables(v3)).toContain('meeting_snapshots')
+    expect(await v3.query('SELECT entity FROM sync_state')).toEqual([{ entity: 'tasks' }])
+    await v3.close()
   })
 
   it('applies only the newer migrations, in order, keeping the data', async () => {
@@ -250,7 +276,7 @@ describe.skipIf(!sqlite)('local database: version 2 (Step 8) keeps the changes w
     await v1.run(insert, ['op-c', 'w', 'u', 'bug', 't-9', 'update', '{"changes":{}}', null, 'failed', 2, 'no answer', 't3', 't3'])
     await v1.close()
 
-    const v2 = createLocalDatabase(() => openNodeSqlite(file))
+    const v2 = createLocalDatabase(() => openNodeSqlite(file), { migrations: MIGRATIONS.slice(0, 2) })
     expect(await v2.schemaVersion()).toBe(2)
     const rows = await v2.query('SELECT id, project_id, status, attempts, base_version, progress, conflict, last_error FROM pending_operations ORDER BY rowid')
     expect(rows).toEqual([
