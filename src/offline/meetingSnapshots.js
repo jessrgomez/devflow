@@ -24,6 +24,10 @@
  *   bug_review        <meeting ID>              GET /meetings/{id}/bug-review
  *   sprint_review     <meeting ID>              GET /meetings/{id}/sprint-review
  *
+ * A snapshot is shown for 7 days after it was kept, as long as offline access lasts
+ * (platform/offlineAccess.js), and never after: isSnapshotCurrent. A time kept that can't be read, or
+ * that is ahead of the phone's clock (set back since), counts as too old.
+ *
  * Attachments are kept as metadata only (approved): name, size, type, who uploaded them and when. Their
  * links are dropped, so nothing on the phone can open or download a file offline.
  *
@@ -40,6 +44,8 @@
  * MEETING_RESOURCES only names them for the code that uses them.
  */
 import { DECISION_LIMITS } from '@/utils/decisions.js'
+import { occurrencesBetween } from '@/utils/meetingOccurrences.js'
+import { OFFLINE_ACCESS_MS } from '@/platform/offlineAccess.js'
 import { MEETING_SNAPSHOT_RESOURCES } from './localRepository.js'
 
 export const MEETING_RESOURCES = Object.freeze({
@@ -231,3 +237,93 @@ export function filterDecisions(kept, { q = '', status = '', source = '', meetin
     canManage: false,
   }
 }
+
+// ---------- How long a kept answer may be shown ----------
+
+/** A kept answer is shown for as long as offline access lasts (7 days), counted from when it was kept. */
+export const SNAPSHOT_MAX_AGE_MS = OFFLINE_ACCESS_MS
+/** How far ahead of the phone's clock a time kept may be before the clock counts as set back. */
+const CLOCK_SLACK_MS = 5 * 60_000
+const KEPT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
+
+/**
+ * Whether an answer kept at `cachedAt` (ISO, UTC) may still be shown at `now`: kept less than 7 days
+ * ago. A missing or unreadable time, or one ahead of the clock (set back since), never may.
+ */
+export function isSnapshotCurrent(cachedAt, now = Date.now()) {
+  if (typeof cachedAt !== 'string' || !KEPT_TIME.test(cachedAt)) return false
+  const kept = Date.parse(cachedAt)
+  const time = now instanceof Date ? now.getTime() : now
+  if (!Number.isFinite(kept) || !Number.isFinite(time)) return false
+  return kept <= time + CLOCK_SLACK_MS && time - kept < SNAPSHOT_MAX_AGE_MS
+}
+
+/** Whether a kept answer is the meeting `meetingId` (GET /meetings/{id}), as far as the page needs it. */
+export function isMeetingRecord(meeting, meetingId) {
+  return (
+    meeting !== null &&
+    typeof meeting === 'object' &&
+    !Array.isArray(meeting) &&
+    meeting.id === meetingId &&
+    typeof meeting.projectId === 'string' &&
+    typeof meeting.startsAt === 'string'
+  )
+}
+
+// ---------- Meetings and their occurrences, from what was kept ----------
+
+/** The days a meeting opened on its own shows (GET /meetings/{id}: MeetingService.NEXT_RANGE). */
+export const MEETING_NEXT_DAYS = 14
+const DAY_MS = 86_400_000
+
+const isoOf = (value) => new Date(value).toISOString()
+
+/** The meeting's starts in [from, to), as the server works them out (MeetingOccurrences.between); none if cancelled. */
+function startsBetween(meeting, from, to) {
+  if (meeting.cancelledAt) return []
+  return occurrencesBetween(meeting.startsAt, meeting.timeZone, meeting.repeat, meeting.durationMinutes, from, to)
+}
+
+/** By first occurrence, then title: the order of GET /projects/{id}/meetings. */
+const byFirstOccurrence = (a, b) => a.occurrences[0].localeCompare(b.occurrences[0]) || a.title.localeCompare(b.title)
+
+/**
+ * The kept meetings with their occurrences in [from, to), worked out on the phone (the days have moved
+ * on since they were kept): as GET /projects/{id}/meetings would list them for that range. Cancelled
+ * meetings and meetings with no occurrence in it are left out.
+ */
+export function meetingsBetween(meetings, from, to) {
+  if (!Array.isArray(meetings)) return []
+  return meetings
+    .filter((meeting) => typeof meeting?.id === 'string' && isMeetingRecord(meeting, meeting.id))
+    .map((meeting) => ({ ...meeting, occurrences: startsBetween(meeting, from, to) }))
+    .filter((meeting) => meeting.occurrences.length)
+    .sort(byFirstOccurrence)
+}
+
+/**
+ * A wider answer of the server cut to [from, to): each meeting's occurrences in it, as the server sent
+ * them (online, nothing is worked out on the phone); meetings left with none are left out.
+ */
+export function meetingsWithin(meetings, from, to) {
+  if (!Array.isArray(meetings)) return []
+  const start = isoOf(from)
+  const end = isoOf(to)
+  return meetings
+    .map((meeting) => ({
+      ...meeting,
+      occurrences: (meeting.occurrences ?? []).filter((startsAt) => isoOf(startsAt) < end && isoOf(startsAt) >= start),
+    }))
+    .filter((meeting) => meeting.occurrences.length)
+    .sort(byFirstOccurrence)
+}
+
+/**
+ * A kept meeting as GET /meetings/{id} would answer it now: its occurrences in the next 14 days from
+ * `now` (none when cancelled).
+ */
+export function meetingAsOf(meeting, now = new Date()) {
+  const from = new Date(now)
+  return { ...meeting, occurrences: startsBetween(meeting, from, new Date(from.getTime() + MEETING_NEXT_DAYS * DAY_MS)) }
+}
+

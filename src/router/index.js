@@ -84,11 +84,12 @@ const routes = [
       },
       {
         // /meetings opens the selected project (the view adds its key); ?meeting=<id> highlights one.
-        // No meta.title: the view sets it. Not offline: calls and meetings need the server.
+        // No meta.title: the view sets it. offline: the Android app shows the meetings kept on the
+        // phone, read-only (Step 1A); calls and every change need the server.
         path: 'meetings/:projectKey?',
         name: 'meetings',
         component: () => import('@/views/MeetingsView.vue'),
-        meta: { module: 'meetings' },
+        meta: { module: 'meetings', offline: true },
       },
       // Team Chat: both routes use the same view, which sets the title itself.
       // "tickets" can't be a channel name, so /chat/WEB/tickets/... is never a channel.

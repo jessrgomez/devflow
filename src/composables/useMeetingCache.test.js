@@ -12,9 +12,12 @@ const phone = vi.hoisted(() => ({
 vi.mock('@/platform/offlineMeetings.js', () => phone)
 
 // Fresh modules per test: the native module is loaded once per module instance.
-let useMeetingCache, MEETING_CACHE_ERRORS, OFFLINE_NO_DATA_MESSAGE, useAuthStore, useWorkspaceStore
+let useMeetingCache, MEETING_CACHE_ERRORS, OFFLINE_NO_DATA_MESSAGE, OFFLINE_EXPIRED_MESSAGE, useAuthStore, useWorkspaceStore
 
 const alex = { id: 'u-1', name: 'Alex Rivera' }
+const bea = { id: 'u-2', name: 'Bea Santos' }
+/** The phone's clock in these tests: a day after the copies were kept. */
+const NOW = '2026-12-11T09:00:00.000Z'
 const KEPT_AT = '2026-12-10T08:00:00.000Z'
 const decisions = { projectId: 'p-web', items: [{ id: 'dec-1', number: 1 }], total: 1, truncated: false, canManage: true }
 const request = (extra = {}) => ({
@@ -47,7 +50,9 @@ function signIn({ offline = false, permissions = { 'p-web': ['projects.view', 'm
 
 beforeEach(async () => {
   vi.resetModules()
-  ;({ useMeetingCache, MEETING_CACHE_ERRORS, OFFLINE_NO_DATA_MESSAGE } = await import('./useMeetingCache.js'))
+  ;({ useMeetingCache, MEETING_CACHE_ERRORS, OFFLINE_NO_DATA_MESSAGE, OFFLINE_EXPIRED_MESSAGE } = await import('./useMeetingCache.js'))
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(NOW))
   ;({ useAuthStore } = await import('@/stores/authStore.js'))
   ;({ useWorkspaceStore } = await import('@/stores/workspaceStore.js'))
   const { createPinia, setActivePinia } = await import('pinia')
@@ -62,6 +67,7 @@ beforeEach(async () => {
   phone.readMeetingSnapshots.mockResolvedValue([])
 })
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -125,6 +131,36 @@ describe('Meetings data in the app, online', () => {
     expect(phone.keepMeetingSnapshot).not.toHaveBeenCalled()
   })
 
+  it('never lets an older answer that arrives late replace a newer one kept', async () => {
+    signIn()
+    const cache = useMeetingCache()
+    let answerFirst
+    const first = cache.read(request({ fetch: () => new Promise((resolve) => (answerFirst = resolve)) }))
+    const second = cache.read(request({ fetch: async () => ({ ...decisions, items: [] }) }))
+    expect((await second).data.items).toEqual([])
+    await vi.waitFor(() => expect(phone.keepMeetingSnapshot).toHaveBeenCalledTimes(1))
+    answerFirst(decisions) // the older request answers last
+    expect((await first).data).toEqual(decisions) // the page still gets it
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(phone.keepMeetingSnapshot).toHaveBeenCalledTimes(1)
+    expect(phone.keepMeetingSnapshot.mock.calls[0][1].payload.items).toEqual([])
+  })
+
+  it('keeps answers that arrive in order, and each scope on its own', async () => {
+    signIn()
+    const cache = useMeetingCache()
+    await cache.read(request())
+    await cache.read(request({ fetch: async () => ({ ...decisions, items: [] }) }))
+    // An older request of another scope is a different thing: kept.
+    let answerOther
+    const other = cache.read(request({ resource: 'templates', fetch: () => new Promise((resolve) => (answerOther = resolve)) }))
+    await cache.read(request({ fetch: async () => decisions }))
+    answerOther({ items: [] })
+    await other
+    await vi.waitFor(() => expect(phone.keepMeetingSnapshot).toHaveBeenCalledTimes(4))
+    expect(phone.keepMeetingSnapshot.mock.calls.map((call) => call[1].resource)).toEqual(['decisions', 'decisions', 'decisions', 'templates'])
+  })
+
   it('keeps nothing when the answer doesn’t say its project, and still answers', async () => {
     signIn()
     const req = request({
@@ -179,6 +215,27 @@ describe('Meetings data in the app, online', () => {
     expect(phone.readMeetingSnapshot.mock.calls[0][1]).toMatchObject({ resource: 'decisions', scopeKey: 'p-web' })
   })
 
+  it('doesn’t fall back on a copy too old to show: the server’s error stands', async () => {
+    signIn()
+    phone.readMeetingSnapshot.mockResolvedValue({ projectId: 'p-web', payload: decisions, cachedAt: '2026-12-01T08:00:00.000Z' })
+    const unreachable = apiError(0)
+    await expect(useMeetingCache().read(request({ fetch: () => Promise.reject(unreachable) }))).rejects.toBe(unreachable)
+  })
+
+  it('never keeps an answer for someone who signed out or was replaced while it was on its way', async () => {
+    const auth = signIn()
+    const cache = useMeetingCache()
+    let answer
+    const reading = cache.read(request({ fetch: () => new Promise((resolve) => (answer = resolve)) }))
+    auth.user = bea // someone else signed in meanwhile
+    answer(decisions)
+    await reading
+    await vi.waitFor(() => expect(phone.keepMeetingSnapshot).toHaveBeenCalled())
+    const [userId, , isCurrent] = phone.keepMeetingSnapshot.mock.calls[0]
+    // Asked for Alex, and refused by withLocalData: Alex isn't the one signed in.
+    expect([userId, isCurrent()]).toEqual(['u-1', false])
+  })
+
   it('never hides the server’s refusals behind an old copy', async () => {
     signIn()
     phone.readMeetingSnapshot.mockResolvedValue({ projectId: 'p-web', payload: decisions, cachedAt: KEPT_AT })
@@ -220,6 +277,41 @@ describe('Meetings data in the app, offline', () => {
     await expect(useMeetingCache().read(request())).rejects.toMatchObject({ code: MEETING_CACHE_ERRORS.OFFLINE_NOT_ALLOWED })
   })
 
+  it('never shows a copy kept 7 days ago or more, or kept at a time that can’t be trusted', async () => {
+    signIn({ offline: true })
+    const cache = useMeetingCache()
+    const keptAt = (cachedAt) => phone.readMeetingSnapshot.mockResolvedValue({ projectId: 'p-web', payload: decisions, cachedAt })
+    keptAt('2026-12-04T09:00:01.000Z') // 6 days 23:59:59 ago
+    expect((await cache.read(request())).fromCache).toBe(true)
+    for (const cachedAt of ['2026-12-04T09:00:00.000Z', '2026-11-20T09:00:00.000Z', null, undefined, 'not a time', '2026-12-12T09:00:00.000Z']) {
+      keptAt(cachedAt)
+      await expect(cache.read(request())).rejects.toMatchObject({
+        code: MEETING_CACHE_ERRORS.OFFLINE_EXPIRED,
+        message: OFFLINE_EXPIRED_MESSAGE,
+      })
+    }
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
+  it('doesn’t show a copy with no project, or of a project no longer in the workspace kept', async () => {
+    signIn({ offline: true })
+    const cache = useMeetingCache()
+    for (const projectId of [null, undefined, '', 'p-gone']) {
+      phone.readMeetingSnapshot.mockResolvedValue({ projectId, payload: decisions, cachedAt: KEPT_AT })
+      await expect(cache.read(request())).rejects.toMatchObject({ code: MEETING_CACHE_ERRORS.OFFLINE_NOT_ALLOWED })
+    }
+  })
+
+  it('reads only for the person signed in, and stops reading for them once someone else is', async () => {
+    const auth = signIn({ offline: true })
+    phone.readMeetingSnapshot.mockResolvedValue({ projectId: 'p-web', payload: decisions, cachedAt: KEPT_AT })
+    await useMeetingCache().read(request())
+    const [userId, , isCurrent] = phone.readMeetingSnapshot.mock.calls[0]
+    expect([userId, isCurrent()]).toEqual(['u-1', true])
+    auth.user = bea
+    expect(isCurrent()).toBe(false) // withLocalData refuses: nothing of Alex's is read for Bea
+  })
+
   it('says the saved data couldn’t be loaded when the phone’s database fails', async () => {
     signIn({ offline: true })
     vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -238,6 +330,16 @@ describe('Meetings data in the app, offline', () => {
     ])
     expect((await useMeetingCache().readAllKept({ resource: 'past' })).map((row) => row.scopeKey)).toEqual(['p-web|latest'])
     expect(phone.readMeetingSnapshots.mock.calls[0][1]).toEqual({ resource: 'past', projectId: undefined })
+  })
+
+  it('leaves out kept answers too old to show, or with no time kept', async () => {
+    signIn({ offline: true })
+    phone.readMeetingSnapshots.mockResolvedValue([
+      { scopeKey: 'p-web|latest', projectId: 'p-web', payload: { items: [] }, cachedAt: KEPT_AT },
+      { scopeKey: 'p-web|2026-11-01', projectId: 'p-web', payload: { items: [] }, cachedAt: '2026-11-30T08:00:00.000Z' },
+      { scopeKey: 'p-web|2026-10-01', projectId: 'p-web', payload: { items: [] }, cachedAt: null },
+    ])
+    expect((await useMeetingCache().readAllKept({ resource: 'past' })).map((row) => row.scopeKey)).toEqual(['p-web|latest'])
   })
 })
 

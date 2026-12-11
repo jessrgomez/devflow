@@ -5,6 +5,12 @@ import {
   DecisionFilterError,
   LATEST_PAGE,
   MEETING_RESOURCES,
+  SNAPSHOT_MAX_AGE_MS,
+  isMeetingRecord,
+  isSnapshotCurrent,
+  meetingAsOf,
+  meetingsBetween,
+  meetingsWithin,
   attachmentMetadata,
   filterDecisions,
   forKeeping,
@@ -186,5 +192,95 @@ describe('meeting snapshots: the Decision Log filtered on the phone', () => {
   it('says when the kept log was cut short, and answers nothing kept with an empty log', () => {
     expect(filterDecisions({ ...kept, truncated: true }, { q: 'stripe' })).toMatchObject({ total: 2, truncated: true })
     expect(filterDecisions(null)).toEqual({ projectId: null, items: [], total: 0, truncated: false, canManage: false })
+  })
+})
+
+describe('meeting snapshots: occurrences worked out from the kept meetings', () => {
+  // Weekdays 9:30 in Manila (01:30 UTC) from Mon Nov 2; Thursdays 14:00 in Berlin (13:00 UTC) from Nov 5;
+  // a one-off on Dec 18; and a cancelled weekly one.
+  const standup = { id: 'mtg-standup', projectId: 'p-web', title: 'Daily standup', startsAt: '2026-11-02T01:30:00.000Z', timeZone: 'Asia/Manila', repeat: 'weekdays', durationMinutes: 15, cancelledAt: null, occurrences: ['stale'] }
+  const review = { id: 'mtg-review', projectId: 'p-web', title: 'Sprint review prep', startsAt: '2026-11-05T13:00:00.000Z', timeZone: 'Europe/Berlin', repeat: 'weekly', durationMinutes: 45, cancelledAt: null, occurrences: [] }
+  const retro = { id: 'mtg-retro', projectId: 'p-web', title: 'Retro', startsAt: '2026-12-18T08:00:00.000Z', timeZone: 'UTC', repeat: 'none', durationMinutes: 60, cancelledAt: null, occurrences: [] }
+  const gone = { id: 'mtg-gone', projectId: 'p-web', title: 'Old sync', startsAt: '2026-11-02T02:00:00.000Z', timeZone: 'UTC', repeat: 'weekly', durationMinutes: 30, cancelledAt: '2026-11-20T00:00:00.000Z', occurrences: [] }
+  const kept = [retro, review, standup, gone]
+
+  it('lists the meetings of a range as the server would, today’s occurrences worked out again', () => {
+    // Mon Dec 14 to Thu Dec 17 (exclusive): 3 standups, no review (Thursday is the 17th), no retro.
+    const shown = meetingsBetween(kept, new Date('2026-12-14T00:00:00Z'), new Date('2026-12-17T00:00:00Z'))
+    expect(shown.map((meeting) => meeting.id)).toEqual(['mtg-standup'])
+    expect(shown[0].occurrences).toEqual(['2026-12-14T01:30:00.000Z', '2026-12-15T01:30:00.000Z', '2026-12-16T01:30:00.000Z'])
+
+    // Dec 14 to Dec 28: by first occurrence, then title; the cancelled one never.
+    const twoWeeks = meetingsBetween(kept, new Date('2026-12-14T00:00:00Z'), new Date('2026-12-28T00:00:00Z'))
+    expect(twoWeeks.map((meeting) => meeting.id)).toEqual(['mtg-standup', 'mtg-review', 'mtg-retro'])
+    expect(twoWeeks[1].occurrences).toEqual(['2026-12-17T13:00:00.000Z', '2026-12-24T13:00:00.000Z'])
+    expect(twoWeeks[2].occurrences).toEqual(['2026-12-18T08:00:00.000Z'])
+    expect(twoWeeks.some((meeting) => meeting.id === 'mtg-gone')).toBe(false)
+    // The kept meetings themselves are left as they were.
+    expect(standup.occurrences).toEqual(['stale'])
+  })
+
+  it('keeps a meeting that is still going on at the start of the range, as the server does', () => {
+    const shown = meetingsBetween([standup], new Date('2026-12-14T01:40:00Z'), new Date('2026-12-15T00:00:00Z'))
+    expect(shown[0].occurrences).toEqual(['2026-12-14T01:30:00.000Z'])
+    expect(meetingsBetween(null, new Date(), new Date())).toEqual([])
+  })
+
+  it('cuts a wider answer of the server to the range, without working anything out', () => {
+    const answer = [
+      { ...review, occurrences: ['2026-12-17T13:00:00.000Z', '2026-12-31T13:00:00.000Z'] },
+      { ...retro, occurrences: ['2027-01-20T08:00:00.000Z'] },
+      { ...standup, occurrences: ['2026-12-14T01:30:00.000Z'] },
+    ]
+    const shown = meetingsWithin(answer, new Date('2026-12-14T00:00:00Z'), new Date('2026-12-28T00:00:00Z'))
+    expect(shown.map((meeting) => [meeting.id, meeting.occurrences])).toEqual([
+      ['mtg-standup', ['2026-12-14T01:30:00.000Z']],
+      ['mtg-review', ['2026-12-17T13:00:00.000Z']],
+    ])
+    expect(meetingsWithin(undefined, new Date(), new Date())).toEqual([])
+  })
+
+  it('answers a meeting opened on its own with its next 14 days from now, none when cancelled', () => {
+    const now = new Date('2026-12-14T12:00:00Z')
+    expect(meetingAsOf(review, now).occurrences).toEqual(['2026-12-17T13:00:00.000Z', '2026-12-24T13:00:00.000Z'])
+    expect(meetingAsOf(retro, now).occurrences).toEqual(['2026-12-18T08:00:00.000Z'])
+    expect(meetingAsOf(gone, now)).toMatchObject({ id: 'mtg-gone', occurrences: [] })
+  })
+})
+
+describe('meeting snapshots: how long a kept answer may be shown', () => {
+  const now = Date.parse('2026-12-11T09:00:00.000Z')
+
+  it('shows a copy for the 7 days of offline access after it was kept, never after', () => {
+    expect(SNAPSHOT_MAX_AGE_MS).toBe(7 * 24 * 60 * 60 * 1000)
+    expect(isSnapshotCurrent('2026-12-11T08:59:00.000Z', now)).toBe(true)
+    expect(isSnapshotCurrent('2026-12-04T09:00:01.000Z', now)).toBe(true) // 6 days 23:59:59
+    expect(isSnapshotCurrent('2026-12-04T09:00:00.000Z', now)).toBe(false) // exactly 7 days
+    expect(isSnapshotCurrent('2026-11-01T09:00:00.000Z', now)).toBe(false)
+    expect(isSnapshotCurrent('2026-12-10T08:00:00.000Z', new Date(now))).toBe(true)
+  })
+
+  it('never shows a copy whose time is missing, unreadable, or ahead of the clock', () => {
+    for (const cachedAt of [null, undefined, '', 'yesterday', '2026-12-10', '2026-12-10 08:00:00', 1765357200000, '2026-13-40T99:00:00.000Z']) {
+      expect(isSnapshotCurrent(cachedAt, now)).toBe(false)
+    }
+    expect(isSnapshotCurrent('2026-12-11T09:04:00.000Z', now)).toBe(true) // within 5 minutes of the clock
+    expect(isSnapshotCurrent('2026-12-11T09:10:00.000Z', now)).toBe(false) // the clock was set back
+    expect(isSnapshotCurrent('2026-12-11T08:00:00.000Z', Number.NaN)).toBe(false)
+  })
+
+  it('tells a kept meeting from anything else', () => {
+    const meeting = { id: 'mtg-1', projectId: 'p-web', startsAt: '2026-12-14T01:30:00.000Z' }
+    expect(isMeetingRecord(meeting, 'mtg-1')).toBe(true)
+    expect(isMeetingRecord(meeting, 'mtg-2')).toBe(false)
+    for (const other of [null, [], 'mtg-1', { id: 'mtg-1' }, { ...meeting, projectId: null }, { ...meeting, startsAt: 5 }]) {
+      expect(isMeetingRecord(other, 'mtg-1')).toBe(false)
+    }
+  })
+
+  it('leaves malformed entries of a kept list out instead of failing', () => {
+    const standup = { id: 'mtg-standup', projectId: 'p-web', title: 'Daily standup', startsAt: '2026-11-02T01:30:00.000Z', timeZone: 'Asia/Manila', repeat: 'weekdays', durationMinutes: 15, cancelledAt: null }
+    const shown = meetingsBetween([null, 'x', { id: 7 }, standup], new Date('2026-12-14T00:00:00Z'), new Date('2026-12-15T00:00:00Z'))
+    expect(shown.map((meeting) => meeting.id)).toEqual(['mtg-standup'])
   })
 })
