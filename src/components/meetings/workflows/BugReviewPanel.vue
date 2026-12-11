@@ -55,7 +55,7 @@ const review = computed(() => data.data.value)
 
 // ---------- The phone's copy (Android app): read-only, every change flag false ----------
 const OFFLINE_CHANGE = 'Adding bugs and recording, approving or applying decisions need a connection.'
-const syncNote = computed(() => syncNoteOf(data.saved.value, `Offline: this bug review as saved on this phone. ${OFFLINE_CHANGE}`))
+const syncNote = computed(() => syncNoteOf(data.saved.value, `Offline, read-only. ${OFFLINE_CHANGE}`))
 const offlineProblem = computed(() =>
   data.status.value === 'error'
     ? offlineProblemOf(data.error.value, 'This bug review hasn’t been saved on this phone yet. Open the meeting once while online.')

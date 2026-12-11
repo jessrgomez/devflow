@@ -66,7 +66,7 @@ const isLoading = computed(() => data.status.value === 'idle' || data.status.val
 const editable = computed(() => props.canManage && !props.meeting.cancelledAt && !auth.isOffline)
 
 const syncNote = computed(() =>
-  syncNoteOf(data.saved.value, 'Offline: the related work saved on this phone, as it was listed then. Linking and unlinking need a connection.'),
+  syncNoteOf(data.saved.value, 'Offline, read-only: the related work as it was listed then. Linking and unlinking need a connection.'),
 )
 const offlineProblem = computed(() =>
   data.status.value === 'error'

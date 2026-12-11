@@ -51,8 +51,8 @@ On at least one **physical** phone, plus the emulator. Write down the model and 
       release, on the physical phone and the emulator; automated tests don't replace it.
   - [ ] Prepare online: open Meetings of a project, wait a few seconds (kept ahead of time), and open a meeting, its
         minutes, Past meetings, Decisions and Templates (as someone who schedules meetings).
-  - [ ] Airplane mode, then unlock: the list shows 14 days with "Last synced …"; no Schedule, Edit, Cancel, Join or
-        Save as template.
+  - [ ] Airplane mode, then unlock: the list shows 14 days with "Offline, read-only… Saved on this phone: <date>
+        (<how long ago>)"; no Schedule, Edit, Cancel, Join or Save as template.
   - [ ] A meeting kept ahead of time but never opened: its details and sections show. A meeting not kept: "Summary
         only" (from the list) or "No offline data yet".
   - [ ] Minutes: the newest date reads; another date says it isn't saved. No write, publish, revise, export or
@@ -65,11 +65,14 @@ On at least one **physical** phone, plus the emulator. Write down the model and 
   - [ ] Templates: listed for someone who schedules meetings, with no actions; the tab is hidden for others.
   - [ ] Force-stop and reboot while offline: still there.
   - [ ] Network on, server stopped: "DevFlow can't reach the server…" with the copy saved.
-  - [ ] Back online: the notes go, actions come back, data refreshes. In the server's log, no repeated burst of
-        Meetings requests within 15 minutes after resume or reconnect.
+  - [ ] Back online: "Back online" shows in the top bar for a few seconds; the notes go, actions come back, data
+        refreshes. In the server's log, no repeated burst of Meetings requests within 15 minutes after resume or
+        reconnect.
   - [ ] `meetings.view` removed from the tester in one project (online): after the next online check, that
         project's meetings are gone offline.
   - [ ] Sign out, sign in as someone else, go offline: none of the previous person's meetings show.
+- [ ] A phone without a screen lock (no offline access): airplane mode while signed in shows "Offline" in the top
+      bar, not "Checking…" for ever; turning it off shows "Back online".
 - [ ] Back online: sync sends each change exactly once (check the server). A conflict on a task and on a bug.
 - [ ] A role removed while the phone was offline: sync shows "Access changed", nothing applied.
 - [ ] Wrong server (e.g. the UAT app pointed at a DEV backend): sign-in blocked, nothing synced.

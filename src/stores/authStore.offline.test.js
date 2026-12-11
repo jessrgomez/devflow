@@ -386,4 +386,49 @@ describe('connection status (Step 9)', () => {
     await vi.waitFor(() => expect(auth.connection).toBe(CONNECTION.ONLINE))
     expect(service.fetchSession).toHaveBeenCalledTimes(2)
   })
+
+  it('without offline access (no screen lock), no answer says offline or server unavailable, never “checking” for ever', async () => {
+    service.fetchSession.mockResolvedValueOnce(online())
+    const auth = useAuthStore()
+    await auth.ensureSessionChecked()
+    service.offlineStatus.mockResolvedValue({ state: 'no-lock' })
+    service.fetchSession.mockRejectedValue(unreachable())
+
+    listeners.offline() // the phone lost its network: asked at once
+    expect(auth.connection).toBe(CONNECTION.CHECKING)
+    await vi.waitFor(() => expect(auth.connection).toBe(CONNECTION.OFFLINE))
+    expect(auth.authState).toBe(AUTH_STATES.ONLINE) // still the same session, not offline mode
+
+    // The network is back but the server still doesn't answer: server unavailable.
+    vi.setSystemTime(T0 + 11_000)
+    listeners.online()
+    await vi.waitFor(() => expect(service.fetchSession).toHaveBeenCalledTimes(3))
+    await vi.waitFor(() => expect(auth.connection).toBe(CONNECTION.BACKEND_UNAVAILABLE))
+
+    await new Promise((resolve) => setTimeout(resolve, 10)) // that check is over
+
+    // The server answers again: online.
+    service.fetchSession.mockResolvedValue(online())
+    await auth.ensureSessionChecked({ maxAgeMs: 0 })
+    expect(auth.connection).toBe(CONNECTION.ONLINE)
+    expect(auth.serverUnreachable).toBe(false)
+  })
+
+  it('the network coming back asks the server again only after it was unreached, at most every 10 seconds', async () => {
+    service.fetchSession.mockResolvedValue(online())
+    const auth = useAuthStore()
+    await auth.ensureSessionChecked()
+    listeners.online() // never unreached: nothing asked
+    expect(service.fetchSession).toHaveBeenCalledTimes(1)
+
+    service.offlineStatus.mockResolvedValue({ state: 'no-lock' })
+    service.fetchSession.mockRejectedValueOnce(unreachable())
+    await auth.ensureSessionChecked({ maxAgeMs: 0 })
+    expect(auth.serverUnreachable).toBe(true)
+    vi.setSystemTime(T0 + 11_000)
+    listeners.online()
+    listeners.online() // flapping: one check
+    await vi.waitFor(() => expect(auth.connection).toBe(CONNECTION.ONLINE))
+    expect(service.fetchSession).toHaveBeenCalledTimes(3)
+  })
 })

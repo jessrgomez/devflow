@@ -87,7 +87,7 @@ const canEditDecision = (decision) => Boolean(decision?.canEdit) && !auth.isOffl
 const syncNote = computed(() =>
   syncNoteOf(
     data.data.value,
-    'Offline: the Decision Log saved on this phone, searched and filtered here. Recording and changing decisions need a connection.',
+    'Offline, read-only: search and filters work on this phone. Recording and changing decisions need a connection.',
   ),
 )
 const offlineProblem = computed(() =>

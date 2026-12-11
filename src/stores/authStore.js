@@ -51,6 +51,8 @@ export const AUTH_STATES = {
  *   checking                 being checked (start-up, Reconnect, the network just changed)
  *   authentication_required  the server answered, but the person has to sign in (again)
  * A 401, 403 or 409 is never "offline": only no answer or a 5xx from the session check is.
+ * Online, a session check that got no answer without offline access opening (e.g. a phone with no screen
+ * lock) says offline or backend_unavailable too, never "checking" for ever (Step 9 review, 2026-12-11).
  */
 export const CONNECTION = {
   ONLINE: 'online',
@@ -105,17 +107,27 @@ export const useAuthStore = defineStore('auth', () => {
   // ---------- Connection (Android Step 9) ----------
   /** The phone's own network status (navigator.onLine and its online/offline events). */
   const networkOnline = ref(typeof navigator === 'undefined' || navigator.onLine !== false)
+  /** Online mode, and the last session check got no answer (offline access didn't open): not connected. */
+  const serverUnreachable = ref(false)
   let lastNetworkCheck = 0
   const connection = computed(() => {
     if (status.value === 'unknown' || revalidating.value) return CONNECTION.CHECKING
     if (!isSignedIn.value) return CONNECTION.AUTHENTICATION_REQUIRED
     if (mode.value === 'offline') return networkOnline.value ? CONNECTION.BACKEND_UNAVAILABLE : CONNECTION.OFFLINE
+    // Online, but the last check got no answer, and offline access didn't open: say so, not "checking".
+    if (serverUnreachable.value) return networkOnline.value ? CONNECTION.BACKEND_UNAVAILABLE : CONNECTION.OFFLINE
     // Online, and the network just went away: checked right away (never shown as offline before the server stops answering).
     return networkOnline.value ? CONNECTION.ONLINE : CONNECTION.CHECKING
   })
   if (isNativeApp() && typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('online', () => {
       networkOnline.value = true
+      // Online mode, the server last unreached: ask it again now that there's a network (offline mode
+      // asks by itself: enterOffline). The same 10 s limit as going offline.
+      if (isSignedIn.value && !isOffline.value && serverUnreachable.value && Date.now() - lastNetworkCheck >= NETWORK_RECHECK_MS) {
+        lastNetworkCheck = Date.now()
+        ensureSessionChecked({ maxAgeMs: 0 })
+      }
     })
     window.addEventListener('offline', () => {
       networkOnline.value = false
@@ -182,7 +194,10 @@ export const useAuthStore = defineStore('auth', () => {
           error.value = err
           // Android app, server not reached: offline access, if this phone has it.
           if (isNativeApp() && authService.isUnreachable(err)) {
-            return status.value === 'signed-in' ? continueOffline() : openOffline()
+            return (status.value === 'signed-in' ? continueOffline() : openOffline()).then(() => {
+              // Still online mode and signed in (no offline access): not connected, said as such.
+              if (isSignedIn.value && !isOffline.value) serverUnreachable.value = true
+            })
           }
           // First check: treat as signed out; the sign-in page explains the server can't be reached.
           // A later re-check that fails (e.g. the network blipped) keeps the session as it was.
@@ -197,6 +212,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function verified() {
+    serverUnreachable.value = false
     lastVerifiedAt.value = Date.now()
     networkOnline.value = true // the server answered: whatever the phone said, the network works
   }
@@ -455,6 +471,7 @@ export const useAuthStore = defineStore('auth', () => {
     authState,
     connection,
     networkOnline,
+    serverUnreachable,
     isSignedIn,
     isOffline,
     isAdmin,

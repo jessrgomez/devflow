@@ -107,7 +107,7 @@ const permissions = computed(() => (auth.isOffline ? {} : minutes.value?.permiss
 /** The minutes shown, else the dates: whichever came from the phone says when it was kept. */
 const savedShown = computed(() => (minutes.value && detail.saved.value?.fromCache ? detail.saved.value : overview.saved.value))
 const syncNote = computed(() =>
-  syncNoteOf(savedShown.value, 'Offline: the minutes saved on this phone, read-only. Writing, publishing and exporting need a connection.'),
+  syncNoteOf(savedShown.value, 'Offline, read-only. Writing, publishing and exporting minutes need a connection.'),
 )
 const overviewProblem = computed(() =>
   overview.status.value === 'error'

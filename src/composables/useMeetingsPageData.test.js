@@ -335,15 +335,17 @@ describe('meeting templates in the app', () => {
 })
 
 describe('the note and the empty states of a section shown from the phone', () => {
-  it('says when the copy was last synced, and why it is shown', () => {
+  it('says when the copy was saved on the phone (and how long ago), and why it is shown; never “synced”', () => {
     expect(syncNoteOf({ fromCache: false, cachedAt: null }, 'Offline.')).toBe('')
     expect(syncNoteOf(null, 'Offline.')).toBe('')
-    expect(syncNoteOf({ fromCache: true, cachedAt: KEPT_AT, error: null }, 'Offline: the templates.')).toMatch(
-      /^Offline: the templates\. Last synced .+\.$/,
-    )
+    const offline = syncNoteOf({ fromCache: true, cachedAt: KEPT_AT, error: null }, 'Offline, read-only.')
+    expect(offline).toMatch(/^Offline, read-only\. Saved on this phone: .+ \(.+\)\.$/)
+    expect(offline).toContain('(yesterday)') // KEPT_AT is a day before the clock here (formatRelativeTime)
     expect(syncNoteOf({ fromCache: true, cachedAt: KEPT_AT, error: new Error('x') }, 'Offline.')).toMatch(
-      /^DevFlow can’t reach the server right now, so this is what was saved on this phone\. Last synced /,
+      /^DevFlow can’t reach the server right now\. Saved on this phone: /,
     )
+    expect(syncNoteOf({ fromCache: true, cachedAt: null, error: null }, 'Offline.')).toBe('Offline. Saved on this phone.')
+    expect(offline).not.toMatch(/sync/i)
   })
 
   it('words nothing kept, a copy too old and no access; other failures are left to the error state', () => {
@@ -353,7 +355,11 @@ describe('the note and the empty states of a section shown from the phone', () =
       description: 'Open it online.',
     })
     expect(offlineProblemOf({ code: 'offline_expired', message: 'Too old.' }, '')).toMatchObject({ title: 'Offline data is too old', description: 'Too old.' })
-    expect(offlineProblemOf({ code: 'offline_not_allowed', message: 'No.' }, '')).toMatchObject({ icon: 'lock', title: 'No access' })
+    expect(offlineProblemOf({ code: 'offline_not_allowed', message: 'No.' }, '')).toEqual({
+      icon: 'lock',
+      title: 'Access removed',
+      description: 'You no longer have access to this project’s Meetings, so what this phone saved isn’t shown.',
+    })
     expect(offlineProblemOf({ code: 'validation_failed', message: 'x' }, '')).toBeNull()
     expect(offlineProblemOf(null, '')).toBeNull()
   })

@@ -104,7 +104,7 @@ const OFFLINE_CHANGE = 'Standup updates and blockers need a connection.'
 const canManageBlockers = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEETINGS) && !auth.isOffline)
 const canParticipate = computed(() => perms.canIn(PROJECT_PERMISSIONS.PARTICIPATE_MEETINGS) && !auth.isOffline)
 const syncNote = computed(() =>
-  syncNoteOf(data.saved.value, `Offline: this standup day as saved on this phone. ${OFFLINE_CHANGE}`),
+  syncNoteOf(data.saved.value, `Offline, read-only. ${OFFLINE_CHANGE}`),
 )
 const offlineProblem = computed(() =>
   data.status.value === 'error'

@@ -81,7 +81,7 @@ async function loadMore() {
   }
 }
 
-const syncNote = computed(() => syncNoteOf(saved.value, 'Offline: the latest history saved on this phone.'))
+const syncNote = computed(() => syncNoteOf(saved.value, 'Offline: the latest history only.'))
 const offlineProblem = computed(() =>
   status.value === 'error'
     ? offlineProblemOf(error.value, 'This meeting’s history hasn’t been saved on this phone yet. Open History once while online.')

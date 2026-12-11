@@ -1,7 +1,8 @@
 <script setup>
 /*
  * The Android app's note on a Meetings section shown from the copy kept on the phone: offline, or with
- * the server out of reach, and when it was last synced (useMeetingsPageData: syncNoteOf). Plain text.
+ * the server out of reach, and when it was saved there (useMeetingsPageData: syncNoteOf). Plain text.
+ * It looks like the other modules' note (base/OfflineDataNote.vue: My Tasks, Issues & Bugs, QA).
  */
 import AppIcon from '@/components/base/AppIcon.vue'
 
@@ -12,7 +13,7 @@ defineProps({
 
 <template>
   <p class="offline-note" role="status">
-    <AppIcon name="wifi-off" :size="16" />
+    <AppIcon name="wifi-off" :size="14" />
     <span>{{ text }}</span>
   </p>
 </template>
@@ -23,16 +24,13 @@ defineProps({
   align-items: flex-start;
   gap: var(--space-2);
   margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--tone-amber-bg);
-  color: var(--tone-amber-fg);
+  color: var(--color-text-muted);
   font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 
-.offline-note svg {
+.offline-note :deep(svg) {
   flex-shrink: 0;
-  margin-top: 2px;
+  margin-top: 3px;
 }
 </style>

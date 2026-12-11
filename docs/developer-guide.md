@@ -213,7 +213,7 @@ can be read offline, never changed (offline Meetings, below). Other pages say th
     - `src/composables/useMeetingCache.js`: when the server is asked and when the phone's copy is read.
     - `src/composables/useMeetingsPageData.js`: the pages' loaders, `useSavedAsyncData`, the banner and empty-state
       wording.
-    - `src/components/meetings/OfflineNote.vue`: the "Last synced" banner.
+    - `src/components/meetings/OfflineNote.vue`: the "Saved on this phone" note.
     - `src/platform/meetingPrefetch.js`: kept ahead of time. `afterOnlineCheck` in `src/platform/offlineSession.js`:
       removed when access goes.
   - **What is kept:** one **snapshot** per API answer, as the server sent it for the person signed in, under a kind
@@ -249,8 +249,10 @@ can be read offline, never changed (offline Meetings, below). Other pages say th
       "DevFlow can't reach the server right now…". A refusal (401, 403, 404, 409, 5xx) is shown as an error, never
       hidden behind an old copy.
     - **App, offline:** the copy kept, and no request at all.
-  - **What's shown offline:** each section shows its copy with "Last synced …" (`OfflineNote`), or an empty state:
-    "No offline data yet" (never kept: open it once online), "Offline data is too old", or "No access".
+  - **What's shown offline:** each section shows its copy with a note, "Offline, read-only… Saved on this phone:
+    <date> (<how long ago>)." (`OfflineNote`; never "synced": these copies are never sent anywhere), or an empty
+    state: "No offline data yet" (never kept: open it once online), "Offline data is too old", or "Access removed"
+    (the project's Meetings are no longer yours to see).
     - **The upcoming list:** the page shows 14 days, worked out again for today from the 62-day copy
       (`occurrencesBetween`, the server's algorithm), so it stays right as the days pass; cancelled meetings are left
       out.
@@ -274,7 +276,7 @@ can be read offline, never changed (offline Meetings, below). Other pages say th
     phone's clock by more than 5 minutes counts as too old. Reading a copy never makes it newer; only a new answer
     from the server replaces it.
   - **Access:** a copy is shown only if the permissions last confirmed online still give `meetings.view` in its
-    project ("No access" otherwise). Templates are shown only to people with `meetings.manage`.
+    project ("Access removed" otherwise). Templates are shown only to people with `meetings.manage`.
   - **Kept ahead of time** (`meetingPrefetch.js`, started in `main.js`, Android app only):
     - **When:** right after offline access is renewed with what the server just confirmed (`offlineSnapshots.js`:
       the session, the projects and the permissions in each, for the person signed in, online), and when the app
@@ -376,16 +378,32 @@ can be read offline, never changed (offline Meetings, below). Other pages say th
     offline; 401, 403 and 409 never do. The phone losing its network while online asks the server right away (at
     most every 10 s); the server answering means online, whatever the phone says. Tapping it offline reconnects.
     Offline, one short line under the top bar says previously authorized offline access is in use, with Reconnect.
+    - **Back online** (`useConnectionNotice.js`, Step 9 review 2026-12-11): for 4 seconds after reconnecting from
+      Offline or Server unavailable, the indicator says "Back online" (announced to screen readers). Never on
+      start-up, after signing in again, or in a browser; no listener or request of its own.
+    - **No offline access** (e.g. a phone without a screen lock, so no offline mode): when the session check gets
+      no answer, the indicator says Offline or Server unavailable rather than "Checking…" for ever, and asks the
+      server again when the network comes back (at most every 10 s). Tapping it asks again. Without offline mode
+      nothing is saved on the phone, so it says "Connect to the internet to keep working".
   - **Each record** (`SyncBadge.vue`, from the queue by the record's id): Saved locally (offline), Pending sync,
     Syncing, Sync failed, Conflict, Authorization blocked. Nothing once it's sent (the top bar says Synced). A badge
     that needs the person opens the Sync panel at that change (a conflict ready to review).
   - **Sync panel:** how many changes are in each state, the last run (complete, partly complete, server not
     reached), and when changes last reached the server (kept on the phone, `sync_state` "changes_sent"). Long
     queues show 50 changes, then "Show all".
+  - **Meetings** (read-only, `OfflineNote.vue`, the same look as `OfflineDataNote`): "Offline, read-only… Saved
+    on this phone: <date> (<how long ago>)."; never "synced" or "pending", since nothing is sent. See offline
+    Meetings above for its empty states.
   - **Pages** (`OfflineDataNote.vue` in My Tasks, Issues & Bugs, QA Center): "Showing locally saved data from
     <date> (<how long ago>)", "Loading saved records…", "Some changes are saved on this device and have not yet
     been synchronized."; with nothing saved, "No offline data is available for this module yet. Connect to the
     server to load your records."
+  - **A request with no message of its own** (`requestFailureMessage`, used by `http.js`, web too): no answer
+    and no network on the device, "No internet connection. Check your connection and try again."; no answer with a
+    network, "DevFlow can't reach the server right now. Try again in a moment."; too slow, "DevFlow's server took
+    too long to answer. Try again."; 401, 403, 404 ("This item wasn't found. It may have been deleted or moved.")
+    and 5xx in plain words. Never a status code, a URL or "the backend"; the server's own message wins when it
+    sends one (its 500 is already generic).
   - **Errors** (`src/utils/errorMessages.js`): network, server unavailable, session ended, access denied,
     validation, conflict, phone storage. The phone database's technical text never shows ("Saved data could not be
     loaded. Try reopening the application."); developers get the error's code and message in the console (logcat).

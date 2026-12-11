@@ -83,11 +83,35 @@ describe('http', () => {
     onForbidden(null)
   })
 
-  it('explains when the server can’t be reached', async () => {
+  it('explains when the server can’t be reached, worded by whether the device has a network (Step 9)', async () => {
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
     const error = await api.get('/projects').catch((err) => err)
     expect(error.status).toBe(0)
-    expect(error.message).toMatch(/didn't answer/)
+    expect(error.message).toBe('DevFlow can’t reach the server right now. Try again in a moment.')
+    expect(error.message).not.toMatch(/backend/)
+
+    vi.stubGlobal('navigator', { onLine: false })
+    const offline = await api.get('/projects').catch((err) => err)
+    expect(offline).toMatchObject({ status: 0, message: 'No internet connection. Check your connection and try again.' })
+  })
+
+  it('says a request took too long, and never shows a status code for an answer without its own message', async () => {
+    fetchMock.mockRejectedValue(Object.assign(new Error('timed out'), { name: 'TimeoutError' }))
+    expect(await api.get('/projects').catch((err) => err)).toMatchObject({
+      status: 0,
+      code: 'timeout',
+      message: 'DevFlow’s server took too long to answer. Try again.',
+    })
+    const bare = (status) => {
+      fetchMock.mockResolvedValue(new Response('', { status }))
+      return api.get('/projects/p-gone').catch((err) => err)
+    }
+    expect((await bare(404)).message).toBe('This item wasn’t found. It may have been deleted or moved.')
+    expect((await bare(500)).message).toBe('DevFlow can’t reach the server right now. Try again in a moment.')
+    expect((await bare(418)).message).toBe('Something went wrong. Try again.')
+    // The server's own explanation still wins.
+    fetchMock.mockResolvedValue(jsonResponse(404, { detail: 'Meeting not found.' }))
+    expect((await api.get('/meetings/x').catch((err) => err)).message).toBe('Meeting not found.')
   })
 
   it('returns null for 204 No Content (e.g. no sprint running)', async () => {

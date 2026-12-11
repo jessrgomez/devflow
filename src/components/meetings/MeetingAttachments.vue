@@ -100,7 +100,7 @@ useLiveEvents((event) => {
 const syncNote = computed(() =>
   syncNoteOf(
     data.saved.value,
-    'Offline: these files’ details as saved on this phone (name, size, who attached them). Files can’t be opened, downloaded, attached or removed offline.',
+    'Offline: file details only (name, size, who attached them). Files can’t be opened, downloaded, attached or removed offline.',
   ),
 )
 const offlineProblem = computed(() =>

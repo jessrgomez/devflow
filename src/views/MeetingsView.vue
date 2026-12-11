@@ -51,7 +51,7 @@ import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { usePermissions } from '@/composables/usePermissions.js'
 import { MEETING_VIEWS, getMeetingTypeMeta } from '@/constants/meetingTypes.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
-import { offlineProblemOf, syncNoteOf, useMeetingsPageData } from '@/composables/useMeetingsPageData.js'
+import { offlineProblemOf, savedWhen, syncNoteOf, useMeetingsPageData } from '@/composables/useMeetingsPageData.js'
 import { cancelMeeting, createMeeting, updateMeeting } from '@/services/meetingService.js'
 import {
   createMeetingTemplate,
@@ -65,7 +65,6 @@ import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { IS_DEMO } from '@/demo/demoMode.js'
 import { isSafeMeetingLink, meetingProvider } from '@/utils/meetingLink.js'
 import { localTimeZone } from '@/utils/meetingValidation.js'
-import { formatDateTime } from '@/utils/dates.js'
 import { filterMeetings, meetingTypeOf } from '@/utils/meetingWorkflows.js'
 import { templateFromMeeting } from '@/utils/meetingTemplates.js'
 import {
@@ -186,7 +185,7 @@ watch(
 
 // ---------- The phone's copy (Android app): when it was kept, or why it couldn't be shown ----------
 const syncNote = computed(() =>
-  syncNoteOf(data.data.value, 'Offline: the meetings saved on this phone. Scheduling and changes need a connection.'),
+  syncNoteOf(data.data.value, 'Offline, read-only. Scheduling and changes need a connection.'),
 )
 const offlineProblem = computed(() =>
   data.status.value === 'error'
@@ -270,10 +269,11 @@ const highlightedSaved = ref(null)
 const highlightedNote = computed(() => {
   const saved = highlightedSaved.value
   if (!saved) return ''
-  const when = saved.cachedAt ? ` Last synced ${formatDateTime(saved.cachedAt)}.` : ''
+  const when = savedWhen(saved.cachedAt)
+  const at = when ? ` Saved on this phone: ${when}.` : ' Saved on this phone.'
   return saved.summaryOnly
-    ? `Summary only: this meeting as this project’s meetings list showed it. Its own details weren’t saved on this phone; open it while online to save them.${when}`
-    : `Saved on this phone.${when}`
+    ? `Summary only: this meeting as this project’s meetings list showed it. Its own details weren’t saved on this phone; open it while online to save them.${at}`
+    : `Available offline, read-only.${at}`
 })
 watch(
   () => [requestedId.value, data.status.value],
@@ -342,7 +342,7 @@ const templates = computed(() => {
 const templatesNote = computed(() =>
   syncNoteOf(
     templatesData.data.value,
-    'Offline: the templates saved on this phone. Scheduling from a template and creating, editing or deleting one need a connection.',
+    'Offline, read-only. Scheduling from a template and creating, editing or deleting one need a connection.',
   ),
 )
 const templatesProblem = computed(() =>
@@ -1073,6 +1073,18 @@ async function cancel(meeting) {
 
   .meetings-tabs__link :deep(svg) {
     display: none;
+  }
+}
+
+/* The narrowest phones (320 px): all four tabs fit, so Templates isn't cut off out of sight (Step 9 review). */
+@media (max-width: 379px) {
+  .meetings-tabs {
+    gap: 0;
+  }
+
+  .meetings-tabs__link {
+    padding: 0 var(--space-1);
+    font-size: var(--text-sm);
   }
 }
 

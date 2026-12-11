@@ -93,7 +93,7 @@ watch(
   () => loadFirst(),
 )
 
-const syncNote = computed(() => syncNoteOf(saved.value, 'Offline: the past meetings saved on this phone.'))
+const syncNote = computed(() => syncNoteOf(saved.value, 'Offline, read-only.'))
 const offlineProblem = computed(() =>
   status.value === 'error'
     ? offlineProblemOf(

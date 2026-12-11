@@ -53,22 +53,27 @@ import {
 import { fetchMinutes, fetchMinutesOverview, fetchMinutesRevision } from '@/services/meetingMinutesService.js'
 import { fetchMeetingTemplates } from '@/services/meetingTemplateService.js'
 import { fetchBugReview, fetchSprintReview, fetchStandup } from '@/services/meetingWorkflowService.js'
-import { formatDateTime } from '@/utils/dates.js'
+import { formatDateTime, formatRelativeTime } from '@/utils/dates.js'
 import { hasFilters } from '@/utils/decisions.js'
 
 const DAY_MS = 86_400_000
 
+/** "Dec 10, 2026, 4:00 PM (2 hours ago)": when a copy was saved on the phone, or '' when unknown. */
+export function savedWhen(cachedAt) {
+  return cachedAt ? `${formatDateTime(cachedAt)} (${formatRelativeTime(cachedAt)})` : ''
+}
+
 /**
- * The note above a section shown from the phone's copy (Android app), with when it was last synced; ''
- * when it's the server's answer. `offlineText`: what it says offline (what is shown, what needs a
- * connection).
+ * The note above a section shown from the phone's copy (Android app): why (offline, or the server out
+ * of reach) and when it was saved on the phone; '' when it's the server's answer. Read-only copies
+ * never say "synced" (they're never sent anywhere: Step 9 UX, approved 2026-12-11). `offlineText`:
+ * what it says offline (what is shown, what needs a connection).
  */
 export function syncNoteOf(loaded, offlineText) {
   if (!loaded?.fromCache) return ''
-  const when = loaded.cachedAt ? ` Last synced ${formatDateTime(loaded.cachedAt)}.` : ''
-  return loaded.error
-    ? `DevFlow can’t reach the server right now, so this is what was saved on this phone.${when}`
-    : `${offlineText}${when}`
+  const when = savedWhen(loaded.cachedAt)
+  const saved = when ? ` Saved on this phone: ${when}.` : ' Saved on this phone.'
+  return loaded.error ? `DevFlow can’t reach the server right now.${saved}` : `${offlineText}${saved}`
 }
 
 /**
@@ -104,7 +109,11 @@ export function offlineProblemOf(error, noDataText) {
     case MEETING_CACHE_ERRORS.OFFLINE_EXPIRED:
       return { icon: 'wifi-off', title: 'Offline data is too old', description: error.message }
     case MEETING_CACHE_ERRORS.OFFLINE_NOT_ALLOWED:
-      return { icon: 'lock', title: 'No access', description: error.message }
+      return {
+        icon: 'lock',
+        title: 'Access removed',
+        description: 'You no longer have access to this project’s Meetings, so what this phone saved isn’t shown.',
+      }
     default:
       return null
   }
