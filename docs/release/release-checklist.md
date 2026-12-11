@@ -47,6 +47,29 @@ On at least one **physical** phone, plus the emulator. Write down the model and 
   - [ ] airplane mode, then device-lock unlock (PIN, and biometrics where the phone has them)
   - [ ] a task change, a bug draft, a failed QA result
   - [ ] force-stop and reboot: still there
+- [ ] Offline Meetings (read-only; [developer guide](../developer-guide.md), offline Meetings). Required for every
+      release, on the physical phone and the emulator; automated tests don't replace it.
+  - [ ] Prepare online: open Meetings of a project, wait a few seconds (kept ahead of time), and open a meeting, its
+        minutes, Past meetings, Decisions and Templates (as someone who schedules meetings).
+  - [ ] Airplane mode, then unlock: the list shows 14 days with "Last synced …"; no Schedule, Edit, Cancel, Join or
+        Save as template.
+  - [ ] A meeting kept ahead of time but never opened: its details and sections show. A meeting not kept: "Summary
+        only" (from the list) or "No offline data yet".
+  - [ ] Minutes: the newest date reads; another date says it isn't saved. No write, publish, revise, export or
+        action item status change.
+  - [ ] Attachments: names and sizes only. No preview, download, attach or remove.
+  - [ ] History: the first page only, and "Earlier history isn't saved on this phone".
+  - [ ] Standup, Bug Review and Sprint Review: read-only. No update, blocker or decision actions. "Back to the
+        latest day" from a standup day not saved.
+  - [ ] Decision Log: search and filters work offline. No Record decision, Edit or Status.
+  - [ ] Templates: listed for someone who schedules meetings, with no actions; the tab is hidden for others.
+  - [ ] Force-stop and reboot while offline: still there.
+  - [ ] Network on, server stopped: "DevFlow can't reach the server…" with the copy saved.
+  - [ ] Back online: the notes go, actions come back, data refreshes. In the server's log, no repeated burst of
+        Meetings requests within 15 minutes after resume or reconnect.
+  - [ ] `meetings.view` removed from the tester in one project (online): after the next online check, that
+        project's meetings are gone offline.
+  - [ ] Sign out, sign in as someone else, go offline: none of the previous person's meetings show.
 - [ ] Back online: sync sends each change exactly once (check the server). A conflict on a task and on a bug.
 - [ ] A role removed while the phone was offline: sync shows "Access changed", nothing applied.
 - [ ] Wrong server (e.g. the UAT app pointed at a DEV backend): sign-in blocked, nothing synced.

@@ -36,7 +36,7 @@ change appears live for everyone.
 | **Meetings** | Scheduling with time zones and repeats, call links (Meet, Teams, Zoom, Jitsi), agendas, attachments, linked work items and **Minutes of Meeting** with revisions, action items and PDF / Word export; reminders for action items and standup blockers when they're due or overdue; **meeting history** (what happened to each meeting, and past meetings with their minutes, decisions and open action items); **meeting templates** to schedule recurring meetings in a few clicks |
 | **Decision Log** | Every decision of a project in one place: what, why, when and who decided, linked to its meeting and work items. Published minutes add their decisions automatically; nothing is deleted, a decision is superseded or reversed |
 | **Access control** | Workspace and project roles with module-level permissions, enforced on every API endpoint |
-| **Android app** | The same app on Android (Capacitor), signed in with secure tokens; My Tasks, Issues & Bugs and the QA Center work **offline** and sync when the phone is back online |
+| **Android app** | The same app on Android (Capacitor), signed in with secure tokens; My Tasks, Issues & Bugs and the QA Center work **offline** and sync when the phone is back online; **Meetings** can be read offline (read-only: the upcoming meetings and the sections of the soonest ones, Past meetings, the Decision Log and templates, as last saved on the phone) |
 
 ## Screenshots
 
@@ -104,6 +104,9 @@ tab. Pages merge it in, and an older version never replaces a newer one.
 - **Offline-first mobile.**
   - **On the phone:** offline changes go into a pending-operations queue in encrypted SQLite. Offline access
     is protected by the phone's screen lock and expires after 7 days.
+  - **Meetings offline:** read-only copies of the Meetings pages, kept ahead of time for the projects whose
+    Meetings you may see, shown with when they were last synced, never older than 7 days, and removed when that
+    access goes. File attachments are kept as metadata only.
   - **Sync:** each request carries an `Idempotency-Key`, so a retry after a crash never creates anything
     twice. `If-Match` optimistic concurrency detects conflicting edits, and local draft ids are mapped to
     server ids.
