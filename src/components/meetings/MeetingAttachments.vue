@@ -17,24 +17,29 @@
  *
  * Images open in DevFlow's viewer, PDFs in the browser's own (a new tab), everything else is downloaded.
  * In the Android app files can't be opened yet (nativeApp.js), so it shows one note instead of thumbnails,
- * Preview and Download. Updates live ("meeting.attachments" for this meeting). Not shown in demo mode or
- * offline (the parent decides).
+ * Preview and Download. Updates live ("meeting.attachments" for this meeting). Not shown in demo mode
+ * (the parent decides).
+ *
+ * Android app (Step 1A): the list is kept on the phone as metadata only (name, type, size, who attached
+ * it and when; no link to any file). Offline it's shown read-only with when it was last synced: nothing
+ * can be opened, downloaded, attached or removed.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
-import { useAsyncData } from '@/composables/useAsyncData.js'
+import OfflineNote from '@/components/meetings/OfflineNote.vue'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
+import { offlineProblemOf, syncNoteOf, useMeetingsPageData, useSavedAsyncData } from '@/composables/useMeetingsPageData.js'
 import { FILES_UNAVAILABLE_MESSAGE } from '@/platform/nativeApp.js'
 import { isAndroidShell } from '@/platform/platform.js'
 import {
   announceMeetingAttachments,
   deleteMeetingAttachment,
-  fetchMeetingAttachments,
   uploadMeetingAttachment,
 } from '@/services/meetingService.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { useConfirmStore } from '@/stores/confirmStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
@@ -65,16 +70,24 @@ const workspace = useWorkspaceStore()
 const confirm = useConfirmStore()
 const toast = useToastStore()
 const inApp = isAndroidShell()
+const auth = useAuthStore()
+const pageData = useMeetingsPageData()
 
-const data = useAsyncData(() => props.meeting.id, fetchMeetingAttachments)
-const attachments = computed(() => data.data.value?.attachments ?? [])
+const data = useSavedAsyncData(
+  () => props.meeting.id,
+  () => pageData.loadAttachments(props.meeting),
+)
+const attachments = computed(() => (Array.isArray(data.data.value?.attachments) ? data.data.value.attachments : []))
+const fromPhone = computed(() => Boolean(data.saved.value?.fromCache))
 const maxFiles = computed(() => data.data.value?.maxPerMeeting ?? MEETING_FILES_MAX)
 const maxPerUpload = computed(() => data.data.value?.maxPerUpload ?? MEETING_FILES_PER_UPLOAD)
 const hint = computed(() => meetingFileHint(data.data.value?.maxFileMb ?? MEETING_FILE_MAX_MB, maxPerUpload.value))
-const canUpload = computed(() => Boolean(data.data.value?.canUpload) && !props.meeting.cancelledAt)
+const canUpload = computed(() => Boolean(data.data.value?.canUpload) && !props.meeting.cancelledAt && !auth.isOffline)
 const isLoading = computed(() => data.status.value === 'idle' || data.status.value === 'loading')
 /** Loaded, not cancelled, and this person can't attach: say so (a viewer, or someone not invited). */
-const readOnly = computed(() => data.status.value === 'success' && !canUpload.value && !props.meeting.cancelledAt)
+const readOnly = computed(
+  () => data.status.value === 'success' && !canUpload.value && !props.meeting.cancelledAt && !fromPhone.value,
+)
 const headingId = computed(() => `attachments-${props.meeting.id}`)
 const inputId = computed(() => `attachments-input-${props.meeting.id}`)
 
@@ -82,6 +95,24 @@ useLiveEvents((event) => {
   if (event.type === 'resync') data.refreshSoon()
   if (event.type === 'meeting.attachments' && event.data?.meetingId === props.meeting.id) data.refreshSoon()
 })
+
+// ---------- The phone's copy (Android app): metadata only ----------
+const syncNote = computed(() =>
+  syncNoteOf(
+    data.saved.value,
+    'Offline: these files’ details as saved on this phone (name, size, who attached them). Files can’t be opened, downloaded, attached or removed offline.',
+  ),
+)
+const offlineProblem = computed(() =>
+  data.status.value === 'error'
+    ? offlineProblemOf(data.error.value, 'This meeting’s attachments haven’t been saved on this phone yet. Open the meeting once while online.')
+    : null,
+)
+// Back online (or offline again): read again, from the server or the phone.
+watch(
+  () => auth.isOffline,
+  () => data.refresh(),
+)
 
 // ---------- Search and type filter ----------
 const filters = reactive({ query: '', kind: '' })
@@ -123,6 +154,7 @@ let attachedIds = []
 const waiting = computed(() => queue.value.filter((item) => item.status === 'queued' || item.status === 'uploading'))
 
 function addFiles(fileList) {
+  if (auth.isOffline) return
   const files = [...(fileList ?? [])]
   if (!files.length || !canUpload.value) return
   const { accepted, problems } = planUpload(files, attachments.value, queue.value, {
@@ -298,7 +330,7 @@ watch(attachments, (list) => {
 })
 
 function openPreview(attachment) {
-  if (inApp) {
+  if (inApp || fromPhone.value) {
     toast.info(FILES_UNAVAILABLE_MESSAGE)
     return
   }
@@ -307,7 +339,7 @@ function openPreview(attachment) {
 
 const removing = ref([])
 async function remove(attachment) {
-  if (removing.value.includes(attachment.id)) return
+  if (auth.isOffline || !attachment.canDelete || removing.value.includes(attachment.id)) return
   const ok = await confirm.ask({
     title: `Remove ${attachment.name}?`,
     message: `It’s removed from “${props.meeting.title}” for everyone. This can’t be undone.`,
@@ -345,6 +377,8 @@ async function remove(attachment) {
       </h3>
       <p v-if="attachments.length" class="attachments__limit">{{ attachments.length }} of {{ maxFiles }} files</p>
     </div>
+
+    <OfflineNote v-if="syncNote && data.status.value === 'success'" :text="syncNote" />
 
     <!-- Attaching -->
     <div
@@ -384,7 +418,7 @@ async function remove(attachment) {
     <p v-else-if="readOnly && attachments.length" class="attachments__note">
       You can open and download these files. The people taking part in this meeting add them.
     </p>
-    <p v-if="inApp && attachments.length" class="attachments__note">{{ FILES_UNAVAILABLE_MESSAGE }}</p>
+    <p v-if="inApp && attachments.length && !fromPhone" class="attachments__note">{{ FILES_UNAVAILABLE_MESSAGE }}</p>
 
     <div v-if="notices.length" class="form-alert attachments__notice" role="alert">
       <AppIcon name="alert" :size="16" />
@@ -436,6 +470,13 @@ async function remove(attachment) {
     <div v-if="isLoading" class="attachments__groups" aria-busy="true" aria-label="Loading attachments">
       <span v-for="n in 2" :key="n" class="skeleton" style="height: 52px; border-radius: 8px" />
     </div>
+    <StateMessage
+      v-else-if="offlineProblem"
+      compact
+      :icon="offlineProblem.icon"
+      :title="offlineProblem.title"
+      :description="offlineProblem.description"
+    />
     <StateMessage
       v-else-if="data.status.value === 'error'"
       variant="error"

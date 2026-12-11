@@ -19,7 +19,9 @@ const bea = { id: 'u-2', name: 'Bea Santos' }
 /** The phone's clock in these tests: a day after the copies were kept. */
 const NOW = '2026-12-11T09:00:00.000Z'
 const KEPT_AT = '2026-12-10T08:00:00.000Z'
-const decisions = { projectId: 'p-web', items: [{ id: 'dec-1', number: 1 }], total: 1, truncated: false, canManage: true }
+const decisions = { projectId: 'p-web', items: [{ id: 'dec-1', number: 1, canEdit: true }], total: 1, truncated: false, canManage: true }
+/** The phone's copy as answered: every change flag false (readOnlyCopy). */
+const keptDecisions = { ...decisions, items: [{ id: 'dec-1', number: 1, canEdit: false }], canManage: false }
 const request = (extra = {}) => ({
   resource: 'decisions',
   scopeKey: 'p-web',
@@ -169,7 +171,7 @@ describe('Meetings data in the app, online', () => {
     expect(phone.keepMeetingSnapshot).not.toHaveBeenCalled()
     phone.readMeetingSnapshot.mockResolvedValue({ projectId: 'p-web', payload: decisions, cachedAt: KEPT_AT })
     const fallback = await cache.read(request({ keep: false, fetch: () => Promise.reject(apiError(0)) }))
-    expect(fallback).toMatchObject({ data: decisions, fromCache: true })
+    expect(fallback).toMatchObject({ data: keptDecisions, fromCache: true })
   })
 
   it('keeps nothing when the answer doesn’t say its project, and still answers', async () => {
@@ -217,7 +219,7 @@ describe('Meetings data in the app, online', () => {
     const cache = useMeetingCache()
     for (const error of [apiError(0), apiError(0, 'timeout')]) {
       expect(await cache.read(request({ fetch: () => Promise.reject(error) }))).toEqual({
-        data: decisions,
+        data: keptDecisions,
         cachedAt: KEPT_AT,
         fromCache: true,
         error,
@@ -263,7 +265,7 @@ describe('Meetings data in the app, offline', () => {
     const cache = useMeetingCache()
     const req = request()
     expect(cache.offline.value).toBe(true)
-    expect(await cache.read(req)).toEqual({ data: decisions, cachedAt: KEPT_AT, fromCache: true, error: null })
+    expect(await cache.read(req)).toEqual({ data: keptDecisions, cachedAt: KEPT_AT, fromCache: true, error: null })
     expect(req.fetch).not.toHaveBeenCalled()
     expect(globalThis.fetch).not.toHaveBeenCalled()
     expect(phone.keepMeetingSnapshot).not.toHaveBeenCalled()

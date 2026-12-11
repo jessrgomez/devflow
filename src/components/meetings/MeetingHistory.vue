@@ -4,13 +4,18 @@
  * minutes, files, linked work, workflow entries, decisions), from the project's activity feed, 30 at a
  * time with "Show earlier". Closed until opened, so it loads only when someone wants it. The API
  * leaves out entries about a bug for people who don't see Issues & Bugs. Updates live while open.
- * Plain text only. Not shown in demo mode or offline (the parent decides).
+ * Plain text only. Not shown in demo mode (the parent decides).
+ *
+ * Android app (Step 1A): the newest page is kept on the phone; offline it's shown with when it was last
+ * synced. Earlier pages aren't kept, so "Show earlier" needs a connection.
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
+import OfflineNote from '@/components/meetings/OfflineNote.vue'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
-import { fetchMeetingHistory } from '@/services/meetingService.js'
+import { offlineProblemOf, syncNoteOf, useMeetingsPageData } from '@/composables/useMeetingsPageData.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { formatDateTime, formatRelativeTime } from '@/utils/dates.js'
 import { appendPage, historyIcon } from '@/utils/meetingHistory.js'
@@ -21,10 +26,15 @@ const props = defineProps({
 })
 
 const workspace = useWorkspaceStore()
+const auth = useAuthStore()
+const pageData = useMeetingsPageData()
 const panelId = computed(() => `meeting-history-${props.meeting.id}`)
 
 const isOpen = ref(false)
 const entries = ref([])
+/** How the newest page was loaded: { fromCache, cachedAt, error } (the phone's copy, in the app). */
+const saved = ref(null)
+const fromPhone = computed(() => Boolean(saved.value?.fromCache))
 const nextCursor = ref(null)
 const status = ref('idle') // idle | loading | success | error
 const error = ref(null)
@@ -38,10 +48,11 @@ async function loadFirst({ quiet = false } = {}) {
   const request = ++latestRequest
   if (!quiet) status.value = 'loading'
   try {
-    const page = await fetchMeetingHistory(props.meeting.id)
+    const loaded = await pageData.loadHistory(props.meeting)
     if (request !== latestRequest) return
-    entries.value = page.entries
-    nextCursor.value = page.nextCursor
+    entries.value = Array.isArray(loaded.data?.entries) ? loaded.data.entries : []
+    nextCursor.value = loaded.data?.nextCursor ?? null
+    saved.value = loaded
     moreError.value = ''
     status.value = 'success'
   } catch (err) {
@@ -54,21 +65,36 @@ async function loadFirst({ quiet = false } = {}) {
 }
 
 async function loadMore() {
-  if (!nextCursor.value || isLoadingMore.value) return
+  if (!nextCursor.value || isLoadingMore.value || fromPhone.value) return
   const request = latestRequest
   isLoadingMore.value = true
   moreError.value = ''
   try {
-    const page = await fetchMeetingHistory(props.meeting.id, { before: nextCursor.value })
+    const { data: page } = await pageData.loadHistory(props.meeting, { before: nextCursor.value })
     if (request !== latestRequest) return
-    entries.value = appendPage(entries.value, page.entries)
-    nextCursor.value = page.nextCursor
+    entries.value = appendPage(entries.value, Array.isArray(page?.entries) ? page.entries : [])
+    nextCursor.value = page?.nextCursor ?? null
   } catch (err) {
     moreError.value = err.message
   } finally {
     isLoadingMore.value = false
   }
 }
+
+const syncNote = computed(() => syncNoteOf(saved.value, 'Offline: the latest history saved on this phone.'))
+const offlineProblem = computed(() =>
+  status.value === 'error'
+    ? offlineProblemOf(error.value, 'This meeting’s history hasn’t been saved on this phone yet. Open History once while online.')
+    : null,
+)
+// Back online (or offline again): read again if it's open, from the server or the phone.
+watch(
+  () => auth.isOffline,
+  () => {
+    if (isOpen.value) loadFirst()
+    else status.value = 'idle'
+  },
+)
 
 function toggle() {
   isOpen.value = !isOpen.value
@@ -112,9 +138,17 @@ function actorName(entry) {
     </h3>
 
     <div v-if="isOpen" :id="panelId" class="meeting-history__panel">
+      <OfflineNote v-if="syncNote && status === 'success'" :text="syncNote" />
       <div v-if="status === 'loading'" class="meeting-history__list" aria-busy="true" aria-label="Loading history">
         <span v-for="n in 3" :key="n" class="skeleton" style="height: 36px; border-radius: 8px" />
       </div>
+      <StateMessage
+        v-else-if="offlineProblem"
+        compact
+        :icon="offlineProblem.icon"
+        :title="offlineProblem.title"
+        :description="offlineProblem.description"
+      />
       <StateMessage
         v-else-if="status === 'error'"
         variant="error"
@@ -144,8 +178,11 @@ function actorName(entry) {
           </li>
         </ol>
         <p v-if="moreError" class="meeting-history__error" role="alert">{{ moreError }}</p>
+        <p v-if="nextCursor && fromPhone" class="meeting-history__empty">
+          Earlier history isn’t saved on this phone. Connect to the server to see it.
+        </p>
         <button
-          v-if="nextCursor"
+          v-if="nextCursor && !fromPhone"
           type="button"
           class="btn btn--ghost btn--sm meeting-history__more"
           :disabled="isLoadingMore"

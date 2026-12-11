@@ -24,14 +24,15 @@
  *   their copies are removed when someone else signs in.
  *
  * Only reading: changes to meetings, minutes, decisions, templates, files and workflow entries all go
- * to the server (the pages hide them offline, from Step 4 on).
+ * to the server (the pages hide them offline, from Step 4 on). An answer from the phone is a read-only
+ * copy (readOnlyCopy): every change flag in it (canManage, canEdit, canSubmit...) is false.
  *
  * Requests are numbered as they start: an answer is kept only if no answer of a later request for the
  * same thing (person, kind, scope) was kept already, so a slow, older answer never replaces a newer one.
  */
 import { computed } from 'vue'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
-import { isMeetingResource, isSnapshotCurrent } from '@/offline/meetingSnapshots.js'
+import { isMeetingResource, isSnapshotCurrent, readOnlyCopy } from '@/offline/meetingSnapshots.js'
 import { isNativeApp } from '@/platform/platform.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { ERROR_MESSAGES, logDiagnostic } from '@/utils/errorMessages.js'
@@ -163,7 +164,7 @@ export function useMeetingCache() {
     if (auth.isOffline) {
       const kept = await readKept(userId, request)
       if (!kept) throw new MeetingCacheError(MEETING_CACHE_ERRORS.OFFLINE_NO_DATA, OFFLINE_NO_DATA_MESSAGE)
-      return { data: kept.payload, cachedAt: kept.cachedAt, fromCache: true, error: null }
+      return { data: readOnlyCopy(kept.payload), cachedAt: kept.cachedAt, fromCache: true, error: null }
     }
 
     const number = ++lastRequest
@@ -174,7 +175,7 @@ export function useMeetingCache() {
       if (!isUnreachable(error)) throw error
       const kept = await readKept(userId, request).catch(() => null)
       if (!kept) throw error
-      return { data: kept.payload, cachedAt: kept.cachedAt, fromCache: true, error }
+      return { data: readOnlyCopy(kept.payload), cachedAt: kept.cachedAt, fromCache: true, error }
     }
     if (request.keep !== false) keepInBackground(userId, request, data, number)
     return { data, cachedAt: null, fromCache: false, error: null }
@@ -200,7 +201,9 @@ export function useMeetingCache() {
       throw new Error(ERROR_MESSAGES.localLoadFailed, { cause: error })
     }
     const now = Date.now()
-    return rows.filter((row) => seesMeetingsOf(row.projectId) && isSnapshotCurrent(row.cachedAt, now))
+    return rows
+      .filter((row) => seesMeetingsOf(row.projectId) && isSnapshotCurrent(row.cachedAt, now))
+      .map((row) => ({ ...row, payload: readOnlyCopy(row.payload) }))
   }
 
   return { enabled, offline, read, readAllKept }

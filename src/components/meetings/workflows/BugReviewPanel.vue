@@ -6,8 +6,11 @@
  * triage bugs approves them; "Apply to bug" then makes the proposed changes through the bug's own
  * rules and the applier's permissions. Nothing is closed or resolved from here. Filters use the bug
  * statuses and severities DevFlow has. Updates live ("meeting.workflow", links, and the bugs' own).
+ *
+ * Android app (Step 1A): kept on the phone; offline it's shown read-only with when it was last synced:
+ * no bugs added, no decisions proposed, approved or applied.
  */
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
@@ -16,14 +19,16 @@ import BugDecisionForm from '@/components/meetings/workflows/BugDecisionForm.vue
 import WorkflowStats from '@/components/meetings/workflows/WorkflowStats.vue'
 import TaskKeyLink from '@/components/tasks/TaskKeyLink.vue'
 import TaskPriority from '@/components/tasks/TaskPriority.vue'
-import { useAsyncData } from '@/composables/useAsyncData.js'
+import OfflineNote from '@/components/meetings/OfflineNote.vue'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
+import { offlineProblemOf, syncNoteOf, useMeetingsPageData, useSavedAsyncData } from '@/composables/useMeetingsPageData.js'
 import { usePermissions } from '@/composables/usePermissions.js'
 import { BUG_SEVERITIES, BUG_STATUSES, getBugStatusMeta, getSeverityMeta } from '@/constants/bugMeta.js'
 import { getDecisionMeta } from '@/constants/meetingTypes.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { getPriorityMeta } from '@/constants/taskMeta.js'
-import { applyBugDecision, approveBugDecision, fetchBugReview, saveBugDecision } from '@/services/meetingWorkflowService.js'
+import { applyBugDecision, approveBugDecision, saveBugDecision } from '@/services/meetingWorkflowService.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { useConfirmStore } from '@/stores/confirmStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
@@ -40,8 +45,27 @@ const toast = useToastStore()
 const confirm = useConfirmStore()
 const perms = usePermissions(computed(() => props.project))
 
-const data = useAsyncData(() => props.meeting.id, fetchBugReview)
+const auth = useAuthStore()
+const pageData = useMeetingsPageData()
+const data = useSavedAsyncData(
+  () => props.meeting.id,
+  () => pageData.loadBugReview(props.meeting),
+)
 const review = computed(() => data.data.value)
+
+// ---------- The phone's copy (Android app): read-only, every change flag false ----------
+const OFFLINE_CHANGE = 'Adding bugs and recording, approving or applying decisions need a connection.'
+const syncNote = computed(() => syncNoteOf(data.saved.value, `Offline: this bug review as saved on this phone. ${OFFLINE_CHANGE}`))
+const offlineProblem = computed(() =>
+  data.status.value === 'error'
+    ? offlineProblemOf(data.error.value, 'This bug review hasn’t been saved on this phone yet. Open the meeting once while online.')
+    : null,
+)
+// Back online (or offline again): read again, from the server or the phone.
+watch(
+  () => auth.isOffline,
+  () => data.refresh(),
+)
 const isLoading = computed(() => data.status.value === 'idle' || data.status.value === 'loading')
 const bugIds = computed(() => (review.value?.bugs ?? []).map((bug) => bug.taskId))
 
@@ -97,6 +121,7 @@ function closeForm(bug) {
 }
 
 async function saveDecision(bug, input) {
+  if (auth.isOffline) throw new Error(OFFLINE_CHANGE)
   try {
     data.data.value = await saveBugDecision(props.meeting.id, bug.taskId, input, bug.decision?.version)
     toast.success(`Recorded the decision on ${bug.key}. It’s waiting for approval.`)
@@ -108,6 +133,7 @@ async function saveDecision(bug, input) {
 }
 
 async function approve(bug) {
+  if (auth.isOffline) return
   const ok = await confirm.ask({
     title: `Approve the decision on ${bug.key}?`,
     message: `“${getDecisionMeta(bug.decision.decision)?.label}”. ${bug.key} itself doesn’t change until the decision is applied.`,
@@ -119,6 +145,7 @@ async function approve(bug) {
 }
 
 async function apply(bug) {
+  if (auth.isOffline) return
   const changes = decisionChangesText(bug.decision.changes)
   const ok = await confirm.ask({
     title: `Apply the decision to ${bug.key}?`,
@@ -158,6 +185,13 @@ function onLinked({ count }) {
       <span v-for="n in 2" :key="n" class="skeleton" style="height: 56px; border-radius: 8px" />
     </div>
     <StateMessage
+      v-else-if="offlineProblem"
+      compact
+      :icon="offlineProblem.icon"
+      :title="offlineProblem.title"
+      :description="offlineProblem.description"
+    />
+    <StateMessage
       v-else-if="data.status.value === 'error'"
       variant="error"
       compact
@@ -167,6 +201,7 @@ function onLinked({ count }) {
       @retry="data.reload()"
     />
     <template v-else-if="review">
+      <OfflineNote v-if="syncNote" :text="syncNote" />
       <WorkflowStats :items="stats" label="Bug review summary" />
 
       <div class="bug-review__toolbar">

@@ -5,8 +5,11 @@
  * your own update, everyone's updates and the blockers. Participants, the organizer and whoever may
  * schedule meetings see the updates; everyone else who sees Meetings gets the counts only (the API
  * decides). Updates live ("meeting.workflow" for this meeting, and the tasks it names).
+ *
+ * Android app (Step 1A): each standup day opened is kept on the phone; offline it's shown read-only with
+ * when it was last synced. Nothing can be posted, and blockers can't be reported or resolved.
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
@@ -15,11 +18,13 @@ import StandupUpdateForm from '@/components/meetings/workflows/StandupUpdateForm
 import WorkflowStats from '@/components/meetings/workflows/WorkflowStats.vue'
 import TaskKeyLink from '@/components/tasks/TaskKeyLink.vue'
 import TaskStatusBadge from '@/components/tasks/TaskStatusBadge.vue'
+import OfflineNote from '@/components/meetings/OfflineNote.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
+import { offlineProblemOf, syncNoteOf, useMeetingsPageData, useSavedAsyncData } from '@/composables/useMeetingsPageData.js'
 import { usePermissions } from '@/composables/usePermissions.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
-import { addStandupBlocker, fetchStandup, saveMyStandupUpdate, updateStandupBlocker } from '@/services/meetingWorkflowService.js'
+import { addStandupBlocker, saveMyStandupUpdate, updateStandupBlocker } from '@/services/meetingWorkflowService.js'
 import { fetchProjectTasks } from '@/services/taskService.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
@@ -39,9 +44,10 @@ const userId = computed(() => auth.user?.id ?? null)
 
 /** '' = the standup's latest day up to today. */
 const day = ref('')
-const data = useAsyncData(
+const pageData = useMeetingsPageData()
+const data = useSavedAsyncData(
   () => `${props.meeting.id}|${day.value}`,
-  (key) => fetchStandup(key.split('|')[0], key.split('|')[1] || undefined),
+  (key) => pageData.loadStandup(props.meeting, key.slice(key.lastIndexOf('|') + 1)),
 )
 const standup = computed(() => data.data.value)
 const isLoading = computed(() => data.status.value === 'idle' || data.status.value === 'loading')
@@ -49,7 +55,7 @@ const mine = computed(() => myUpdate(standup.value, userId.value))
 
 // The project's tasks for the pickers, loaded once the user may post.
 const tasksData = useAsyncData(
-  () => (standup.value?.canSubmit ? props.project.id : null),
+  () => (standup.value?.canSubmit && !auth.isOffline ? props.project.id : null),
   (projectId) => fetchProjectTasks(projectId),
 )
 const taskOptions = computed(() => standupTaskOptions(tasksData.data.value ?? [], userId.value))
@@ -92,7 +98,27 @@ const people = computed(() => {
   return (standup.value?.participantIds ?? []).map((id) => ({ id, user: workspace.usersById[id] ?? null, update: updates.get(id) }))
 })
 
+// ---------- The phone's copy (Android app) ----------
+const OFFLINE_CHANGE = 'Standup updates and blockers need a connection.'
+/** Reporting and resolving blockers need the server: never offline. */
+const canManageBlockers = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEETINGS) && !auth.isOffline)
+const canParticipate = computed(() => perms.canIn(PROJECT_PERMISSIONS.PARTICIPATE_MEETINGS) && !auth.isOffline)
+const syncNote = computed(() =>
+  syncNoteOf(data.saved.value, `Offline: this standup day as saved on this phone. ${OFFLINE_CHANGE}`),
+)
+const offlineProblem = computed(() =>
+  data.status.value === 'error'
+    ? offlineProblemOf(data.error.value, 'This standup day hasn’t been saved on this phone yet. Open it once while online.')
+    : null,
+)
+// Back online (or offline again): read again, from the server or the phone.
+watch(
+  () => auth.isOffline,
+  () => data.refresh(),
+)
+
 async function saveMine(input) {
+  if (auth.isOffline) throw new Error(OFFLINE_CHANGE)
   const isNew = !mine.value
   try {
     data.data.value = await saveMyStandupUpdate(props.meeting.id, standup.value.date, input, mine.value?.version)
@@ -104,11 +130,13 @@ async function saveMine(input) {
 }
 
 async function reportBlocker(input) {
+  if (auth.isOffline) throw new Error(OFFLINE_CHANGE)
   data.data.value = await addStandupBlocker(props.meeting.id, standup.value.date, input)
   toast.success(input.responsibleId ? 'Reported the blocker. Who can unblock it was told.' : 'Reported the blocker.')
 }
 
 async function changeBlocker(blocker, changes) {
+  if (auth.isOffline) throw new Error(OFFLINE_CHANGE)
   try {
     await updateStandupBlocker(blocker.id, changes, blocker.version)
     toast.success(changes.resolved ? 'Marked the blocker resolved.' : 'Reopened the blocker.')
@@ -122,6 +150,7 @@ async function changeBlocker(blocker, changes) {
 
 const notSubmittingReason = computed(() => {
   if (!standup.value || standup.value.canSubmit) return ''
+  if (auth.isOffline) return `Offline: ${OFFLINE_CHANGE.charAt(0).toLowerCase()}${OFFLINE_CHANGE.slice(1)}`
   if (props.meeting.cancelledAt) return 'This standup was cancelled, so nothing more can be posted.'
   if (!standup.value.days.includes(standup.value.date)) return `Updates open on the standup’s first day, ${formatStandupDay(standup.value.date)}.`
   if (!perms.canIn(PROJECT_PERMISSIONS.PARTICIPATE_MEETINGS)) return 'Your roles in this project don’t let you post standup updates.'
@@ -135,6 +164,15 @@ const notSubmittingReason = computed(() => {
       <span v-for="n in 2" :key="n" class="skeleton" style="height: 56px; border-radius: 8px" />
     </div>
     <StateMessage
+      v-else-if="offlineProblem"
+      compact
+      :icon="offlineProblem.icon"
+      :title="offlineProblem.title"
+      :description="offlineProblem.description"
+    >
+      <button v-if="day" type="button" class="btn btn--secondary btn--sm" @click="day = ''">Back to the latest day</button>
+    </StateMessage>
+    <StateMessage
       v-else-if="data.status.value === 'error'"
       variant="error"
       compact
@@ -144,6 +182,7 @@ const notSubmittingReason = computed(() => {
       @retry="data.reload()"
     />
     <template v-else-if="standup">
+      <OfflineNote v-if="syncNote" :text="syncNote" />
       <div class="standup__day">
         <label v-if="standup.days.length" for="standup-day" class="standup__day-label">Standup day</label>
         <span v-else class="standup__day-label">Standup day</span>
@@ -225,8 +264,8 @@ const notSubmittingReason = computed(() => {
           :blockers="standup.blockers"
           :day="standup.date"
           :can-report="standup.canSubmit"
-          :can-manage="perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEETINGS)"
-          :can-participate="perms.canIn(PROJECT_PERMISSIONS.PARTICIPATE_MEETINGS)"
+          :can-manage="canManageBlockers"
+          :can-participate="canParticipate"
           :open="!meeting.cancelledAt"
           :tasks="taskOptions"
           :members="members"
@@ -247,8 +286,8 @@ const notSubmittingReason = computed(() => {
           :blockers="standup.blockers"
           :day="standup.date"
           :can-report="false"
-          :can-manage="perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEETINGS)"
-          :can-participate="perms.canIn(PROJECT_PERMISSIONS.PARTICIPATE_MEETINGS)"
+          :can-manage="canManageBlockers"
+          :can-participate="canParticipate"
           :open="!meeting.cancelledAt"
           :tasks="taskOptions"
           :members="members"

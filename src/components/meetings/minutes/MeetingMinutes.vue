@@ -8,8 +8,13 @@
  * every revision stays viewable (Revision history). Exports: PDF and Word (the draft too, for writers).
  * Who may do what comes from the API (canWrite, canManage, permissions on each set of minutes), which
  * checks every request again. ?minutes=<date> (DevFlow Bot's link in Team Chat) opens that date.
- * Updates live ("meeting.minutes"). Not shown in demo mode or offline (the parent decides); in the
- * Android app exports and documents can't be opened yet (nativeApp.js says so).
+ * Updates live ("meeting.minutes"). Not shown in demo mode (the parent decides); in the Android app
+ * exports and documents can't be opened yet (nativeApp.js says so).
+ *
+ * Android app (Step 1A): the dates, each date's minutes and each revision opened are kept on the phone
+ * (documents as metadata only). Offline they're shown read-only with when they were last synced:
+ * nothing can be written, published, revised, archived, exported, uploaded or removed, and action items
+ * can't change status.
  */
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -19,8 +24,9 @@ import BaseDialog from '@/components/base/BaseDialog.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import MinutesEditor from '@/components/meetings/minutes/MinutesEditor.vue'
 import MinutesView from '@/components/meetings/minutes/MinutesView.vue'
-import { useAsyncData } from '@/composables/useAsyncData.js'
+import OfflineNote from '@/components/meetings/OfflineNote.vue'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
+import { offlineProblemOf, syncNoteOf, useMeetingsPageData, useSavedAsyncData } from '@/composables/useMeetingsPageData.js'
 import { FILES_UNAVAILABLE_MESSAGE } from '@/platform/nativeApp.js'
 import { isAndroidShell } from '@/platform/platform.js'
 import { deleteMeetingAttachment } from '@/services/meetingService.js'
@@ -28,9 +34,6 @@ import {
   archiveMinutes,
   createMinutes,
   discardMinutesDraft,
-  fetchMinutes,
-  fetchMinutesOverview,
-  fetchMinutesRevision,
   fetchMinutesTemplate,
   minutesExportUrl,
   publishMinutes,
@@ -75,10 +78,15 @@ const today = (() => {
 })()
 
 // ---------- The dates ----------
-const overview = useAsyncData(() => props.meeting.id, fetchMinutesOverview)
-const dates = computed(() => overview.data.value?.dates ?? [])
-const canWrite = computed(() => Boolean(overview.data.value?.canWrite) && !props.meeting.cancelledAt)
-const canManage = computed(() => Boolean(overview.data.value?.canManage) && !props.meeting.cancelledAt)
+const pageData = useMeetingsPageData()
+const overview = useSavedAsyncData(
+  () => props.meeting.id,
+  () => pageData.loadMinutesOverview(props.meeting),
+)
+const dates = computed(() => (Array.isArray(overview.data.value?.dates) ? overview.data.value.dates : []))
+/** Writing and managing need the server: never offline (the phone's copy says false too). */
+const canWrite = computed(() => Boolean(overview.data.value?.canWrite) && !props.meeting.cancelledAt && !auth.isOffline)
+const canManage = computed(() => Boolean(overview.data.value?.canManage) && !props.meeting.cancelledAt && !auth.isOffline)
 const selectedDate = ref(null)
 const entry = computed(() => dates.value.find((item) => item.date === selectedDate.value) ?? null)
 
@@ -91,12 +99,31 @@ watch(dates, (list) => {
 
 // ---------- One date's minutes ----------
 const detailKey = computed(() => (entry.value?.minutes ? `${props.meeting.id}|${entry.value.date}` : null))
-const detail = useAsyncData(detailKey, (key) => {
-  const [meetingId, date] = key.split('|')
-  return fetchMinutes(meetingId, date)
-})
+const detail = useSavedAsyncData(detailKey, (key) => pageData.loadMinutes(props.meeting, key.slice(key.lastIndexOf('|') + 1)))
 const minutes = computed(() => (detailKey.value ? detail.data.value : null))
-const permissions = computed(() => minutes.value?.permissions ?? {})
+const permissions = computed(() => (auth.isOffline ? {} : minutes.value?.permissions ?? {}))
+
+// ---------- The phone's copy (Android app) ----------
+/** The minutes shown, else the dates: whichever came from the phone says when it was kept. */
+const savedShown = computed(() => (minutes.value && detail.saved.value?.fromCache ? detail.saved.value : overview.saved.value))
+const syncNote = computed(() =>
+  syncNoteOf(savedShown.value, 'Offline: the minutes saved on this phone, read-only. Writing, publishing and exporting need a connection.'),
+)
+const overviewProblem = computed(() =>
+  overview.status.value === 'error'
+    ? offlineProblemOf(overview.error.value, 'This meeting’s minutes haven’t been saved on this phone yet. Open the meeting once while online.')
+    : null,
+)
+const detailProblem = computed(() =>
+  detailKey.value && detail.status.value === 'error'
+    ? offlineProblemOf(detail.error.value, 'These minutes haven’t been saved on this phone yet. Open them once while online.')
+    : null,
+)
+// Back online (or offline again): read again, from the server or the phone.
+watch(
+  () => auth.isOffline,
+  () => refreshAll(),
+)
 const loadingDetail = computed(() => Boolean(detailKey.value) && (detail.status.value === 'idle' || detail.status.value === 'loading'))
 const statusMeta = computed(() => minutesStatusMeta(minutes.value?.status))
 const shownContent = computed(() => minutes.value?.published?.content ?? minutes.value?.draft ?? null)
@@ -132,6 +159,7 @@ const editor = reactive({ open: false, mode: 'create', initial: null, busy: fals
 const editorRef = ref(null)
 
 async function startNew() {
+  if (!canWrite.value) return
   try {
     const date = selectedDate.value
     const template = await fetchMinutesTemplate(props.meeting.id, date)
@@ -142,6 +170,7 @@ async function startNew() {
 }
 
 function editDraft() {
+  if (auth.isOffline) return
   Object.assign(editor, {
     open: true,
     mode: minutes.value.published ? 'revision' : 'draft',
@@ -215,6 +244,7 @@ async function onPublish(content) {
 // ---------- Publishing, revising, archiving ----------
 const acting = ref(false)
 async function act(kind) {
+  if (auth.isOffline) return
   const current = minutes.value
   const questions = {
     publish: {
@@ -264,6 +294,7 @@ async function act(kind) {
 // ---------- Action items ----------
 const updating = ref([])
 async function updateItem(item, status) {
+  if (auth.isOffline) return
   updating.value = [...updating.value, item.id]
   try {
     await updateMinutesItem(minutes.value.id, item.id, status)
@@ -281,7 +312,7 @@ const revisionView = reactive({ open: false, loading: false, data: null, error: 
 async function openRevision(revision) {
   Object.assign(revisionView, { open: true, loading: true, data: null, error: '' })
   try {
-    revisionView.data = await fetchMinutesRevision(minutes.value.id, revision)
+    revisionView.data = (await pageData.loadMinutesRevision(props.meeting, minutes.value.id, revision)).data
   } catch (err) {
     revisionView.error = err.message
   } finally {
@@ -296,7 +327,7 @@ const documents = computed(() => entry.value?.files ?? [])
 async function onDocumentChosen(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
-  if (!file) return
+  if (!file || !canManage.value) return
   uploading.value = true
   try {
     await uploadMinutesDocument(props.meeting.id, selectedDate.value, file)
@@ -310,6 +341,7 @@ async function onDocumentChosen(event) {
   }
 }
 async function removeDocument(file) {
+  if (auth.isOffline || !file.canDelete) return
   const ok = await confirm.ask({
     title: `Remove ${file.name}?`,
     message: 'It’s removed for everyone. This can’t be undone.',
@@ -342,9 +374,18 @@ async function removeDocument(file) {
       <p v-else-if="entry" class="minutes__single-date">{{ minutesDateLabel(entry.date) }}</p>
     </div>
 
+    <OfflineNote v-if="syncNote && overview.status.value === 'success'" :text="syncNote" />
+
     <div v-if="overview.status.value === 'idle' || overview.status.value === 'loading'" aria-busy="true" aria-label="Loading minutes">
       <span class="skeleton" style="display: block; height: 52px; border-radius: 8px" />
     </div>
+    <StateMessage
+      v-else-if="overviewProblem"
+      compact
+      :icon="overviewProblem.icon"
+      :title="overviewProblem.title"
+      :description="overviewProblem.description"
+    />
     <StateMessage
       v-else-if="overview.status.value === 'error'"
       variant="error"
@@ -361,6 +402,13 @@ async function removeDocument(file) {
       <div v-if="loadingDetail" aria-busy="true" aria-label="Loading these minutes">
         <span class="skeleton" style="display: block; height: 120px; border-radius: 8px" />
       </div>
+      <StateMessage
+        v-else-if="detailProblem"
+        compact
+        :icon="detailProblem.icon"
+        :title="detailProblem.title"
+        :description="detailProblem.description"
+      />
       <StateMessage
         v-else-if="detailKey && detail.status.value === 'error'"
         variant="error"
@@ -403,7 +451,7 @@ async function removeDocument(file) {
           <button v-if="permissions.canDiscard" type="button" class="btn btn--ghost btn--sm" :disabled="acting" @click="act('discard')">Discard revision</button>
           <button v-if="permissions.canDelete" type="button" class="btn btn--ghost btn--sm" :disabled="acting" @click="act('discard')">Delete draft</button>
           <button v-if="permissions.canArchive" type="button" class="btn btn--ghost btn--sm" :disabled="acting" @click="act('archive')">Archive</button>
-          <span class="minutes__exports">
+          <span v-if="!auth.isOffline" class="minutes__exports">
             <template v-if="minutes.published">
               <a class="btn btn--ghost btn--sm" :href="minutesExportUrl(minutes.id, 'pdf')" download>
                 <AppIcon name="file" :size="14" />
@@ -420,7 +468,7 @@ async function removeDocument(file) {
           </span>
         </div>
 
-        <p v-if="inApp && minutes.published" class="minutes__note">{{ FILES_UNAVAILABLE_MESSAGE }}</p>
+        <p v-if="inApp && minutes.published && !auth.isOffline" class="minutes__note">{{ FILES_UNAVAILABLE_MESSAGE }}</p>
         <p v-if="showingDraftOnly" class="minutes__note">Draft: only the people who can write these minutes see it until it’s published.</p>
         <MinutesView
           v-if="shownContent"
@@ -465,10 +513,10 @@ async function removeDocument(file) {
             <AppIcon name="file" :size="16" />
             <span class="minutes__file-name" :title="file.name">{{ file.name }}</span>
             <span class="minutes__meta">{{ describeFile(file) }} · {{ nameOf(file.uploadedById) }} · {{ formatDateTime(file.createdAt) }}</span>
-            <a v-if="file.preview === 'pdf'" class="btn btn--ghost btn--sm" :href="file.url" target="_blank" rel="noopener">
+            <a v-if="file.preview === 'pdf' && file.url" class="btn btn--ghost btn--sm" :href="file.url" target="_blank" rel="noopener">
               Preview<span class="visually-hidden"> {{ file.name }} (opens in a new tab)</span>
             </a>
-            <a class="btn btn--ghost btn--sm" :href="file.downloadUrl" :download="file.name">
+            <a v-if="file.downloadUrl" class="btn btn--ghost btn--sm" :href="file.downloadUrl" :download="file.name">
               Download<span class="visually-hidden"> {{ file.name }}</span>
             </a>
             <button v-if="file.canDelete" type="button" class="icon-btn" :aria-label="`Remove ${file.name}`" @click="removeDocument(file)">

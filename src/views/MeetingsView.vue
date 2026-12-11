@@ -22,8 +22,9 @@
  *
  * Android app, offline (Step 1A, read-only): the upcoming meetings, a meeting's details, Past meetings,
  * the Decision Log and the templates as last kept on the phone (useMeetingsPageData), each with when it
- * was kept (OfflineNote); nothing can be scheduled, edited, cancelled, recorded or deleted, and the
- * sections that need the server stay hidden. Never opened online: an empty state
+ * was kept (OfflineNote); nothing can be scheduled, edited, cancelled, recorded or deleted. An opened
+ * meeting's sections (workflow, related work, files as metadata only, minutes, the first page of its
+ * history) show the phone's copy of each, read-only (Step 6). Never opened online: an empty state
  * says to open it once while online; kept 7 days ago or more: it says the copy is too old. A meeting
  * opened by link whose own details were never kept shows the list's summary of it, labelled as one.
  */
@@ -105,7 +106,8 @@ const canChange = computed(() => canManage.value && !auth.isOffline)
 const canSeeBugs = computed(() => perms.canIn(PROJECT_PERMISSIONS.VIEW_BUGS))
 const canCreateTasks = computed(() => perms.canIn(PROJECT_PERMISSIONS.CREATE_TASKS))
 /** "Related Tasks & Issues", the workflows and "Attachments" need the server (not in demo mode, nor offline). */
-const showsWorkItems = computed(() => !IS_DEMO && !auth.isOffline)
+/** An opened meeting's sections (outside demo mode); offline, each shows the phone's copy, read-only (Step 1A). */
+const showsWorkItems = computed(() => !IS_DEMO)
 const canEditSettings = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_PROJECT_SETTINGS))
 const callLink = computed(() => (isSafeMeetingLink(project.value?.meetingUrl) ? project.value.meetingUrl : ''))
 
@@ -639,7 +641,7 @@ async function cancel(meeting) {
             class="meeting-card__work"
             :meeting="highlighted"
             :project="project"
-            :can-manage="canManage"
+            :can-manage="canChange"
             :can-see-bugs="canSeeBugs"
             :can-create-tasks="canCreateTasks"
           />
@@ -807,7 +809,7 @@ async function cancel(meeting) {
                   class="meeting-card__work"
                   :meeting="item.meeting"
                   :project="project"
-                  :can-manage="canManage"
+                  :can-manage="canChange"
                   :can-see-bugs="canSeeBugs"
                   :can-create-tasks="canCreateTasks"
                 />

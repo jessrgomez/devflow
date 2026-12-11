@@ -9,6 +9,7 @@ import {
   isMeetingRecord,
   isSnapshotCurrent,
   meetingAsOf,
+  readOnlyCopy,
   meetingsBetween,
   meetingsWithin,
   attachmentMetadata,
@@ -80,7 +81,7 @@ describe('meeting snapshots: attachments are kept as metadata only', () => {
 
   it('strips the files of every answer that lists them, leaving the rest as the server sent it', () => {
     const attachments = forKeeping(MEETING_RESOURCES.ATTACHMENTS, { meetingId: 'mtg-web-review', canUpload: true, attachments: [file()] })
-    expect(attachments.canUpload).toBe(true) // the screens hide uploading offline, whatever this says
+    expect(attachments.canUpload).toBe(false) // nothing is attached from the phone's copy (the screens hide it offline too)
     expect(attachments.attachments[0]).toMatchObject({ url: null, downloadUrl: null, canDelete: false })
 
     const overview = forKeeping(MEETING_RESOURCES.MINUTES_OVERVIEW, {
@@ -292,5 +293,36 @@ describe('meeting snapshots: how long a kept answer may be shown', () => {
     const standup = { id: 'mtg-standup', projectId: 'p-web', title: 'Daily standup', startsAt: '2026-11-02T01:30:00.000Z', timeZone: 'Asia/Manila', repeat: 'weekdays', durationMinutes: 15, cancelledAt: null }
     const shown = meetingsBetween([null, 'x', { id: 7 }, standup], new Date('2026-12-14T00:00:00Z'), new Date('2026-12-15T00:00:00Z'))
     expect(shown.map((meeting) => meeting.id)).toEqual(['mtg-standup'])
+  })
+})
+
+describe('meeting snapshots: a copy from the phone offers no changes', () => {
+  it('turns every change flag off, at any depth, and leaves read flags and the rest as kept', () => {
+    const minutes = {
+      id: 'mm-1',
+      canWrite: true,
+      permissions: { canEdit: true, canPublish: true, canRevise: true, canArchive: true, canExportDraft: true },
+      items: [{ id: 'i-1', status: 'open', canUpdate: true }],
+      files: [{ id: 'f-1', canDelete: true }],
+    }
+    const standup = { canSubmit: true, canSeeAll: true, canViewCounts: true, updates: [{ userId: 'u-1', canEdit: true }] }
+    expect(readOnlyCopy(minutes)).toEqual({
+      id: 'mm-1',
+      canWrite: false,
+      permissions: { canEdit: false, canPublish: false, canRevise: false, canArchive: false, canExportDraft: false },
+      items: [{ id: 'i-1', status: 'open', canUpdate: false }],
+      files: [{ id: 'f-1', canDelete: false }],
+    })
+    expect(readOnlyCopy(standup)).toEqual({ canSubmit: false, canSeeAll: true, canViewCounts: true, updates: [{ userId: 'u-1', canEdit: false }] })
+    // The copy kept is left as it was.
+    expect(minutes.permissions.canEdit).toBe(true)
+  })
+
+  it('touches only boolean flags named can + a capital', () => {
+    const answer = { canManage: 'yes', candidate: true, cancelled: true, canned: false, count: 3, note: null, tags: ['canEdit'] }
+    expect(readOnlyCopy(answer)).toEqual(answer)
+    expect(readOnlyCopy([{ canApply: true }, null, 7])).toEqual([{ canApply: false }, null, 7])
+    expect(readOnlyCopy(null)).toBeNull()
+    expect(readOnlyCopy('text')).toBe('text')
   })
 })

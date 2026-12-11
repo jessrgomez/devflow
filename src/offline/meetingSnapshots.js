@@ -134,7 +134,7 @@ const metadataList = (files) => (Array.isArray(files) ? files.map(attachmentMeta
 export function forKeeping(resource, payload) {
   if (!payload || typeof payload !== 'object') return payload
   if (resource === MEETING_RESOURCES.ATTACHMENTS) {
-    return { ...payload, attachments: metadataList(payload.attachments) }
+    return { ...payload, attachments: metadataList(payload.attachments), canUpload: false }
   }
   if (resource === MEETING_RESOURCES.MINUTES_OVERVIEW) {
     const dates = Array.isArray(payload.dates)
@@ -240,6 +240,28 @@ export function filterDecisions(kept, { q = '', status = '', source = '', meetin
     truncated: Boolean(kept?.truncated),
     canManage: false,
   }
+}
+
+// ---------- A copy from the phone offers no changes ----------
+
+/** Read flags stay as the server said (they decide what's shown, e.g. a standup's canSeeAll). */
+const READ_FLAG = /^can(See|View)[A-Z]/
+const CHANGE_FLAG = /^can[A-Z]/
+
+/**
+ * A kept answer as the pages show it from the phone: every change flag (a boolean `can…`, at any depth:
+ * canManage, canEdit, canUpload, canDelete, canSubmit, a minutes' permissions, an item's canUpdate...)
+ * is false, since nothing changes offline; read flags (canSee…, canView…) and everything else as kept.
+ * The copy kept is left as it is.
+ */
+export function readOnlyCopy(value) {
+  if (Array.isArray(value)) return value.map(readOnlyCopy)
+  if (value === null || typeof value !== 'object') return value
+  const copy = {}
+  for (const [key, inner] of Object.entries(value)) {
+    copy[key] = typeof inner === 'boolean' && CHANGE_FLAG.test(key) && !READ_FLAG.test(key) ? false : readOnlyCopy(inner)
+  }
+  return copy
 }
 
 // ---------- How long a kept answer may be shown ----------

@@ -4,12 +4,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const platform = vi.hoisted(() => ({ native: true }))
 vi.mock('@/platform/platform.js', () => ({ isNativeApp: () => platform.native, apiBaseUrl: () => '' }))
 
-const api = vi.hoisted(() => ({ fetchProjectMeetings: vi.fn(), fetchMeeting: vi.fn(), fetchPastMeetings: vi.fn() }))
+const api = vi.hoisted(() => ({
+  fetchProjectMeetings: vi.fn(),
+  fetchMeeting: vi.fn(),
+  fetchPastMeetings: vi.fn(),
+  fetchMeetingWorkItems: vi.fn(),
+  fetchMeetingAttachments: vi.fn(),
+  fetchMeetingHistory: vi.fn(),
+}))
 vi.mock('@/services/meetingService.js', () => api)
 const decisionApi = vi.hoisted(() => ({ fetchDecisions: vi.fn() }))
 vi.mock('@/services/decisionService.js', () => decisionApi)
 const templateApi = vi.hoisted(() => ({ fetchMeetingTemplates: vi.fn() }))
 vi.mock('@/services/meetingTemplateService.js', () => templateApi)
+const minutesApi = vi.hoisted(() => ({ fetchMinutesOverview: vi.fn(), fetchMinutes: vi.fn(), fetchMinutesRevision: vi.fn() }))
+vi.mock('@/services/meetingMinutesService.js', () => minutesApi)
+const workflowApi = vi.hoisted(() => ({ fetchStandup: vi.fn(), fetchBugReview: vi.fn(), fetchSprintReview: vi.fn() }))
+vi.mock('@/services/meetingWorkflowService.js', () => workflowApi)
 
 const phone = vi.hoisted(() => ({
   keepMeetingSnapshot: vi.fn(),
@@ -18,7 +29,7 @@ const phone = vi.hoisted(() => ({
 }))
 vi.mock('@/platform/offlineMeetings.js', () => phone)
 
-let useMeetingsPageData, syncNoteOf, offlineProblemOf, useAuthStore, useWorkspaceStore
+let useMeetingsPageData, useSavedAsyncData, syncNoteOf, offlineProblemOf, useAuthStore, useWorkspaceStore
 
 const alex = { id: 'u-1', name: 'Alex Rivera' }
 const KEPT_AT = '2026-12-10T08:00:00.000Z'
@@ -80,7 +91,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-11T09:00:00.000Z')) // a day after KEPT_AT
   vi.resetModules()
-  ;({ useMeetingsPageData, syncNoteOf, offlineProblemOf } = await import('./useMeetingsPageData.js'))
+  ;({ useMeetingsPageData, useSavedAsyncData, syncNoteOf, offlineProblemOf } = await import('./useMeetingsPageData.js'))
   ;({ useAuthStore } = await import('@/stores/authStore.js'))
   ;({ useWorkspaceStore } = await import('@/stores/workspaceStore.js'))
   const { createPinia, setActivePinia } = await import('pinia')
@@ -88,7 +99,8 @@ beforeEach(async () => {
   platform.native = true
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('no network in tests'))))
-  for (const fn of [...Object.values(api), ...Object.values(decisionApi), ...Object.values(templateApi), ...Object.values(phone)]) {
+  const fakes = [api, decisionApi, templateApi, minutesApi, workflowApi, phone].flatMap((fns) => Object.values(fns))
+  for (const fn of fakes) {
     fn.mockReset()
   }
   api.fetchProjectMeetings.mockResolvedValue(serverList)
@@ -344,5 +356,138 @@ describe('the note and the empty states of a section shown from the phone', () =
     expect(offlineProblemOf({ code: 'offline_not_allowed', message: 'No.' }, '')).toMatchObject({ icon: 'lock', title: 'No access' })
     expect(offlineProblemOf({ code: 'validation_failed', message: 'x' }, '')).toBeNull()
     expect(offlineProblemOf(null, '')).toBeNull()
+  })
+})
+
+describe('an opened meeting’s sections in the app (Step 6)', () => {
+  const meeting = { ...review, id: 'mtg-review', projectId: 'p-web' }
+  const sections = [
+    // [loader call, API fake, resource, scope key]
+    [(page) => page.loadWorkItems(meeting), () => api.fetchMeetingWorkItems, 'work_items', 'mtg-review'],
+    [(page) => page.loadAttachments(meeting), () => api.fetchMeetingAttachments, 'attachments', 'mtg-review'],
+    [(page) => page.loadMinutesOverview(meeting), () => minutesApi.fetchMinutesOverview, 'minutes_overview', 'mtg-review'],
+    [(page) => page.loadMinutes(meeting, '2026-12-10'), () => minutesApi.fetchMinutes, 'minutes', 'mtg-review|2026-12-10'],
+    [(page) => page.loadMinutesRevision(meeting, 'mm-1', 2), () => minutesApi.fetchMinutesRevision, 'minutes_revision', 'mm-1|2'],
+    [(page) => page.loadHistory(meeting), () => api.fetchMeetingHistory, 'history', 'mtg-review'],
+    [(page) => page.loadStandup(meeting), () => workflowApi.fetchStandup, 'standup', 'mtg-review|today'],
+    [(page) => page.loadStandup(meeting, '2026-12-09'), () => workflowApi.fetchStandup, 'standup', 'mtg-review|2026-12-09'],
+    [(page) => page.loadBugReview(meeting), () => workflowApi.fetchBugReview, 'bug_review', 'mtg-review'],
+    [(page) => page.loadSprintReview(meeting), () => workflowApi.fetchSprintReview, 'sprint_review', 'mtg-review'],
+  ]
+
+  it('online, keeps each answer under the meeting’s project, with its own scope', async () => {
+    signIn()
+    for (const [, fake] of sections) fake().mockResolvedValue({ answer: true })
+    const page = useMeetingsPageData()
+    for (const [load] of sections) expect(await load(page)).toEqual({ data: { answer: true }, cachedAt: null, fromCache: false, error: null })
+    await vi.waitFor(() => expect(phone.keepMeetingSnapshot).toHaveBeenCalledTimes(sections.length))
+    expect(phone.keepMeetingSnapshot.mock.calls.map((call) => [call[1].resource, call[1].scopeKey, call[1].projectId])).toEqual(
+      sections.map(([, , resource, scopeKey]) => [resource, scopeKey, 'p-web']),
+    )
+    expect(api.fetchMeetingWorkItems).toHaveBeenCalledWith('mtg-review')
+    expect(minutesApi.fetchMinutes).toHaveBeenCalledWith('mtg-review', '2026-12-10')
+    expect(minutesApi.fetchMinutesRevision).toHaveBeenCalledWith('mm-1', 2)
+    expect(workflowApi.fetchStandup.mock.calls).toEqual([['mtg-review', undefined], ['mtg-review', '2026-12-09']])
+  })
+
+  it('offline, reads each from the phone, asks the server nothing, and offers no change', async () => {
+    signIn({ offline: true })
+    const kept = {
+      work_items: [{ taskId: 't-1', key: 'WEB-1' }],
+      attachments: { attachments: [{ id: 'f-1', name: 'spec.pdf', url: null, downloadUrl: null, canDelete: false }], canUpload: false },
+      minutes: { id: 'mm-1', permissions: { canEdit: true, canPublish: true }, items: [{ id: 'i-1', canUpdate: true }] },
+      standup: { canSubmit: true, canSeeAll: true, updates: [] },
+      bug_review: { canAddBugs: true, canPropose: true, canApprove: true, canApply: true, bugs: [] },
+      sprint_review: { canAssess: true, canApprove: true },
+    }
+    phone.readMeetingSnapshot.mockImplementation(async (userId, { resource }) => ({
+      projectId: 'p-web',
+      payload: kept[resource] ?? { kept: resource },
+      cachedAt: KEPT_AT,
+    }))
+    const page = useMeetingsPageData()
+    for (const [load] of sections) expect(await load(page)).toMatchObject({ cachedAt: KEPT_AT, fromCache: true, error: null })
+    expect((await page.loadMinutes(meeting, '2026-12-10')).data).toEqual({
+      id: 'mm-1',
+      permissions: { canEdit: false, canPublish: false },
+      items: [{ id: 'i-1', canUpdate: false }],
+    })
+    expect((await page.loadStandup(meeting)).data).toEqual({ canSubmit: false, canSeeAll: true, updates: [] })
+    expect((await page.loadBugReview(meeting)).data).toMatchObject({ canAddBugs: false, canPropose: false, canApprove: false, canApply: false })
+    expect((await page.loadSprintReview(meeting)).data).toEqual({ canAssess: false, canApprove: false })
+    expect((await page.loadAttachments(meeting)).data.attachments[0]).toMatchObject({ url: null, downloadUrl: null, canDelete: false })
+    expect([...sections.map(([, fake]) => fake())].every((fake) => fake.mock.calls.length === 0)).toBe(true)
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
+  it('history: an earlier page is the server’s only, never kept; offline there’s none', async () => {
+    signIn()
+    api.fetchMeetingHistory.mockResolvedValue({ entries: [{ id: 'a-1' }], nextCursor: null })
+    const page = useMeetingsPageData()
+    expect(await page.loadHistory(meeting, { before: 'cursor-1' })).toEqual({
+      data: { entries: [{ id: 'a-1' }], nextCursor: null },
+      cachedAt: null,
+      fromCache: false,
+      error: null,
+    })
+    expect(api.fetchMeetingHistory).toHaveBeenCalledWith('mtg-review', { before: 'cursor-1' })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(phone.keepMeetingSnapshot).not.toHaveBeenCalled()
+
+    useAuthStore().mode = 'offline'
+    phone.readMeetingSnapshot.mockResolvedValue({ projectId: 'p-web', payload: { entries: [], nextCursor: 'cursor-1' }, cachedAt: KEPT_AT })
+    await expect(page.loadHistory(meeting, { before: 'cursor-1' })).rejects.toMatchObject({ code: 'offline_no_data' })
+    expect(api.fetchMeetingHistory).toHaveBeenCalledTimes(1)
+  })
+
+  it('offline, a section never kept, or of a meeting with no project, says so', async () => {
+    signIn({ offline: true })
+    const page = useMeetingsPageData()
+    await expect(page.loadMinutes(meeting, '2026-12-03')).rejects.toMatchObject({ code: 'offline_no_data' })
+    phone.readMeetingSnapshot.mockResolvedValue({ projectId: null, payload: {}, cachedAt: KEPT_AT })
+    await expect(page.loadBugReview({ id: 'mtg-x' })).rejects.toMatchObject({ code: 'offline_not_allowed' })
+  })
+})
+
+describe('useSavedAsyncData: whether a section shows the phone’s copy', () => {
+  it('says so for what the loader answered, and not for what the section sets itself', async () => {
+    const { effectScope, nextTick, ref } = await import('vue')
+    const scope = effectScope()
+    const key = ref('a')
+    const answers = { a: { id: 'a' }, b: { id: 'b' } }
+    const section = scope.run(() =>
+      useSavedAsyncData(key, async (k) => ({ data: answers[k], cachedAt: KEPT_AT, fromCache: k === 'a', error: null })),
+    )
+    await vi.waitFor(() => expect(section.status.value).toBe('success'))
+    expect(section.saved.value).toEqual({ fromCache: true, cachedAt: KEPT_AT, error: null })
+    section.data.value = { id: 'saved by the section' } // e.g. what a save returned
+    expect(section.saved.value).toBeNull()
+    key.value = 'b'
+    await nextTick()
+    await vi.waitFor(() => expect(section.data.value).toEqual({ id: 'b' }))
+    expect(section.saved.value).toMatchObject({ fromCache: false })
+    scope.stop()
+  })
+
+  it('never lets an older answer replace a newer one', async () => {
+    const { effectScope, nextTick, ref } = await import('vue')
+    const scope = effectScope()
+    const key = ref('slow')
+    let answerSlow
+    const section = scope.run(() =>
+      useSavedAsyncData(key, (k) =>
+        k === 'slow'
+          ? new Promise((resolve) => (answerSlow = resolve))
+          : Promise.resolve({ data: { id: 'fast' }, cachedAt: null, fromCache: false, error: null }),
+      ),
+    )
+    key.value = 'fast'
+    await nextTick()
+    await vi.waitFor(() => expect(section.data.value).toEqual({ id: 'fast' }))
+    answerSlow({ data: { id: 'slow' }, cachedAt: KEPT_AT, fromCache: true, error: null })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(section.data.value).toEqual({ id: 'fast' })
+    expect(section.saved.value).toMatchObject({ fromCache: false })
+    scope.stop()
   })
 })

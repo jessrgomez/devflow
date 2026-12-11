@@ -6,8 +6,11 @@
  * pass rate is of executed tests only); blockers bring together blocked tasks (an unresolved standup
  * blocker), open bugs, overdue work and failing tests. Bugs and QA are left out for people who don't
  * see them (the API decides). Release readiness: ReleaseReadinessPanel. Nothing here changes a task.
+ *
+ * Android app (Step 1A): kept on the phone; offline it's shown read-only with when it was last synced:
+ * no assessment recorded or approved.
  */
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import ProgressBar from '@/components/base/ProgressBar.vue'
@@ -17,11 +20,13 @@ import WorkflowStats from '@/components/meetings/workflows/WorkflowStats.vue'
 import TaskDueDate from '@/components/tasks/TaskDueDate.vue'
 import TaskKeyLink from '@/components/tasks/TaskKeyLink.vue'
 import TaskStatusBadge from '@/components/tasks/TaskStatusBadge.vue'
-import { useAsyncData } from '@/composables/useAsyncData.js'
+import OfflineNote from '@/components/meetings/OfflineNote.vue'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
+import { offlineProblemOf, syncNoteOf, useMeetingsPageData, useSavedAsyncData } from '@/composables/useMeetingsPageData.js'
 import { getBugStatusMeta, getSeverityMeta } from '@/constants/bugMeta.js'
 import { getResultMeta } from '@/constants/qaMeta.js'
-import { approveAssessment, fetchSprintReview, recordAssessment } from '@/services/meetingWorkflowService.js'
+import { approveAssessment, recordAssessment } from '@/services/meetingWorkflowService.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { formatStandupDay, passRateText, sprintPercent } from '@/utils/meetingWorkflows.js'
@@ -34,8 +39,27 @@ const props = defineProps({
 const workspace = useWorkspaceStore()
 const toast = useToastStore()
 
-const data = useAsyncData(() => `${props.meeting.id}|${props.meeting.sprintId}`, () => fetchSprintReview(props.meeting.id))
+const auth = useAuthStore()
+const pageData = useMeetingsPageData()
+const data = useSavedAsyncData(
+  () => `${props.meeting.id}|${props.meeting.sprintId}`,
+  () => pageData.loadSprintReview(props.meeting),
+)
 const review = computed(() => data.data.value)
+
+// ---------- The phone's copy (Android app): read-only, every change flag false ----------
+const OFFLINE_CHANGE = 'Recording and approving an assessment need a connection.'
+const syncNote = computed(() => syncNoteOf(data.saved.value, `Offline: this sprint review as saved on this phone. ${OFFLINE_CHANGE}`))
+const offlineProblem = computed(() =>
+  data.status.value === 'error'
+    ? offlineProblemOf(data.error.value, 'This sprint review hasn’t been saved on this phone yet. Open the meeting once while online.')
+    : null,
+)
+// Back online (or offline again): read again, from the server or the phone.
+watch(
+  () => auth.isOffline,
+  () => data.refresh(),
+)
 const isLoading = computed(() => data.status.value === 'idle' || data.status.value === 'loading')
 
 // Its facts change with any of the project's tasks, bugs, tests or standups: one refresh per burst.
@@ -85,11 +109,13 @@ const qaStats = computed(() => {
 })
 
 async function record(input) {
+  if (auth.isOffline) throw new Error(OFFLINE_CHANGE)
   data.data.value = await recordAssessment(props.meeting.id, input)
   toast.success('Recorded the release readiness assessment.')
 }
 
 async function approve(assessment, notes) {
+  if (auth.isOffline) throw new Error(OFFLINE_CHANGE)
   try {
     data.data.value = await approveAssessment(props.meeting.id, assessment.id, notes)
     toast.success('Approved the assessment. No release or deployment was changed.')
@@ -106,6 +132,13 @@ async function approve(assessment, notes) {
       <span v-for="n in 2" :key="n" class="skeleton" style="height: 56px; border-radius: 8px" />
     </div>
     <StateMessage
+      v-else-if="offlineProblem"
+      compact
+      :icon="offlineProblem.icon"
+      :title="offlineProblem.title"
+      :description="offlineProblem.description"
+    />
+    <StateMessage
       v-else-if="data.status.value === 'error'"
       variant="error"
       compact
@@ -115,6 +148,7 @@ async function approve(assessment, notes) {
       @retry="data.reload()"
     />
     <template v-else-if="review">
+      <OfflineNote v-if="syncNote" :text="syncNote" />
       <div class="sprint-review__sprint">
         <p class="sprint-review__name">
           <strong>{{ review.sprint.name }}</strong>

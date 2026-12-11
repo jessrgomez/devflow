@@ -16,10 +16,20 @@
  *   (and not kept: it isn't the whole log), and filtered on the phone from the copy kept offline or when
  *   the server can't be reached (filterDecisions: the server's rules, nothing editable).
  * - Meeting templates (Step 5): the project's list, kept; offline, the list kept, read-only.
+ * - An opened meeting's sections (Step 6): its minutes (the dates, each date's minutes, a revision),
+ *   related work items (their metadata as listed), attachments (metadata only: no file can be opened or
+ *   downloaded), the first page of its history, and its Standup (each day), Bug Review or Sprint
+ *   Review. Each is kept under the meeting's project; offline, the copy kept, read-only. Earlier history
+ *   pages aren't kept.
+ *
+ * Whatever comes from the phone is a read-only copy (useMeetingCache: every change flag false), and
+ * useSavedAsyncData tells a section whether what it shows is that copy, and when it was kept.
  *
  * syncNoteOf and offlineProblemOf word the note above a section shown from the phone's copy and the
  * empty state when there's none to show.
  */
+import { computed } from 'vue'
+import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useMeetingCache, MeetingCacheError, MEETING_CACHE_ERRORS, OFFLINE_NO_DATA_MESSAGE } from '@/composables/useMeetingCache.js'
 import {
   filterDecisions,
@@ -32,8 +42,17 @@ import {
   snapshotKeys,
 } from '@/offline/meetingSnapshots.js'
 import { fetchDecisions } from '@/services/decisionService.js'
-import { fetchMeeting, fetchPastMeetings, fetchProjectMeetings } from '@/services/meetingService.js'
+import {
+  fetchMeeting,
+  fetchMeetingAttachments,
+  fetchMeetingHistory,
+  fetchMeetingWorkItems,
+  fetchPastMeetings,
+  fetchProjectMeetings,
+} from '@/services/meetingService.js'
+import { fetchMinutes, fetchMinutesOverview, fetchMinutesRevision } from '@/services/meetingMinutesService.js'
 import { fetchMeetingTemplates } from '@/services/meetingTemplateService.js'
+import { fetchBugReview, fetchSprintReview, fetchStandup } from '@/services/meetingWorkflowService.js'
 import { formatDateTime } from '@/utils/dates.js'
 import { hasFilters } from '@/utils/decisions.js'
 
@@ -50,6 +69,28 @@ export function syncNoteOf(loaded, offlineText) {
   return loaded.error
     ? `DevFlow can’t reach the server right now, so this is what was saved on this phone.${when}`
     : `${offlineText}${when}`
+}
+
+/**
+ * useAsyncData over a loader answering { data, cachedAt, fromCache, error } (the loaders below): `data`
+ * is the answer, as with useAsyncData (a section may still set it, e.g. with what a save returned), and
+ * `saved` is { fromCache, cachedAt, error } while what's shown is what that loader answered (null for
+ * anything set otherwise). An older answer never replaces a newer one (useAsyncData).
+ */
+export function useSavedAsyncData(source, load) {
+  const savedOf = new WeakMap()
+  const result = useAsyncData(source, async (key) => {
+    const loaded = await load(key)
+    if (loaded.data !== null && typeof loaded.data === 'object') {
+      savedOf.set(loaded.data, { fromCache: loaded.fromCache, cachedAt: loaded.cachedAt, error: loaded.error })
+    }
+    return loaded.data
+  })
+  const saved = computed(() => {
+    const shown = result.data.value
+    return shown !== null && typeof shown === 'object' ? savedOf.get(shown) ?? null : null
+  })
+  return { ...result, saved }
 }
 
 /**
@@ -169,6 +210,55 @@ export function useMeetingsPageData() {
     return { templates: result.data, cachedAt: result.cachedAt, fromCache: result.fromCache, error: result.error }
   }
 
+  // ---------- An opened meeting's sections (Step 6) ----------
+
+  /** One section's answer about `meeting`, kept under its project: { data, cachedAt, fromCache, error }. */
+  function readSection(meeting, resource, scopeKey, fetch) {
+    return cache.read({ resource, scopeKey, projectId: meeting.projectId ?? null, fetch })
+  }
+
+  const loadWorkItems = (meeting) =>
+    readSection(meeting, MEETING_RESOURCES.WORK_ITEMS, snapshotKeys.meeting(meeting.id), () => fetchMeetingWorkItems(meeting.id))
+
+  /** Metadata only: the copy kept has no link to any file (forKeeping). */
+  const loadAttachments = (meeting) =>
+    readSection(meeting, MEETING_RESOURCES.ATTACHMENTS, snapshotKeys.meeting(meeting.id), () => fetchMeetingAttachments(meeting.id))
+
+  const loadMinutesOverview = (meeting) =>
+    readSection(meeting, MEETING_RESOURCES.MINUTES_OVERVIEW, snapshotKeys.meeting(meeting.id), () => fetchMinutesOverview(meeting.id))
+
+  const loadMinutes = (meeting, date) =>
+    readSection(meeting, MEETING_RESOURCES.MINUTES, snapshotKeys.minutes(meeting.id, date), () => fetchMinutes(meeting.id, date))
+
+  const loadMinutesRevision = (meeting, minutesId, revision) =>
+    readSection(meeting, MEETING_RESOURCES.MINUTES_REVISION, snapshotKeys.revision(minutesId, revision), () =>
+      fetchMinutesRevision(minutesId, revision),
+    )
+
+  /**
+   * A page of the meeting's history. The first is kept; an earlier one (`before`) is asked of the server
+   * only and never kept, so offline there's none (OFFLINE_NO_DATA).
+   */
+  async function loadHistory(meeting, { before = null } = {}) {
+    if (!before) {
+      return readSection(meeting, MEETING_RESOURCES.HISTORY, snapshotKeys.meeting(meeting.id), () => fetchMeetingHistory(meeting.id))
+    }
+    if (cache.offline.value) throw new MeetingCacheError(MEETING_CACHE_ERRORS.OFFLINE_NO_DATA, OFFLINE_NO_DATA_MESSAGE)
+    return { data: await fetchMeetingHistory(meeting.id, { before }), cachedAt: null, fromCache: false, error: null }
+  }
+
+  /** A standup day ('' or none: its latest up to today, kept as "today"). */
+  const loadStandup = (meeting, day = '') =>
+    readSection(meeting, MEETING_RESOURCES.STANDUP, snapshotKeys.standup(meeting.id, day || null), () =>
+      fetchStandup(meeting.id, day || undefined),
+    )
+
+  const loadBugReview = (meeting) =>
+    readSection(meeting, MEETING_RESOURCES.BUG_REVIEW, snapshotKeys.meeting(meeting.id), () => fetchBugReview(meeting.id))
+
+  const loadSprintReview = (meeting) =>
+    readSection(meeting, MEETING_RESOURCES.SPRINT_REVIEW, snapshotKeys.meeting(meeting.id), () => fetchSprintReview(meeting.id))
+
   return {
     enabled: cache.enabled,
     offline: cache.offline,
@@ -177,5 +267,14 @@ export function useMeetingsPageData() {
     loadPast,
     loadDecisions,
     loadTemplates,
+    loadWorkItems,
+    loadAttachments,
+    loadMinutesOverview,
+    loadMinutes,
+    loadMinutesRevision,
+    loadHistory,
+    loadStandup,
+    loadBugReview,
+    loadSprintReview,
   }
 }

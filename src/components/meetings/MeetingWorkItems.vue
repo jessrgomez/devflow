@@ -5,12 +5,15 @@
  * (meetings.manage) links more and unlinks (after a confirmation: only the link goes). Bugs are
  * listed only for people who see Issues & Bugs (the API leaves them out otherwise). Updates live:
  * "meeting.work_items" for this meeting, and "task.saved" / "bug.saved" for a listed item (its status
- * or assignee changed). Not shown in demo mode or offline (the parent decides).
+ * or assignee changed). Not shown in demo mode (the parent decides).
+ *
+ * Android app (Step 1A): the list is kept on the phone, as it was listed (the items' metadata); offline
+ * it's shown read-only with when it was last synced, and nothing can be linked, unlinked or created.
  *
  * Action items: "Create task" (whoever may also create tasks) opens the board's own new-task form; the
  * task is created as on the board (same rules) and then linked to the meeting.
  */
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
@@ -22,10 +25,11 @@ import TaskKeyLink from '@/components/tasks/TaskKeyLink.vue'
 import TaskPriority from '@/components/tasks/TaskPriority.vue'
 import TaskStatusBadge from '@/components/tasks/TaskStatusBadge.vue'
 import TaskTypeIcon from '@/components/tasks/TaskTypeIcon.vue'
-import { useAsyncData } from '@/composables/useAsyncData.js'
+import OfflineNote from '@/components/meetings/OfflineNote.vue'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
+import { offlineProblemOf, syncNoteOf, useMeetingsPageData, useSavedAsyncData } from '@/composables/useMeetingsPageData.js'
 import { getBugStatusMeta, getSeverityMeta } from '@/constants/bugMeta.js'
-import { fetchMeetingWorkItems, linkMeetingWorkItems, unlinkMeetingWorkItem } from '@/services/meetingService.js'
+import { linkMeetingWorkItems, unlinkMeetingWorkItem } from '@/services/meetingService.js'
 import { createTask } from '@/services/taskService.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useConfirmStore } from '@/stores/confirmStore.js'
@@ -48,12 +52,32 @@ const workspace = useWorkspaceStore()
 const confirm = useConfirmStore()
 const toast = useToastStore()
 
-const data = useAsyncData(() => props.meeting.id, fetchMeetingWorkItems)
-const items = computed(() => data.data.value ?? [])
+const auth = useAuthStore()
+const pageData = useMeetingsPageData()
+const data = useSavedAsyncData(
+  () => props.meeting.id,
+  () => pageData.loadWorkItems(props.meeting),
+)
+const items = computed(() => (Array.isArray(data.data.value) ? data.data.value : []))
 const groups = computed(() => groupWorkItems(items.value))
 const linkedIds = computed(() => items.value.map((item) => item.taskId))
 const isLoading = computed(() => data.status.value === 'idle' || data.status.value === 'loading')
-const editable = computed(() => props.canManage && !props.meeting.cancelledAt)
+/** Linking, unlinking and creating need the server: never offline. */
+const editable = computed(() => props.canManage && !props.meeting.cancelledAt && !auth.isOffline)
+
+const syncNote = computed(() =>
+  syncNoteOf(data.saved.value, 'Offline: the related work saved on this phone, as it was listed then. Linking and unlinking need a connection.'),
+)
+const offlineProblem = computed(() =>
+  data.status.value === 'error'
+    ? offlineProblemOf(data.error.value, 'This meeting’s related work hasn’t been saved on this phone yet. Open the meeting once while online.')
+    : null,
+)
+// Back online (or offline again): read again, from the server or the phone.
+watch(
+  () => auth.isOffline,
+  () => data.refresh(),
+)
 
 useLiveEvents((event) => {
   if (event.type === 'resync') data.refreshSoon()
@@ -65,6 +89,7 @@ useLiveEvents((event) => {
 
 const dialog = reactive({ open: false, mode: 'tasks' })
 function openPicker(mode) {
+  if (!editable.value) return
   dialog.mode = mode
   dialog.open = true
 }
@@ -79,7 +104,7 @@ const unlinking = ref([])
 const headingId = computed(() => `work-items-${props.meeting.id}`)
 
 async function unlink(item) {
-  if (unlinking.value.includes(item.taskId)) return
+  if (!editable.value || unlinking.value.includes(item.taskId)) return
   const ok = await confirm.ask({
     title: `Unlink ${item.key} from “${props.meeting.title}”?`,
     message: 'Only the link is removed. The task stays as it is: its status, assignee, comments and history.',
@@ -104,9 +129,9 @@ async function unlink(item) {
 }
 
 // ---------- Action items: a new task, created as on the board, then linked ----------
-const auth = useAuthStore()
 const taskForm = ref(false)
 async function createActionItem({ projectId, ...fields }) {
+  if (!editable.value) throw new Error('Creating a task needs a connection.')
   const created = await createTask(projectId, fields)
   try {
     await linkMeetingWorkItems(props.meeting.id, [created.id])
@@ -142,9 +167,18 @@ const members = computed(() => workspace.membersOf(props.project))
       </div>
     </div>
 
+    <OfflineNote v-if="syncNote && data.status.value === 'success'" :text="syncNote" />
+
     <div v-if="isLoading" class="work-items__groups" aria-busy="true" aria-label="Loading related work">
       <span v-for="n in 2" :key="n" class="skeleton" style="height: 44px; border-radius: 8px" />
     </div>
+    <StateMessage
+      v-else-if="offlineProblem"
+      compact
+      :icon="offlineProblem.icon"
+      :title="offlineProblem.title"
+      :description="offlineProblem.description"
+    />
     <StateMessage
       v-else-if="data.status.value === 'error'"
       variant="error"
