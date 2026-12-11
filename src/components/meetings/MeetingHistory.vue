@@ -6,8 +6,9 @@
  * leaves out entries about a bug for people who don't see Issues & Bugs. Updates live while open.
  * Plain text only. Not shown in demo mode (the parent decides).
  *
- * Android app (Step 1A): the newest page is kept on the phone; offline it's shown with when it was last
- * synced. Earlier pages aren't kept, so "Show earlier" needs a connection.
+ * Android app (Step 1A): the newest page is kept on the phone; offline it's shown read-only with when it
+ * was saved on this phone (a local copy, never synced back). Earlier pages aren't kept, so "Show
+ * earlier" needs a connection.
  */
 import { computed, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'

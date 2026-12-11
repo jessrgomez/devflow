@@ -7,7 +7,8 @@
  * decides). Updates live ("meeting.workflow" for this meeting, and the tasks it names).
  *
  * Android app (Step 1A): each standup day opened is kept on the phone; offline it's shown read-only with
- * when it was last synced. Nothing can be posted, and blockers can't be reported or resolved.
+ * when it was saved on this phone (a local copy, never synced back). Nothing can be posted, and
+ * blockers can't be reported or resolved.
  */
 import { computed, ref, watch } from 'vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'

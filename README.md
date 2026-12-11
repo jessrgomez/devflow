@@ -104,9 +104,10 @@ tab. Pages merge it in, and an older version never replaces a newer one.
 - **Offline-first mobile.**
   - **On the phone:** offline changes go into a pending-operations queue in encrypted SQLite. Offline access
     is protected by the phone's screen lock and expires after 7 days.
-  - **Meetings offline:** read-only copies of the Meetings pages, kept ahead of time for the projects whose
-    Meetings you may see, shown with when they were last synced, never older than 7 days, and removed when that
-    access goes. File attachments are kept as metadata only.
+  - **Meetings offline (read-only):** copies of the Meetings pages saved on this phone ahead of time for the
+    projects whose Meetings you may see. Each says "Saved on this phone" with when it was saved. Nothing can be
+    changed offline and nothing is sent back: these copies are never synced. Never shown once 7 days old, and
+    removed when that access goes. File attachments are kept as metadata only.
   - **Sync:** each request carries an `Idempotency-Key`, so a retry after a crash never creates anything
     twice. `If-Match` optimistic concurrency detects conflicting edits, and local draft ids are mapped to
     server ids.

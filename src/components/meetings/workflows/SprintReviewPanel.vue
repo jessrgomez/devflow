@@ -7,8 +7,8 @@
  * blocker), open bugs, overdue work and failing tests. Bugs and QA are left out for people who don't
  * see them (the API decides). Release readiness: ReleaseReadinessPanel. Nothing here changes a task.
  *
- * Android app (Step 1A): kept on the phone; offline it's shown read-only with when it was last synced:
- * no assessment recorded or approved.
+ * Android app (Step 1A): kept on the phone; offline it's shown read-only with when it was saved on this
+ * phone (a local copy, never synced back): no assessment recorded or approved.
  */
 import { computed, watch } from 'vue'
 import BaseAvatar from '@/components/base/BaseAvatar.vue'

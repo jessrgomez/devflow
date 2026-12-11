@@ -8,7 +8,8 @@
  * or assignee changed). Not shown in demo mode (the parent decides).
  *
  * Android app (Step 1A): the list is kept on the phone, as it was listed (the items' metadata); offline
- * it's shown read-only with when it was last synced, and nothing can be linked, unlinked or created.
+ * it's shown read-only with when it was saved on this phone (a local copy, never synced back), and
+ * nothing can be linked, unlinked or created.
  *
  * Action items: "Create task" (whoever may also create tasks) opens the board's own new-task form; the
  * task is created as on the board (same rules) and then linked to the meeting.

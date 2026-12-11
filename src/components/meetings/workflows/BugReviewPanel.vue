@@ -7,8 +7,8 @@
  * rules and the applier's permissions. Nothing is closed or resolved from here. Filters use the bug
  * statuses and severities DevFlow has. Updates live ("meeting.workflow", links, and the bugs' own).
  *
- * Android app (Step 1A): kept on the phone; offline it's shown read-only with when it was last synced:
- * no bugs added, no decisions proposed, approved or applied.
+ * Android app (Step 1A): kept on the phone; offline it's shown read-only with when it was saved on this
+ * phone (a local copy, never synced back): no bugs added, no decisions proposed, approved or applied.
  */
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'

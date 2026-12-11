@@ -21,8 +21,8 @@
  * (the parent decides).
  *
  * Android app (Step 1A): the list is kept on the phone as metadata only (name, type, size, who attached
- * it and when; no link to any file). Offline it's shown read-only with when it was last synced: nothing
- * can be opened, downloaded, attached or removed.
+ * it and when; no link to any file). Offline it's shown read-only with when it was saved on this phone
+ * (a local copy, never synced back): nothing can be opened, downloaded, attached or removed.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'

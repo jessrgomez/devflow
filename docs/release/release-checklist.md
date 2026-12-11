@@ -71,6 +71,24 @@ On at least one **physical** phone, plus the emulator. Write down the model and 
   - [ ] `meetings.view` removed from the tester in one project (online): after the next online check, that
         project's meetings are gone offline.
   - [ ] Sign out, sign in as someone else, go offline: none of the previous person's meetings show.
+  - [ ] **Mandatory on the physical phone** (the emulator doesn't replace these four):
+    - [ ] Update over `main` with changes waiting: install the DEV build of `main` (same package and signing
+          key), sign in, go offline, and make a task change, a bug draft and a failed QA result. Install this
+          build over it (`adb install -r`; never uninstall in between, which deletes the offline data). Unlock:
+          the three changes are still waiting. Back online: each is sent exactly once (check the server), and
+          Meetings are then kept on the phone (the "Prepare online" check above works).
+    - [ ] 7-day expiry: offline, force-stop DevFlow, turn off automatic date and set the date 8 days ahead, then
+          open DevFlow. It shows the sign-in page with "Your offline session has expired. Reconnect and sign in
+          again."; no Meetings or other saved data show. Turn automatic date back on, go online and sign in:
+          everything loads again.
+    - [ ] Sign-in ended by the server while offline: with the phone offline, change the tester's password from
+          the web app. Back online, DevFlow shows the sign-in page ("Your offline session has expired…") and no
+          Meetings, and offline access doesn't open (airplane mode) until they sign in again. The same person
+          signs in again online: Meetings show; wait a few seconds, then airplane mode and unlock: the copies
+          saved on this phone show again.
+    - [ ] 320 px wide (Display size at its largest, or `adb shell wm density <screen width in px ÷ 2>`, then
+          `adb shell wm density reset`), portrait: as someone who schedules meetings, all four Meetings tabs
+          (Templates included) fit, none cut off or overlapping, and the page doesn't scroll sideways.
 - [ ] A phone without a screen lock (no offline access): airplane mode while signed in shows "Offline" in the top
       bar, not "Checking…" for ever; turning it off shows "Back online".
 - [ ] Back online: sync sends each change exactly once (check the server). A conflict on a task and on a bug.

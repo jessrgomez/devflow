@@ -12,9 +12,9 @@
  * exports and documents can't be opened yet (nativeApp.js says so).
  *
  * Android app (Step 1A): the dates, each date's minutes and each revision opened are kept on the phone
- * (documents as metadata only). Offline they're shown read-only with when they were last synced:
- * nothing can be written, published, revised, archived, exported, uploaded or removed, and action items
- * can't change status.
+ * (documents as metadata only). Offline they're shown read-only with when they were saved on this phone
+ * (a local copy, never synced back): nothing can be written, published, revised, archived, exported,
+ * uploaded or removed, and action items can't change status.
  */
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'

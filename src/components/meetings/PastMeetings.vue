@@ -8,8 +8,8 @@
  * demo mode (the parent decides).
  *
  * Android app (Step 1A): each page is kept on the phone; offline (or with the server out of reach) the
- * pages kept are shown, read-only, with when they were last synced. An earlier page never opened online
- * is said to be missing.
+ * pages kept are shown, read-only, with when they were saved on this phone (a local copy, never synced
+ * back). An earlier page never opened online is said to be missing.
  */
 import { computed, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
