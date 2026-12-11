@@ -30,6 +30,7 @@ when a release finds new ones.
 
 | Limitation | Notes |
 |---|---|
+| The offline Decision Log (Android app) is only the latest server response kept on the phone | Offline, search and filters run on that copy: at most the newest 500 decisions (the server's list limit), as of the last sync. Older decisions, and changes made since, aren't there. See the [developer guide](../developer-guide.md) (offline Meetings). |
 | Code shrinking (R8) is off | Approved for the first releases: R8 needs keep rules for the plugins and a full regression run. The APK is ~14 MB. |
 | No automated UI, end-to-end or device tests | The frontend unit tests and the backend unit and integration tests run in CI on every pull request. Screens are tested by hand. |
 | The release script and the Gradle build guards have no automated tests | Checked by hand in Step 13: a pipeline test (throwaway key) passed all checks for the APK and the AAB, a wrong certificate was caught, and each refusal was tried. Repeat a pipeline test after changing them. |

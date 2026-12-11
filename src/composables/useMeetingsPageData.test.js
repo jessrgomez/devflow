@@ -4,8 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const platform = vi.hoisted(() => ({ native: true }))
 vi.mock('@/platform/platform.js', () => ({ isNativeApp: () => platform.native, apiBaseUrl: () => '' }))
 
-const api = vi.hoisted(() => ({ fetchProjectMeetings: vi.fn(), fetchMeeting: vi.fn() }))
+const api = vi.hoisted(() => ({ fetchProjectMeetings: vi.fn(), fetchMeeting: vi.fn(), fetchPastMeetings: vi.fn() }))
 vi.mock('@/services/meetingService.js', () => api)
+const decisionApi = vi.hoisted(() => ({ fetchDecisions: vi.fn() }))
+vi.mock('@/services/decisionService.js', () => decisionApi)
+const templateApi = vi.hoisted(() => ({ fetchMeetingTemplates: vi.fn() }))
+vi.mock('@/services/meetingTemplateService.js', () => templateApi)
 
 const phone = vi.hoisted(() => ({
   keepMeetingSnapshot: vi.fn(),
@@ -14,7 +18,7 @@ const phone = vi.hoisted(() => ({
 }))
 vi.mock('@/platform/offlineMeetings.js', () => phone)
 
-let useMeetingsPageData, useAuthStore, useWorkspaceStore
+let useMeetingsPageData, syncNoteOf, offlineProblemOf, useAuthStore, useWorkspaceStore
 
 const alex = { id: 'u-1', name: 'Alex Rivera' }
 const KEPT_AT = '2026-12-10T08:00:00.000Z'
@@ -35,6 +39,29 @@ const serverList = [
   { ...review, occurrences: ['2026-12-17T13:00:00.000Z', '2026-12-24T13:00:00.000Z', '2027-01-07T13:00:00.000Z'] },
 ]
 
+// Past meetings, the Decision Log and the templates as the server answers them.
+const pastPage = { items: [{ meetingId: 'mtg-review', date: '2026-12-10', title: 'Sprint review prep' }], nextBefore: '2026-11-10T00:00:00.000Z' }
+const decision = (number, extra = {}) => ({
+  id: `dec-${number}`,
+  number,
+  title: `Decision ${number}`,
+  rationale: '',
+  status: 'active',
+  source: 'manual',
+  meetingId: null,
+  decidedOn: '2026-12-01',
+  canEdit: true,
+  ...extra,
+})
+const decisionLog = {
+  projectId: 'p-web',
+  items: [decision(2, { title: 'Use Postgres for reports', status: 'superseded' }), decision(1, { title: 'Ship weekly' })],
+  total: 2,
+  truncated: false,
+  canManage: true,
+}
+const templateList = { items: [{ id: 'mt-1', name: 'Standup', meetingType: 'standup' }] }
+
 function signIn({ offline = false } = {}) {
   const auth = useAuthStore()
   auth.user = alex
@@ -53,7 +80,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-11T09:00:00.000Z')) // a day after KEPT_AT
   vi.resetModules()
-  ;({ useMeetingsPageData } = await import('./useMeetingsPageData.js'))
+  ;({ useMeetingsPageData, syncNoteOf, offlineProblemOf } = await import('./useMeetingsPageData.js'))
   ;({ useAuthStore } = await import('@/stores/authStore.js'))
   ;({ useWorkspaceStore } = await import('@/stores/workspaceStore.js'))
   const { createPinia, setActivePinia } = await import('pinia')
@@ -61,7 +88,9 @@ beforeEach(async () => {
   platform.native = true
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('no network in tests'))))
-  for (const fn of [...Object.values(api), ...Object.values(phone)]) fn.mockReset()
+  for (const fn of [...Object.values(api), ...Object.values(decisionApi), ...Object.values(templateApi), ...Object.values(phone)]) {
+    fn.mockReset()
+  }
   api.fetchProjectMeetings.mockResolvedValue(serverList)
   api.fetchMeeting.mockResolvedValue({ ...review, occurrences: ['2026-12-17T13:00:00.000Z'] })
   phone.keepMeetingSnapshot.mockResolvedValue(KEPT_AT)
@@ -178,5 +207,142 @@ describe('the Meetings page in the app, offline', () => {
       code: 'offline_no_data',
     })
     expect(api.fetchMeeting).not.toHaveBeenCalled()
+  })
+})
+
+describe('Past meetings, the Decision Log and templates in a browser', () => {
+  it('asks the server as before, with the filters, and keeps nothing', async () => {
+    platform.native = false
+    signIn()
+    api.fetchPastMeetings.mockResolvedValue(pastPage)
+    decisionApi.fetchDecisions.mockResolvedValue(decisionLog)
+    templateApi.fetchMeetingTemplates.mockResolvedValue(templateList)
+    const page = useMeetingsPageData()
+    expect(await page.loadPast('p-web', { before: '2026-11-10T00:00:00.000Z' })).toEqual({ page: pastPage, cachedAt: null, fromCache: false, error: null })
+    expect(api.fetchPastMeetings).toHaveBeenCalledWith('p-web', { before: '2026-11-10T00:00:00.000Z' })
+    expect((await page.loadDecisions('p-web', { q: 'postgres', status: '' })).list).toBe(decisionLog)
+    expect(decisionApi.fetchDecisions).toHaveBeenCalledWith('p-web', { q: 'postgres', status: '' })
+    expect((await page.loadTemplates('p-web')).templates).toBe(templateList)
+    expect(Object.values(phone).every((fn) => fn.mock.calls.length === 0)).toBe(true)
+  })
+})
+
+describe('Past meetings in the app', () => {
+  it('online, keeps each page under its project and its `before` (the newest as “latest”)', async () => {
+    signIn()
+    api.fetchPastMeetings.mockResolvedValue(pastPage)
+    const page = useMeetingsPageData()
+    await page.loadPast('p-web')
+    await page.loadPast('p-web', { before: '2026-11-10T00:00:00.000Z' })
+    await vi.waitFor(() => expect(phone.keepMeetingSnapshot).toHaveBeenCalledTimes(2))
+    expect(phone.keepMeetingSnapshot.mock.calls.map((call) => call[1].scopeKey)).toEqual(['p-web|latest', 'p-web|2026-11-10T00:00:00.000Z'])
+    expect(phone.keepMeetingSnapshot.mock.calls[0][1]).toMatchObject({ resource: 'past', projectId: 'p-web', payload: pastPage })
+  })
+
+  it('offline, reads a page kept, and says an earlier page never kept is missing', async () => {
+    signIn({ offline: true })
+    phone.readMeetingSnapshot.mockImplementation(async (userId, { scopeKey }) =>
+      scopeKey === 'p-web|latest' ? { projectId: 'p-web', payload: pastPage, cachedAt: KEPT_AT } : null,
+    )
+    const page = useMeetingsPageData()
+    expect(await page.loadPast('p-web')).toEqual({ page: pastPage, cachedAt: KEPT_AT, fromCache: true, error: null })
+    await expect(page.loadPast('p-web', { before: pastPage.nextBefore })).rejects.toMatchObject({ code: 'offline_no_data' })
+    expect(api.fetchPastMeetings).not.toHaveBeenCalled()
+  })
+})
+
+describe('the Decision Log in the app', () => {
+  it('online, keeps the whole log, but never a filtered one in its place', async () => {
+    signIn()
+    decisionApi.fetchDecisions.mockResolvedValue(decisionLog)
+    const page = useMeetingsPageData()
+    expect((await page.loadDecisions('p-web', { q: '', status: '' })).list).toBe(decisionLog)
+    await vi.waitFor(() => expect(phone.keepMeetingSnapshot).toHaveBeenCalledTimes(1))
+    expect(phone.keepMeetingSnapshot.mock.calls[0][1]).toMatchObject({ resource: 'decisions', scopeKey: 'p-web', payload: decisionLog })
+
+    const onlyFirst = { ...decisionLog, items: [decisionLog.items[1]], total: 1 }
+    decisionApi.fetchDecisions.mockResolvedValue(onlyFirst)
+    const filtered = await page.loadDecisions('p-web', { q: 'ship' })
+    expect(filtered.list).toBe(onlyFirst) // the server filtered it, and may still allow changes
+    expect(decisionApi.fetchDecisions).toHaveBeenLastCalledWith('p-web', { q: 'ship' })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(phone.keepMeetingSnapshot).toHaveBeenCalledTimes(1)
+  })
+
+  it('offline, searches and filters the log kept on the phone, with nothing editable', async () => {
+    signIn({ offline: true })
+    phone.readMeetingSnapshot.mockResolvedValue({ projectId: 'p-web', payload: decisionLog, cachedAt: KEPT_AT })
+    const page = useMeetingsPageData()
+    const all = await page.loadDecisions('p-web', {})
+    expect(all).toMatchObject({ cachedAt: KEPT_AT, fromCache: true, error: null })
+    expect(all.list).toMatchObject({ total: 2, canManage: false })
+    expect(all.list.items.every((item) => item.canEdit === false)).toBe(true)
+    const found = await page.loadDecisions('p-web', { q: 'POSTGRES', status: 'superseded' })
+    expect(found.list.items.map((item) => item.number)).toEqual([2])
+    expect(decisionApi.fetchDecisions).not.toHaveBeenCalled()
+    // The server's rules: refused the same way offline.
+    await expect(page.loadDecisions('p-web', { from: '2026-12-09', to: '2026-12-01' })).rejects.toMatchObject({
+      code: 'validation_failed',
+      errors: { to: 'The end date can’t be before the start date.' },
+    })
+  })
+
+  it('with the server out of reach, filters the log kept instead, read-only', async () => {
+    signIn()
+    decisionApi.fetchDecisions.mockRejectedValue(Object.assign(new Error('Network'), { status: 0 }))
+    phone.readMeetingSnapshot.mockResolvedValue({ projectId: 'p-web', payload: decisionLog, cachedAt: KEPT_AT })
+    const result = await useMeetingsPageData().loadDecisions('p-web', { q: 'ship' })
+    expect(result).toMatchObject({ fromCache: true, cachedAt: KEPT_AT })
+    expect(result.list.items.map((item) => [item.number, item.canEdit])).toEqual([[1, false]])
+    expect(result.list.canManage).toBe(false)
+  })
+})
+
+describe('meeting templates in the app', () => {
+  it('online, keeps the list; offline, reads it with nothing asked of the server', async () => {
+    signIn()
+    templateApi.fetchMeetingTemplates.mockResolvedValue(templateList)
+    expect(await useMeetingsPageData().loadTemplates('p-web')).toEqual({ templates: templateList, cachedAt: null, fromCache: false, error: null })
+    await vi.waitFor(() => expect(phone.keepMeetingSnapshot).toHaveBeenCalled())
+    expect(phone.keepMeetingSnapshot.mock.calls[0][1]).toMatchObject({ resource: 'templates', scopeKey: 'p-web', payload: templateList })
+
+    useAuthStore().mode = 'offline'
+    templateApi.fetchMeetingTemplates.mockClear()
+    phone.readMeetingSnapshot.mockResolvedValue({ projectId: 'p-web', payload: templateList, cachedAt: KEPT_AT })
+    expect(await useMeetingsPageData().loadTemplates('p-web')).toEqual({ templates: templateList, cachedAt: KEPT_AT, fromCache: true, error: null })
+    expect(templateApi.fetchMeetingTemplates).not.toHaveBeenCalled()
+  })
+
+  it('offline with nothing kept, or kept too long ago, says so', async () => {
+    signIn({ offline: true })
+    const page = useMeetingsPageData()
+    await expect(page.loadTemplates('p-web')).rejects.toMatchObject({ code: 'offline_no_data' })
+    phone.readMeetingSnapshot.mockResolvedValue({ projectId: 'p-web', payload: templateList, cachedAt: '2026-12-01T08:00:00.000Z' })
+    await expect(page.loadTemplates('p-web')).rejects.toMatchObject({ code: 'offline_expired' })
+  })
+})
+
+describe('the note and the empty states of a section shown from the phone', () => {
+  it('says when the copy was last synced, and why it is shown', () => {
+    expect(syncNoteOf({ fromCache: false, cachedAt: null }, 'Offline.')).toBe('')
+    expect(syncNoteOf(null, 'Offline.')).toBe('')
+    expect(syncNoteOf({ fromCache: true, cachedAt: KEPT_AT, error: null }, 'Offline: the templates.')).toMatch(
+      /^Offline: the templates\. Last synced .+\.$/,
+    )
+    expect(syncNoteOf({ fromCache: true, cachedAt: KEPT_AT, error: new Error('x') }, 'Offline.')).toMatch(
+      /^DevFlow can’t reach the server right now, so this is what was saved on this phone\. Last synced /,
+    )
+  })
+
+  it('words nothing kept, a copy too old and no access; other failures are left to the error state', () => {
+    expect(offlineProblemOf({ code: 'offline_no_data', message: 'x' }, 'Open it online.')).toEqual({
+      icon: 'wifi-off',
+      title: 'No offline data yet',
+      description: 'Open it online.',
+    })
+    expect(offlineProblemOf({ code: 'offline_expired', message: 'Too old.' }, '')).toMatchObject({ title: 'Offline data is too old', description: 'Too old.' })
+    expect(offlineProblemOf({ code: 'offline_not_allowed', message: 'No.' }, '')).toMatchObject({ icon: 'lock', title: 'No access' })
+    expect(offlineProblemOf({ code: 'validation_failed', message: 'x' }, '')).toBeNull()
+    expect(offlineProblemOf(null, '')).toBeNull()
   })
 })

@@ -65,8 +65,8 @@ on every push to `main` and every pull request.
 DevFlow also runs as an Android app: the same Vue app, in an Android WebView, on the same Spring Boot API.
 **Offline:** someone who signed in on the phone can open the app without the server (offline access, below), and
 **My Tasks**, **Issues & Bugs** and the **QA Center** work offline: changes are saved on the phone and marked
-"Pending sync". Back online, **Sync** sends them to the server (sending changes made offline, below). Other pages
-say they need a connection.
+"Pending sync". Back online, **Sync** sends them to the server (sending changes made offline, below). **Meetings**
+can be read offline, never changed (offline Meetings, below; in progress). Other pages say they need a connection.
 
 - **Environments (Step 12):** besides this local build and the DevFlow Demo, `npm run android:dev` and
   `npm run android:uat` build the **DevFlow DEV** and **DevFlow UAT** apps (`com.jessrgomez.devflow.dev` / `.uat`,
@@ -118,7 +118,7 @@ say they need a connection.
     signing in** removes everyone else's local data and offline access. **The server ending the sign-in** removes offline
     access; local data stays encrypted and unreachable until the same person signs in online again.
   - **Offline, pages need a connection:** each says so instead of asking the server (route meta `offline: true` marks
-    the ones that keep data: My Tasks, Issues & Bugs, QA Center). Live updates pause until the server is back.
+    the ones that keep data: My Tasks, Issues & Bugs, QA Center, Meetings). Live updates pause until the server is back.
 - **Offline My Tasks** (`src/composables/useLocalTasks.js`, rules in `src/offline/taskChanges.js`, phone side in
   `src/platform/offlineTasks.js`):
   - **Kept:** each time My Tasks loads online, the tasks assigned to you (the server's whole list) replace the copy on
@@ -202,6 +202,18 @@ say they need a connection.
     takes no new result online until they're sent, and a bug with changes on the phone isn't sent back or verified
     from the QA Center (this closes the Step 6 limitation); the queue is read again first, and if it can't be read,
     nothing is recorded. Sync sends them (below).
+- **Offline Meetings, read-only (Step 1A, in progress)** (`src/composables/useMeetingCache.js` and
+  `useMeetingsPageData.js`, rules in `src/offline/meetingSnapshots.js`, phone side in `src/platform/offlineMeetings.js`,
+  table `meeting_snapshots`): each answer of the Meetings pages is kept on the phone as the server sent it, and shown
+  offline (or when the server can't be reached) with "Last synced". Nothing about meetings can be changed offline.
+  The full description comes with the step's documentation (Step 8); until then, note:
+  - A copy kept **7 days ago or more** (or with a time that can't be trusted) is never shown; a copy of a project
+    whose Meetings you no longer see isn't either.
+  - **The offline Decision Log is only the latest server response kept on the phone.** The phone keeps the unfiltered
+    log as the server last sent it, and searches and filters that copy offline. The server sends at most the newest
+    500 decisions (`DecisionService.LIST_MAX`; "Showing the newest … of …"), so older decisions aren't on the phone and
+    never match an offline search. Decisions recorded, changed or withdrawn since the last sync aren't either. A
+    filtered list asked for online isn't kept (it isn't the whole log).
 - **Sending changes made offline (Step 8)** (`src/stores/syncStore.js` decides when; the runner is
   `src/platform/offlineSync.js`; the rules are in `src/offline/syncPlan.js`; the UI is `SyncStatus.vue` and `SyncPanel.vue`
   in the top bar):

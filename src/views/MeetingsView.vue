@@ -14,15 +14,16 @@
  * its Minutes of Meeting (MeetingMinutes; ?minutes=<date> opens a date's minutes) and its History
  * (MeetingHistory: what happened to it).
  *
- * Tabs (online and outside demo mode): Meetings, Past meetings (?tab=past; PastMeetings, each opening
+ * Tabs (outside demo mode): Meetings, Past meetings (?tab=past; PastMeetings, each opening
  * the meeting with that day's minutes), the project's Decision Log (?tab=decisions; DecisionLog,
  * where ?decision=<number> highlights one) and, for whoever schedules meetings, its meeting templates
  * (?tab=templates; MeetingTemplates). A new meeting can start from a template, and a meeting can be
  * saved as one (MeetingFormDialog's template mode).
  *
- * Android app, offline (Step 1A, read-only): the upcoming meetings and a meeting's details as last kept
- * on the phone (useMeetingsPageData), with when they were kept; nothing can be scheduled, edited or
- * cancelled, and the sections that need the server stay hidden. Never opened online: an empty state
+ * Android app, offline (Step 1A, read-only): the upcoming meetings, a meeting's details, Past meetings,
+ * the Decision Log and the templates as last kept on the phone (useMeetingsPageData), each with when it
+ * was kept (OfflineNote); nothing can be scheduled, edited, cancelled, recorded or deleted, and the
+ * sections that need the server stay hidden. Never opened online: an empty state
  * says to open it once while online; kept 7 days ago or more: it says the copy is too old. A meeting
  * opened by link whose own details were never kept shows the list's summary of it, labelled as one.
  */
@@ -39,6 +40,7 @@ import MeetingMinutes from '@/components/meetings/minutes/MeetingMinutes.vue'
 import MeetingFormDialog from '@/components/meetings/MeetingFormDialog.vue'
 import MeetingHistory from '@/components/meetings/MeetingHistory.vue'
 import MeetingTemplates from '@/components/meetings/MeetingTemplates.vue'
+import OfflineNote from '@/components/meetings/OfflineNote.vue'
 import PastMeetings from '@/components/meetings/PastMeetings.vue'
 import MeetingWorkItems from '@/components/meetings/MeetingWorkItems.vue'
 import MeetingWorkflow from '@/components/meetings/workflows/MeetingWorkflow.vue'
@@ -48,13 +50,11 @@ import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { usePermissions } from '@/composables/usePermissions.js'
 import { MEETING_VIEWS, getMeetingTypeMeta } from '@/constants/meetingTypes.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
-import { MEETING_CACHE_ERRORS } from '@/composables/useMeetingCache.js'
-import { useMeetingsPageData } from '@/composables/useMeetingsPageData.js'
+import { offlineProblemOf, syncNoteOf, useMeetingsPageData } from '@/composables/useMeetingsPageData.js'
 import { cancelMeeting, createMeeting, updateMeeting } from '@/services/meetingService.js'
 import {
   createMeetingTemplate,
   deleteMeetingTemplate,
-  fetchMeetingTemplates,
   updateMeetingTemplate,
 } from '@/services/meetingTemplateService.js'
 import { useAuthStore } from '@/stores/authStore.js'
@@ -118,14 +118,15 @@ watch(
   { immediate: true },
 )
 
-// ---------- Tabs (?tab=): the meetings, past meetings or the project's Decision Log (need the server) ----------
-const showsDecisions = computed(() => !IS_DEMO && !auth.isOffline)
+// ---------- Tabs (?tab=): the meetings, past meetings, the project's Decision Log or its templates ----------
+// Offline (Android app) too, from the phone's copy, read-only.
+const showsTabs = computed(() => !IS_DEMO)
 const TABS = ['past', 'decisions', 'templates']
 /** Templates are for whoever schedules meetings (the API checks it too). */
-const showsTemplates = computed(() => showsDecisions.value && canManage.value)
+const showsTemplates = computed(() => showsTabs.value && canManage.value)
 const tab = computed(() => {
   const asked = route.query.tab
-  if (!showsDecisions.value || !TABS.includes(asked)) return 'meetings'
+  if (!showsTabs.value || !TABS.includes(asked)) return 'meetings'
   return asked === 'templates' && !showsTemplates.value ? 'meetings' : asked
 })
 const TAB_TITLES = { meetings: 'Meetings', past: 'Past meetings', decisions: 'Decisions', templates: 'Meeting templates' }
@@ -172,39 +173,27 @@ const data = useAsyncData(
   (projectId) => pageData.loadUpcoming(projectId, range()),
 )
 const meetings = computed(() => data.data.value?.meetings ?? [])
-// Back online (or offline again): the list is read again, from the server or the phone.
+// Back online (or offline again): the list and the templates are read again, from the server or the phone.
 watch(
   () => auth.isOffline,
-  () => data.refresh(),
+  () => {
+    data.refresh()
+    templatesData.refresh()
+  },
 )
 
 // ---------- The phone's copy (Android app): when it was kept, or why it couldn't be shown ----------
-const syncNote = computed(() => {
-  const loaded = data.data.value
-  if (!loaded?.fromCache) return ''
-  const when = loaded.cachedAt ? ` Last synced ${formatDateTime(loaded.cachedAt)}.` : ''
-  return loaded.error
-    ? `DevFlow can’t reach the server right now, so these are the meetings saved on this phone.${when}`
-    : `Offline: the meetings saved on this phone. Scheduling and changes need a connection.${when}`
-})
-const offlineProblem = computed(() => {
-  const code = data.status.value === 'error' ? data.error.value?.code : null
-  if (code === MEETING_CACHE_ERRORS.OFFLINE_NO_DATA) {
-    return {
-      icon: 'wifi-off',
-      title: 'No offline data yet',
-      description:
+const syncNote = computed(() =>
+  syncNoteOf(data.data.value, 'Offline: the meetings saved on this phone. Scheduling and changes need a connection.'),
+)
+const offlineProblem = computed(() =>
+  data.status.value === 'error'
+    ? offlineProblemOf(
+        data.error.value,
         'This project’s meetings haven’t been saved on this phone yet. Open Meetings once while online, and its upcoming meetings stay available offline.',
-    }
-  }
-  if (code === MEETING_CACHE_ERRORS.OFFLINE_EXPIRED) {
-    return { icon: 'wifi-off', title: 'Offline data is too old', description: data.error.value.message }
-  }
-  if (code === MEETING_CACHE_ERRORS.OFFLINE_NOT_ALLOWED) {
-    return { icon: 'lock', title: 'No access', description: data.error.value.message }
-  }
-  return null
-})
+      )
+    : null,
+)
 
 // ---------- Views (?view=): all, mine, or one kind ----------
 const showsViews = computed(() => !IS_DEMO)
@@ -342,9 +331,26 @@ function openEdit(meeting) {
 // ---------- Meeting templates (whoever schedules meetings; the server's) ----------
 const templatesData = useAsyncData(
   () => (showsTemplates.value ? project.value?.id : null),
-  (projectId) => fetchMeetingTemplates(projectId),
+  (projectId) => pageData.loadTemplates(projectId),
 )
-const templates = computed(() => templatesData.data.value?.items ?? [])
+const templates = computed(() => {
+  const items = templatesData.data.value?.templates?.items
+  return Array.isArray(items) ? items : []
+})
+const templatesNote = computed(() =>
+  syncNoteOf(
+    templatesData.data.value,
+    'Offline: the templates saved on this phone. Scheduling from a template and creating, editing or deleting one need a connection.',
+  ),
+)
+const templatesProblem = computed(() =>
+  templatesData.status.value === 'error'
+    ? offlineProblemOf(
+        templatesData.error.value,
+        'This project’s meeting templates haven’t been saved on this phone yet. Open Templates once while online, and they stay available offline.',
+      )
+    : null,
+)
 const templatesStatus = computed(() => {
   const status = templatesData.status.value
   if (status === 'error') return 'error'
@@ -353,10 +359,12 @@ const templatesStatus = computed(() => {
 const templateDialog = reactive({ open: false, template: null, initial: null })
 
 function openNewTemplate() {
+  if (!canChange.value) return
   Object.assign(templateDialog, { open: true, template: null, initial: null })
 }
 
 function openEditTemplate(template) {
+  if (!canChange.value) return
   Object.assign(templateDialog, { open: true, template, initial: null })
 }
 
@@ -366,6 +374,7 @@ function saveAsTemplate(meeting) {
 }
 
 function scheduleFromTemplate(template) {
+  if (!canChange.value) return
   dialog.meeting = null
   dialog.startTemplateId = template.id
   dialog.open = true
@@ -384,6 +393,7 @@ async function saveTemplate(payload) {
 }
 
 async function removeTemplate(template) {
+  if (!canChange.value) return
   const ok = await confirm.ask({
     title: `Delete the template “${template.name}”?`,
     message: 'Meetings scheduled from it stay as they are. This can’t be undone.',
@@ -506,7 +516,7 @@ async function cancel(meeting) {
         <CallActions :project="project" />
       </section>
 
-      <nav v-if="showsDecisions" class="meetings-tabs" aria-label="Meetings page">
+      <nav v-if="showsTabs" class="meetings-tabs" aria-label="Meetings page">
         <RouterLink
           :to="tabLink('meetings')"
           class="meetings-tabs__link"
@@ -557,18 +567,28 @@ async function cancel(meeting) {
 
       <PastMeetings v-else-if="tab === 'past'" :key="`past-${project.id}`" :project="project" />
 
-      <MeetingTemplates
-        v-else-if="tab === 'templates'"
-        :templates="templates"
-        :status="templatesStatus"
-        :error="templatesData.error.value"
-        :can-manage="canManage"
-        @create="openNewTemplate"
-        @schedule="scheduleFromTemplate"
-        @edit="openEditTemplate"
-        @delete="removeTemplate"
-        @retry="templatesData.reload()"
-      />
+      <template v-else-if="tab === 'templates'">
+        <OfflineNote v-if="templatesNote && templatesStatus === 'success'" :text="templatesNote" />
+        <StateMessage
+          v-if="templatesProblem"
+          :icon="templatesProblem.icon"
+          :title="templatesProblem.title"
+          :description="templatesProblem.description"
+          class="meetings-page__state"
+        />
+        <MeetingTemplates
+          v-else
+          :templates="templates"
+          :status="templatesStatus"
+          :error="templatesData.error.value"
+          :can-manage="canChange"
+          @create="openNewTemplate"
+          @schedule="scheduleFromTemplate"
+          @edit="openEditTemplate"
+          @delete="removeTemplate"
+          @retry="templatesData.reload()"
+        />
+      </template>
 
       <template v-else>
         <nav v-if="showsViews" class="meeting-views" aria-label="Meeting views">
@@ -591,10 +611,7 @@ async function cancel(meeting) {
           aria-label="The meeting you opened"
         >
           <div class="meeting-card__body">
-            <p v-if="highlightedNote" class="meetings-sync meetings-sync--card" role="status">
-              <AppIcon name="wifi-off" :size="16" />
-              <span>{{ highlightedNote }}</span>
-            </p>
+            <OfflineNote v-if="highlightedNote" class="meeting-card__offline" :text="highlightedNote" />
             <p class="meeting-card__title">
               {{ highlighted.title }}
               <BaseBadge v-if="meetingTypeOf(highlighted) !== 'general'" :tone="getMeetingTypeMeta(meetingTypeOf(highlighted)).tone">
@@ -650,10 +667,7 @@ async function cancel(meeting) {
           />
         </section>
 
-        <p v-if="syncNote && data.status.value === 'success'" class="meetings-sync" role="status">
-          <AppIcon name="wifi-off" :size="16" />
-          <span>{{ syncNote }}</span>
-        </p>
+        <OfflineNote v-if="syncNote && data.status.value === 'success'" :text="syncNote" />
 
         <StateMessage
           v-if="offlineProblem"
@@ -1022,25 +1036,8 @@ async function cancel(meeting) {
   flex-basis: 100%;
 }
 
-.meetings-sync {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--tone-amber-bg);
-  color: var(--tone-amber-fg);
-  font-size: var(--text-sm);
-}
-
-.meetings-sync--card {
+.meeting-card__offline {
   margin-bottom: var(--space-2);
-}
-
-.meetings-sync svg {
-  flex-shrink: 0;
-  margin-top: 2px;
 }
 
 .meetings-tabs {

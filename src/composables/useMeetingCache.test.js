@@ -161,6 +161,17 @@ describe('Meetings data in the app, online', () => {
     expect(phone.keepMeetingSnapshot.mock.calls.map((call) => call[1].resource)).toEqual(['decisions', 'decisions', 'decisions', 'templates'])
   })
 
+  it('keeps nothing of an answer asked not to be kept, and still falls back on the copy kept', async () => {
+    signIn()
+    const cache = useMeetingCache()
+    expect((await cache.read(request({ keep: false }))).data).toEqual(decisions)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(phone.keepMeetingSnapshot).not.toHaveBeenCalled()
+    phone.readMeetingSnapshot.mockResolvedValue({ projectId: 'p-web', payload: decisions, cachedAt: KEPT_AT })
+    const fallback = await cache.read(request({ keep: false, fetch: () => Promise.reject(apiError(0)) }))
+    expect(fallback).toMatchObject({ data: decisions, fromCache: true })
+  })
+
   it('keeps nothing when the answer doesn’t say its project, and still answers', async () => {
     signIn()
     const req = request({

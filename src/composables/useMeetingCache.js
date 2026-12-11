@@ -147,6 +147,8 @@ export function useMeetingCache() {
    * @param {string|function} request.projectId  the project it belongs to, or (answer) => its project
    *                                    (an answer about a meeting opened by its ID says its project)
    * @param {function} request.fetch    the API call (never called offline)
+   * @param {boolean} [request.keep]    false: the answer isn't kept (it isn't the one the scope keeps,
+   *                                    e.g. a filtered Decision Log); the copy kept is still the fallback
    */
   async function read(request) {
     checkRequest(request)
@@ -174,7 +176,7 @@ export function useMeetingCache() {
       if (!kept) throw error
       return { data: kept.payload, cachedAt: kept.cachedAt, fromCache: true, error }
     }
-    keepInBackground(userId, request, data, number)
+    if (request.keep !== false) keepInBackground(userId, request, data, number)
     return { data, cachedAt: null, fromCache: false, error: null }
   }
 

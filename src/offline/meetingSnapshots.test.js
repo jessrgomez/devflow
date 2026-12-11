@@ -125,7 +125,17 @@ describe('meeting snapshots: the Decision Log filtered on the phone', () => {
   const numbers = (filters) => filterDecisions(kept, filters).items.map((item) => item.number)
 
   it('answers with no filters as the server did, but never offers changes offline', () => {
-    expect(filterDecisions(kept)).toEqual({ projectId: 'p-web', items: kept.items, total: 4, truncated: false, canManage: false })
+    expect(filterDecisions(kept)).toEqual({
+      projectId: 'p-web',
+      items: kept.items.map((item) => ({ ...item, canEdit: false })),
+      total: 4,
+      truncated: false,
+      canManage: false,
+    })
+    // Each decision says it can't be edited; the copy kept is left as it was.
+    kept.items[0].canEdit = true
+    expect(filterDecisions(kept).items[0].canEdit).toBe(false)
+    expect(kept.items[0].canEdit).toBe(true)
   })
 
   it('searches what was decided and why, ignoring case and accents', () => {

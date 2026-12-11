@@ -5,15 +5,22 @@
  * meetings too. Each says whether it has minutes (drafts only for people who may write them), how many
  * decisions were logged from them and how many of their action items are still open, and opens the
  * meeting with that day's minutes. Updates live while only the newest days are shown. Not shown in
- * demo mode or offline (the parent decides).
+ * demo mode (the parent decides).
+ *
+ * Android app (Step 1A): each page is kept on the phone; offline (or with the server out of reach) the
+ * pages kept are shown, read-only, with when they were last synced. An earlier page never opened online
+ * is said to be missing.
  */
 import { computed, ref, watch } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
+import OfflineNote from './OfflineNote.vue'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
+import { MEETING_CACHE_ERRORS } from '@/composables/useMeetingCache.js'
+import { offlineProblemOf, syncNoteOf, useMeetingsPageData } from '@/composables/useMeetingsPageData.js'
 import { getMeetingTypeMeta } from '@/constants/meetingTypes.js'
-import { fetchPastMeetings } from '@/services/meetingService.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { formatShortDate } from '@/utils/dates.js'
 import { actionItemsLabel, appendPage, decisionsLabel, minutesLabel, pastKey } from '@/utils/meetingHistory.js'
 import { formatDuration, formatMeetingTime, groupByDay } from '@/utils/meetings.js'
@@ -22,7 +29,12 @@ const props = defineProps({
   project: { type: Object, required: true },
 })
 
+const auth = useAuthStore()
+const pageData = useMeetingsPageData()
+
 const items = ref([])
+/** How the newest page was loaded: { fromCache, cachedAt, error } (the phone's copy, in the app). */
+const saved = ref(null)
 const nextBefore = ref(null)
 const pages = ref(0)
 const status = ref('idle') // idle | loading | success | error
@@ -36,10 +48,11 @@ async function loadFirst({ quiet = false } = {}) {
   const request = ++latestRequest
   if (!quiet) status.value = 'loading'
   try {
-    const page = await fetchPastMeetings(props.project.id)
+    const loaded = await pageData.loadPast(props.project.id)
     if (request !== latestRequest) return
-    items.value = page.items
-    nextBefore.value = page.nextBefore
+    items.value = Array.isArray(loaded.page?.items) ? loaded.page.items : []
+    nextBefore.value = loaded.page?.nextBefore ?? null
+    saved.value = loaded
     pages.value = 1
     moreError.value = ''
     status.value = 'success'
@@ -58,19 +71,37 @@ async function loadMore() {
   isLoadingMore.value = true
   moreError.value = ''
   try {
-    const page = await fetchPastMeetings(props.project.id, { before: nextBefore.value })
+    const loaded = await pageData.loadPast(props.project.id, { before: nextBefore.value })
     if (request !== latestRequest) return
-    items.value = appendPage(items.value, page.items, pastKey)
-    nextBefore.value = page.nextBefore
+    items.value = appendPage(items.value, Array.isArray(loaded.page?.items) ? loaded.page.items : [], pastKey)
+    nextBefore.value = loaded.page?.nextBefore ?? null
     pages.value += 1
   } catch (err) {
-    moreError.value = err.message
+    moreError.value =
+      err?.code === MEETING_CACHE_ERRORS.OFFLINE_NO_DATA
+        ? 'Earlier meetings weren’t saved on this phone. Connect to the server to see them.'
+        : err.message
   } finally {
     isLoadingMore.value = false
   }
 }
 
 watch(() => props.project.id, () => loadFirst(), { immediate: true })
+// Back online (or offline again): read again, from the server or the phone.
+watch(
+  () => auth.isOffline,
+  () => loadFirst(),
+)
+
+const syncNote = computed(() => syncNoteOf(saved.value, 'Offline: the past meetings saved on this phone.'))
+const offlineProblem = computed(() =>
+  status.value === 'error'
+    ? offlineProblemOf(
+        error.value,
+        'This project’s past meetings haven’t been saved on this phone yet. Open Past meetings once while online, and they stay available offline.',
+      )
+    : null,
+)
 
 useLiveEvents((event) => {
   // Older pages stay as they are: reloading would lose them.
@@ -97,12 +128,19 @@ function linkTo(item) {
 
 <template>
   <section class="past-meetings" aria-label="Past meetings">
+    <OfflineNote v-if="syncNote && status === 'success'" :text="syncNote" />
     <div
       v-if="status === 'loading' || status === 'idle'" class="past-meetings__list" aria-busy="true"
       aria-label="Loading past meetings"
     >
       <span v-for="n in 4" :key="n" class="skeleton" style="height: 64px; border-radius: 8px" />
     </div>
+    <StateMessage
+      v-else-if="offlineProblem"
+      :icon="offlineProblem.icon"
+      :title="offlineProblem.title"
+      :description="offlineProblem.description"
+    />
     <StateMessage
       v-else-if="status === 'error'"
       variant="error"

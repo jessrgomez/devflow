@@ -5,7 +5,12 @@
  * Whoever may schedule meetings (meetings.manage) records decisions, edits them and changes their status;
  * nothing is ever deleted (superseded, reversed; withdrawn when a minutes revision removes one).
  * ?decision=<number> highlights one (the minutes link to their decisions). Updates live
- * ("meeting.decisions"). Plain text only (never HTML). Not shown in demo mode or offline (the parent decides).
+ * ("meeting.decisions"). Plain text only (never HTML). Not shown in demo mode (the parent decides).
+ *
+ * Android app (Step 1A): the whole log is kept on the phone; offline (or with the server out of reach)
+ * it's searched and filtered on the phone with the server's rules (filterDecisions), read-only: nothing
+ * can be recorded, edited or have its status changed. That copy is only the latest server response kept
+ * (at most the newest 500 decisions, as of the last sync).
  */
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -14,10 +19,13 @@ import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import TaskKeyLink from '@/components/tasks/TaskKeyLink.vue'
+import OfflineNote from '../OfflineNote.vue'
 import DecisionFormDialog from './DecisionFormDialog.vue'
 import DecisionStatusDialog from './DecisionStatusDialog.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
+import { offlineProblemOf, syncNoteOf, useMeetingsPageData } from '@/composables/useMeetingsPageData.js'
+import { useAuthStore } from '@/stores/authStore.js'
 import { changeDecisionStatus, createDecision, fetchDecisions, updateDecision } from '@/services/decisionService.js'
 import { useToastStore } from '@/stores/toastStore.js'
 import { formatDateTime } from '@/utils/dates.js'
@@ -44,6 +52,8 @@ const props = defineProps({
 const route = useRoute()
 const router = useRouter()
 const toast = useToastStore()
+const auth = useAuthStore()
+const pageData = useMeetingsPageData()
 
 // ---------- Filters (sent to the server) ----------
 const filters = reactive({ q: '', status: '', source: '', meetingId: '', from: '', to: '' })
@@ -65,11 +75,34 @@ function clearFilters() {
 
 const data = useAsyncData(
   () => (props.project?.id ? JSON.stringify({ projectId: props.project.id, ...filters }) : null),
-  () => fetchDecisions(props.project.id, { ...filters }),
+  () => pageData.loadDecisions(props.project.id, { ...filters }),
 )
-const list = computed(() => data.data.value)
-const decisions = computed(() => list.value?.items ?? [])
-const canManage = computed(() => Boolean(list.value?.canManage))
+const list = computed(() => data.data.value?.list ?? null)
+const decisions = computed(() => (Array.isArray(list.value?.items) ? list.value.items : []))
+/** Recording and changing decisions need the server: never offline (the phone's copy says false too). */
+const canManage = computed(() => Boolean(list.value?.canManage) && !auth.isOffline)
+const canEditDecision = (decision) => Boolean(decision?.canEdit) && !auth.isOffline
+
+// ---------- The phone's copy (Android app) ----------
+const syncNote = computed(() =>
+  syncNoteOf(
+    data.data.value,
+    'Offline: the Decision Log saved on this phone, searched and filtered here. Recording and changing decisions need a connection.',
+  ),
+)
+const offlineProblem = computed(() =>
+  data.status.value === 'error' && !list.value
+    ? offlineProblemOf(
+        data.error.value,
+        'This project’s Decision Log hasn’t been saved on this phone yet. Open Decisions once while online, and it stays available offline.',
+      )
+    : null,
+)
+// Back online (or offline again): read again, from the server or the phone.
+watch(
+  () => auth.isOffline,
+  () => data.refresh(),
+)
 const isFirstLoad = computed(() => !list.value && (data.status.value === 'loading' || data.status.value === 'idle'))
 
 /** The meetings seen in any list so far: filtering by one keeps the others in the menu. */
@@ -129,17 +162,20 @@ const form = reactive({ open: false, decision: null })
 const status = reactive({ open: false, decision: null })
 
 function openRecord() {
+  if (!canManage.value) return
   form.decision = null
   form.open = true
   loadAll()
 }
 
 function openEdit(decision) {
+  if (!canEditDecision(decision)) return
   form.decision = decision
   form.open = true
 }
 
 function openStatus(decision) {
+  if (!canEditDecision(decision)) return
   status.decision = decision
   status.open = true
   loadAll()
@@ -179,6 +215,10 @@ async function saveStatus(payload) {
 const countLabel = computed(() => {
   const total = list.value?.total ?? 0
   const noun = total === 1 ? 'decision' : 'decisions'
+  // The phone's copy of a log the server cut: only its newest decisions are there to count.
+  if (data.data.value?.fromCache && list.value?.truncated) {
+    return `${total} ${noun}${filtered.value ? ' match' : ''} (only the newest decisions are saved on this phone)`
+  }
   if (list.value?.truncated) return `Showing the newest ${decisions.value.length} of ${total} ${noun}`
   return `${total} ${noun}${filtered.value ? ' match' : ''}`
 })
@@ -202,6 +242,8 @@ const countLabel = computed(() => {
         Record decision
       </button>
     </div>
+
+    <OfflineNote v-if="syncNote" :text="syncNote" />
 
     <div class="decision-filters" role="search" aria-label="Filter decisions">
       <div class="decision-filters__search">
@@ -261,7 +303,14 @@ const countLabel = computed(() => {
     </div>
 
     <StateMessage
-      v-if="data.status.value === 'error' && !list"
+      v-if="offlineProblem"
+      :icon="offlineProblem.icon"
+      :title="offlineProblem.title"
+      :description="offlineProblem.description"
+    />
+
+    <StateMessage
+      v-else-if="data.status.value === 'error' && !list"
       variant="error"
       title="Couldn’t load the decisions"
       :description="data.error.value?.message"
@@ -366,7 +415,7 @@ const countLabel = computed(() => {
               · {{ statusMeta(decision.status).label }} by {{ nameOf(decision.statusChangedBy) }}
             </template>
           </span>
-          <span v-if="decision.canEdit" class="decision-card__actions">
+          <span v-if="canEditDecision(decision)" class="decision-card__actions">
             <button type="button" class="btn btn--ghost btn--sm" :aria-label="`Edit decision #${decision.number}`" @click="openEdit(decision)">
               <AppIcon name="pencil" :size="16" />
               Edit

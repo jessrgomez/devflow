@@ -194,7 +194,11 @@ function folded(text) {
  * first, as kept. A filter the server would refuse throws DecisionFilterError with the server's messages:
  * a search over DECISION_QUERY_MAX characters (after trimming), an unknown status or source, a date that
  * isn't a real YYYY-MM-DD day, or an end before the start. Offline nothing can be changed, so canManage
- * is false.
+ * and each decision's canEdit are false.
+ *
+ * Only what the latest kept answer holds is searched: the server sends at most its newest LIST_MAX (500)
+ * decisions (`truncated`), as of the last sync. Older decisions, and anything recorded or changed since,
+ * aren't on the phone and never match.
  */
 export function filterDecisions(kept, { q = '', status = '', source = '', meetingId = '', from = '', to = '' } = {}) {
   const items = Array.isArray(kept?.items) ? kept.items : []
@@ -230,7 +234,7 @@ export function filterDecisions(kept, { q = '', status = '', source = '', meetin
   )
   return {
     projectId: kept?.projectId ?? null,
-    items: matches,
+    items: matches.map((decision) => ({ ...decision, canEdit: false })),
     total: matches.length,
     // The kept log was cut at the server's limit: some older decisions may match but aren't on the phone.
     truncated: Boolean(kept?.truncated),
