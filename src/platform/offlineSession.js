@@ -5,7 +5,8 @@
  * - Signing in: a different person's offline access, and everyone else's local data, are removed
  *   (forgetOtherUsers), so nothing of the previous person shows.
  * - After each online check: offline access is renewed with what the server just said
- *   (offlineAccess.js), and local data of projects the person can no longer see is removed.
+ *   (offlineAccess.js), and local data of projects the person can no longer see is removed (Meetings
+ *   too: only of projects with meetings.view, and only when the permissions sent can be read).
  * - Signing out: offline access and all local data on the phone are removed.
  * - The server ended the sign-in (signed out elsewhere, password changed, deactivated...): offline
  *   access is removed; local data stays encrypted and unreachable until this person signs in
@@ -13,6 +14,7 @@
  */
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { BUG_LIST_SYNC } from '@/offline/bugChanges.js'
+import { meetingProjectIdsOf } from '@/offline/meetingSnapshots.js'
 import { QA_SYNC } from '@/offline/qaChanges.js'
 import { LocalDatabaseError } from '@/offline/database.js'
 import { localDatabase } from '@/offline/localDatabase.js'
@@ -130,6 +132,16 @@ export function afterOnlineCheck({ verifiedAt, session, users, projects, permiss
       await attempt('remove QA data you can no longer see', () =>
         repositoryFor(session.user.id).keepOnlyProjectsOf(name, seesQa.map((project) => project.id), QA_SYNC),
       )
+    }
+    // Meetings only of the projects whose Meetings the person still sees (Step 1A, Step 7). Only on an
+    // answer that can be trusted: anything else (null) removes nothing; an empty list removes them all.
+    const seesMeetings = meetingProjectIdsOf(projects, permissionsByProject)
+    if (seesMeetings) {
+      await attempt('remove meetings you can no longer see', () =>
+        repositoryFor(session.user.id).keepOnlyMeetingProjects(seesMeetings),
+      )
+    } else {
+      console.warn('Local data: kept the saved meetings as they are (the permissions couldn’t be read).')
     }
   })
 }

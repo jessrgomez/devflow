@@ -30,6 +30,7 @@ when a release finds new ones.
 
 | Limitation | Notes |
 |---|---|
+| Offline Meetings (Android app) holds only what was kept: not all meeting history | Kept ahead of time every 15 minutes at most, for projects with `meetings.view`: the upcoming list (62 days), the newest Past meetings page, the Decision Log, templates, and for the 10 soonest meetings their sections, with the minutes of the newest date only and the first page of history. Other dates' minutes, revisions and earlier pages are there only if opened online. Copies 7 days old or more are never shown. Attachments are metadata only (no file opens offline). See the [developer guide](../developer-guide.md) (offline Meetings). |
 | The offline Decision Log (Android app) is only the latest server response kept on the phone | Offline, search and filters run on that copy: at most the newest 500 decisions (the server's list limit), as of the last sync. Older decisions, and changes made since, aren't there. See the [developer guide](../developer-guide.md) (offline Meetings). |
 | Code shrinking (R8) is off | Approved for the first releases: R8 needs keep rules for the plugins and a full regression run. The APK is ~14 MB. |
 | No automated UI, end-to-end or device tests | The frontend unit tests and the backend unit and integration tests run in CI on every pull request. Screens are tested by hand. |

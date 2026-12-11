@@ -43,6 +43,7 @@
  * The kinds are the repository's registry (MEETING_SNAPSHOT_RESOURCES), which refuses any other name;
  * MEETING_RESOURCES only names them for the code that uses them.
  */
+import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
 import { DECISION_LIMITS } from '@/utils/decisions.js'
 import { occurrencesBetween } from '@/utils/meetingOccurrences.js'
 import { OFFLINE_ACCESS_MS } from '@/platform/offlineAccess.js'
@@ -73,6 +74,8 @@ for (const name of Object.values(MEETING_RESOURCES)) {
 export const MEETINGS_WINDOW_DAYS = 62
 /** How often, at most, a project's Meetings are brought up to date ahead of time (prefetch, Step 7). */
 export const PREFETCH_INTERVAL_MS = 15 * 60_000
+/** Per project, the upcoming meetings (soonest first) whose own sections are kept ahead of time. */
+export const PREFETCH_MEETINGS_PER_PROJECT = 10
 /** The first page of Past meetings (the API's newest 30 days), as a scope key. */
 export const LATEST_PAGE = 'latest'
 
@@ -353,3 +356,75 @@ export function meetingAsOf(meeting, now = new Date()) {
   return { ...meeting, occurrences: startsBetween(meeting, from, new Date(from.getTime() + MEETING_NEXT_DAYS * DAY_MS)) }
 }
 
+// ---------- Kept ahead of time, and kept only while allowed (Step 7) ----------
+
+/**
+ * The kinds kept ahead of time (platform/meetingPrefetch.js). Not minutes_revision: a revision is kept
+ * only when opened online. Each is one of the registry's (checked below).
+ */
+export const PREFETCH_RESOURCES = Object.freeze([
+  MEETING_RESOURCES.MEETINGS,
+  MEETING_RESOURCES.PAST,
+  MEETING_RESOURCES.DECISIONS,
+  MEETING_RESOURCES.TEMPLATES,
+  MEETING_RESOURCES.MEETING,
+  MEETING_RESOURCES.WORK_ITEMS,
+  MEETING_RESOURCES.ATTACHMENTS,
+  MEETING_RESOURCES.MINUTES_OVERVIEW,
+  MEETING_RESOURCES.MINUTES,
+  MEETING_RESOURCES.HISTORY,
+  MEETING_RESOURCES.STANDUP,
+  MEETING_RESOURCES.BUG_REVIEW,
+  MEETING_RESOURCES.SPRINT_REVIEW,
+])
+for (const name of PREFETCH_RESOURCES) {
+  if (!MEETING_SNAPSHOT_RESOURCES.includes(name)) throw new Error(`"${name}" isn't a registered meeting snapshot kind.`)
+}
+
+const isId = (value) => typeof value === 'string' && value.trim() !== ''
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/**
+ * The IDs of the projects whose Meetings the person sees (`permission`, meetings.view by default), from
+ * what the server just sent: the projects it lists and the permissions it gives in each. Null when that
+ * answer isn't one that can be trusted (not a list of projects with IDs, or permissions that aren't
+ * lists): then nothing is removed or kept on its say-so. An empty list is a real answer: no project.
+ */
+export function meetingProjectIdsOf(projects, permissionsByProject, permission = PROJECT_PERMISSIONS.VIEW_MEETINGS) {
+  if (!Array.isArray(projects) || !isPlainObject(permissionsByProject)) return null
+  if (!projects.every((project) => isPlainObject(project) && isId(project.id))) return null
+  const ids = []
+  for (const project of projects) {
+    const granted = permissionsByProject[project.id]
+    if (granted === undefined) continue // no permissions in it: nothing of its Meetings
+    if (!Array.isArray(granted)) return null
+    if (granted.includes(permission) && !ids.includes(project.id)) ids.push(project.id)
+  }
+  return ids
+}
+
+/**
+ * What to keep ahead of time for the state the server just confirmed (offlineSnapshots.offlineStateOf):
+ * { userId, projects: [{ id, manages }] } for the projects whose Meetings the person sees (`manages`:
+ * meetings.manage there, for its templates), or null when there's no such state or it can't be trusted.
+ */
+export function prefetchPlanOf(state) {
+  const userId = state?.session?.user?.id
+  if (!isId(userId)) return null
+  const ids = meetingProjectIdsOf(state.projects, state.permissionsByProject)
+  if (!ids) return null
+  return {
+    userId,
+    projects: ids.map((id) => ({ id, manages: state.permissionsByProject[id].includes(PROJECT_PERMISSIONS.MANAGE_MEETINGS) })),
+  }
+}
+
+/** The newest date (YYYY-MM-DD) the server listed with minutes in a minutes overview, or null. */
+export function newestMinutesDate(overview) {
+  if (!Array.isArray(overview?.dates)) return null
+  const dates = overview.dates
+    .filter((entry) => isPlainObject(entry) && entry.minutes && typeof entry.date === 'string' && DATE.test(entry.date))
+    .map((entry) => entry.date)
+    .sort()
+  return dates.length ? dates[dates.length - 1] : null
+}

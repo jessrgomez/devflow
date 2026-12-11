@@ -205,10 +205,34 @@ can be read offline, never changed (offline Meetings, below; in progress). Other
 - **Offline Meetings, read-only (Step 1A, in progress)** (`src/composables/useMeetingCache.js` and
   `useMeetingsPageData.js`, rules in `src/offline/meetingSnapshots.js`, phone side in `src/platform/offlineMeetings.js`,
   table `meeting_snapshots`): each answer of the Meetings pages is kept on the phone as the server sent it, and shown
-  offline (or when the server can't be reached) with "Last synced". Nothing about meetings can be changed offline.
-  The full description comes with the step's documentation (Step 8); until then, note:
+  offline (or when the server can't be reached) with "Last synced". Nothing about meetings can be changed offline:
+  every copy read from the phone has its change flags turned off (`readOnlyCopy`) and each section hides and
+  refuses its changes. The full description comes with the step's documentation (Step 8); until then, note:
   - A copy kept **7 days ago or more** (or with a time that can't be trusted) is never shown; a copy of a project
-    whose Meetings you no longer see isn't either.
+    whose Meetings you no longer see isn't either. Reading a copy never makes it newer; only a new answer from the
+    server replaces it (and then it shows again).
+  - **Kept ahead of time (Step 7)** (`src/platform/meetingPrefetch.js`, started in `main.js`): right after offline
+    access is renewed with what the server just confirmed (`offlineSnapshots.js`), and when the app comes back
+    online or to the foreground, **at most once every 15 minutes** per person and server (`PREFETCH_INTERVAL_MS`), one
+    run at a time, with no timer of its own. Only for projects whose permissions in that server answer include
+    `meetings.view`; templates only where it includes `meetings.manage`. Per project: the upcoming list (a
+    **62-day window**, of which the page shows 14 days), the newest page of Past meetings, the unfiltered Decision Log
+    and the templates; then, for the 10 soonest upcoming meetings, the meeting, its related work (metadata), its files
+    (**metadata only**: name, type, size, who attached them and when; never a link, so nothing can be opened or
+    downloaded offline), its minutes overview and the minutes of the newest date the server lists with minutes, the
+    **first page of its history**, and its Standup (latest day), Bug Review or Sprint Review. Everything goes through
+    the pages' own loaders and the same cache (same requests, size limit, request order, only for the person signed
+    in). A request that fails keeps nothing (the copy before stays) and the run goes on with the rest; the server out
+    of reach, offline, signing out or another person signing in stops the run. Offline, nothing is asked or removed.
+  - **Not everything is offline.** Minutes of other dates, minutes revisions, earlier pages of Past meetings and of a
+    meeting's history, and meetings beyond the 10 soonest are kept only once they're opened online (history: never
+    beyond its first page). A meeting known only from the list shows as "Summary only".
+  - **Removed when access goes (Step 7)** (`afterOnlineCheck` in `src/platform/offlineSession.js`): after each online
+    check, the saved meetings are kept only for the projects whose permissions in the server's answer include
+    `meetings.view` (`meetingProjectIdsOf`); a project no longer listed loses them too (`keepOnlyProjects`). Only a
+    successful, readable answer removes anything: an empty list of such projects removes them all, while a failed
+    check (no answer, 401, 403, 500: no workspace from the server, so no check runs) or permissions that can't be read
+    remove nothing. Another person's saved meetings are never touched (they're removed when someone else signs in).
   - **The offline Decision Log is only the latest server response kept on the phone.** The phone keeps the unfiltered
     log as the server last sent it, and searches and filters that copy offline. The server sends at most the newest
     500 decisions (`DecisionService.LIST_MAX`; "Showing the newest … of …"), so older decisions aren't on the phone and

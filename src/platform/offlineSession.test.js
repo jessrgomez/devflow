@@ -127,3 +127,67 @@ describe.skipIf(!sqlite)('local data and offline access around signing in and ou
     expect(phone.items.has('offlineAccess')).toBe(false)
   })
 })
+
+describe.skipIf(!sqlite)('saved meetings after an online check (Step 7)', () => {
+  async function putSnapshot(userId, projectId, resource = 'meetings') {
+    await phone.db.run(
+      'INSERT INTO meeting_snapshots (workspace, user_id, resource, scope_key, project_id, payload, cached_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [SERVER, userId, resource, projectId, projectId, '[]', new Date().toISOString()],
+    )
+  }
+  const kept = async () =>
+    (await phone.db.query('SELECT user_id, project_id FROM meeting_snapshots ORDER BY user_id, project_id')).map(
+      (row) => `${row.user_id}:${row.project_id}`,
+    )
+  /** The server's answer: these projects, with these permissions in each. */
+  const answer = (id, permissionsByProject) => ({
+    ...state(id, Object.keys(permissionsByProject)),
+    permissionsByProject,
+  })
+
+  it('keeps only the projects the server gives meetings.view', async () => {
+    for (const projectId of ['p-web', 'p-pay', 'p-ops']) await putSnapshot('u-1', projectId)
+    await mod.afterOnlineCheck(
+      answer('u-1', { 'p-web': ['meetings.view'], 'p-pay': ['meetings.view'], 'p-ops': ['projects.view'] }),
+    )
+    expect(await kept()).toEqual(['u-1:p-pay', 'u-1:p-web'])
+  })
+
+  it('removes the meetings of a project the answer no longer lists', async () => {
+    for (const projectId of ['p-web', 'p-pay']) await putSnapshot('u-1', projectId)
+    await mod.afterOnlineCheck(answer('u-1', { 'p-web': ['meetings.view'] }))
+    expect(await kept()).toEqual(['u-1:p-web'])
+  })
+
+  it('removes them all when the server confirms no project with Meetings', async () => {
+    for (const projectId of ['p-web', 'p-pay']) await putSnapshot('u-1', projectId)
+    await mod.afterOnlineCheck(answer('u-1', { 'p-web': ['projects.view'], 'p-pay': ['projects.view'] }))
+    expect(await kept()).toEqual([])
+  })
+
+  it('removes nothing on permissions it can’t read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const projectId of ['p-web', 'p-pay']) await putSnapshot('u-1', projectId)
+    for (const permissionsByProject of [null, undefined, ['meetings.view'], { 'p-web': 'meetings.view' }]) {
+      await mod.afterOnlineCheck({ ...state('u-1', ['p-web', 'p-pay']), permissionsByProject })
+    }
+    expect(await kept()).toEqual(['u-1:p-pay', 'u-1:p-web'])
+    expect(warn).toHaveBeenCalledWith('Local data: kept the saved meetings as they are (the permissions couldn’t be read).')
+    warn.mockRestore()
+  })
+
+  it('never touches another person’s saved meetings', async () => {
+    await putSnapshot('u-1', 'p-web')
+    await putSnapshot('u-4', 'p-web')
+    await putSnapshot('u-4', 'p-pay')
+    await mod.afterOnlineCheck(answer('u-1', { 'p-web': ['projects.view'] }))
+    expect(await kept()).toEqual(['u-4:p-pay', 'u-4:p-web'])
+  })
+
+  it('removes nothing after signing out (the check came too late)', async () => {
+    await putSnapshot('u-1', 'p-web')
+    await mod.afterSessionEnded()
+    await mod.afterOnlineCheck(answer('u-1', {}))
+    expect(await kept()).toEqual(['u-1:p-web'])
+  })
+})

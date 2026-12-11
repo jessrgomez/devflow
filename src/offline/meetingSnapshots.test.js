@@ -9,6 +9,10 @@ import {
   isMeetingRecord,
   isSnapshotCurrent,
   meetingAsOf,
+  meetingProjectIdsOf,
+  newestMinutesDate,
+  PREFETCH_RESOURCES,
+  prefetchPlanOf,
   readOnlyCopy,
   meetingsBetween,
   meetingsWithin,
@@ -324,5 +328,73 @@ describe('meeting snapshots: a copy from the phone offers no changes', () => {
     expect(readOnlyCopy([{ canApply: true }, null, 7])).toEqual([{ canApply: false }, null, 7])
     expect(readOnlyCopy(null)).toBeNull()
     expect(readOnlyCopy('text')).toBe('text')
+  })
+})
+
+describe('meeting snapshots: which projects are kept (Step 7)', () => {
+  const projects = [{ id: 'p-web' }, { id: 'p-pay' }, { id: 'p-ops' }]
+  const permissions = {
+    'p-web': ['projects.view', 'meetings.view', 'meetings.manage'],
+    'p-pay': ['projects.view', 'meetings.view'],
+    'p-ops': ['projects.view'],
+  }
+
+  it('lists the projects the server gives meetings.view, and none when it gives it nowhere', () => {
+    expect(meetingProjectIdsOf(projects, permissions)).toEqual(['p-web', 'p-pay'])
+    expect(meetingProjectIdsOf(projects, { 'p-ops': ['projects.view'] })).toEqual([])
+    expect(meetingProjectIdsOf([], {})).toEqual([]) // a real answer: no project at all
+    // A project the answer no longer lists is left out, whatever permissions it had.
+    expect(meetingProjectIdsOf([{ id: 'p-pay' }], permissions)).toEqual(['p-pay'])
+  })
+
+  it('never answers for what can’t be read: missing, null or malformed lists and permissions', () => {
+    for (const [list, perms] of [
+      [undefined, permissions],
+      [null, permissions],
+      [projects, undefined],
+      [projects, null],
+      [projects, ['meetings.view']],
+      ['p-web', permissions],
+      [[{ id: 'p-web' }, null], permissions],
+      [[{ id: '' }], permissions],
+      [[{ name: 'no id' }], permissions],
+      [projects, { ...permissions, 'p-pay': 'meetings.view' }],
+    ]) {
+      expect(meetingProjectIdsOf(list, perms)).toBeNull()
+    }
+  })
+
+  it('plans the projects to keep ahead of time, templates only where meetings.manage is given', () => {
+    const state = { session: { user: { id: 'u-1' } }, projects, permissionsByProject: permissions }
+    expect(prefetchPlanOf(state)).toEqual({
+      userId: 'u-1',
+      projects: [
+        { id: 'p-web', manages: true },
+        { id: 'p-pay', manages: false },
+      ],
+    })
+    expect(prefetchPlanOf(null)).toBeNull()
+    expect(prefetchPlanOf({ ...state, session: { user: null } })).toBeNull()
+    expect(prefetchPlanOf({ ...state, permissionsByProject: null })).toBeNull()
+  })
+
+  it('keeps ahead of time only registered kinds, never a revision', () => {
+    expect(PREFETCH_RESOURCES.every((name) => MEETING_SNAPSHOT_RESOURCES.includes(name))).toBe(true)
+    expect(PREFETCH_RESOURCES).not.toContain('minutes_revision')
+    expect(Object.isFrozen(PREFETCH_RESOURCES)).toBe(true)
+  })
+
+  it('picks the newest date the overview lists with minutes, never one without', () => {
+    const overview = {
+      dates: [
+        { date: '2026-12-10', minutes: null },
+        { date: '2026-11-26', minutes: { id: 'mm-1' } },
+        { date: '2026-12-03', minutes: { id: 'mm-2' } },
+        { date: 'not a date', minutes: { id: 'mm-3' } },
+      ],
+    }
+    expect(newestMinutesDate(overview)).toBe('2026-12-03')
+    expect(newestMinutesDate({ dates: [{ date: '2026-12-10', minutes: null }] })).toBeNull()
+    expect(newestMinutesDate(null)).toBeNull()
   })
 })
