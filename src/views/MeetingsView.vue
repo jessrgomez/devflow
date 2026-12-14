@@ -1050,8 +1050,14 @@ async function cancel(meeting) {
   scrollbar-width: none;
 }
 
+/*
+ * When the room runs out (a phone, or a narrow browser window whose scrollbar takes part of the width),
+ * a tab shrinks and a long label ("Past meetings") wraps onto two lines instead of pushing Templates out
+ * of sight. With room to spare, nothing shrinks or wraps.
+ */
 .meetings-tabs__link {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: var(--space-2);
   min-height: 44px;
@@ -1060,12 +1066,13 @@ async function cancel(meeting) {
   border-bottom: 2px solid transparent;
   color: var(--color-text-secondary);
   font-weight: var(--weight-medium);
+  line-height: 1.2;
+  text-align: center;
   text-decoration: none;
-  white-space: nowrap;
 }
 
-/* Four tabs fit a phone without their icons. */
-@media (max-width: 479px) {
+/* Four tabs fit a phone without their icons (up to 519 px: with them, a 480 px browser window was too narrow). */
+@media (max-width: 519px) {
   .meetings-tabs__link {
     gap: var(--space-1);
     padding: 0 var(--space-2);
