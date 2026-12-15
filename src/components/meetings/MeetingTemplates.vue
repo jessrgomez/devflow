@@ -4,7 +4,8 @@
  * meetings): each saved setup with its kind, what it's for, when it repeats, its length, who's invited
  * and its agenda, to schedule a meeting from, edit or delete. The parent owns the list (it also feeds
  * the schedule form's "Start from") and the dialogs; this lists them and asks for each action. Plain
- * text only. Not shown in demo mode or offline (the parent decides).
+ * text only. Not shown in demo mode (the parent decides). Offline (Android app) the parent passes the
+ * list kept on the phone and canManage false: read-only, no actions.
  */
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'

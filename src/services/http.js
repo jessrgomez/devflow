@@ -17,11 +17,12 @@
  */
 
 import { IS_DEMO } from '@/demo/demoMode.js'
+import { ERROR_MESSAGES, requestFailureMessage } from '@/utils/errorMessages.js'
 
 const CSRF_COOKIE = 'XSRF-TOKEN'
 const CSRF_HEADER = 'X-XSRF-TOKEN'
-export const UNREACHABLE_MESSAGE =
-  "The DevFlow server didn't answer. Make sure the backend is running, then try again."
+/** No answer from DevFlow's server (Step 9: worded for people, the same as ERROR_MESSAGES.backendUnavailable). */
+export const UNREACHABLE_MESSAGE = ERROR_MESSAGES.backendUnavailable
 
 /*
  * DEV-ONLY preview of loading and error states, against the real API. Add one to the URL:
@@ -171,9 +172,10 @@ export async function apiRequest(method, path, options = {}) {
       signal,
     })
   } catch (err) {
-    if (err?.name === 'TimeoutError') throw new ApiError(UNREACHABLE_MESSAGE, { status: 0, code: 'timeout' })
+    if (err?.name === 'TimeoutError') throw new ApiError(requestFailureMessage({ code: 'timeout' }), { status: 0, code: 'timeout' })
     if (err?.name === 'AbortError') throw err // cancelled on purpose, e.g. a newer search started
-    throw new ApiError(UNREACHABLE_MESSAGE, { status: 0 })
+    // No answer: no network on the device, or a network but no answer from the server.
+    throw new ApiError(requestFailureMessage(), { status: 0 })
   }
 
   // The access token ran out (or was replaced): renew it once and send the request again. A request
@@ -199,7 +201,8 @@ export async function apiRequest(method, path, options = {}) {
   }
 
   // A dev proxy with no API behind it answers 5xx without a problem body.
-  const message = data?.detail || (response.status >= 500 ? UNREACHABLE_MESSAGE : `Request failed (${response.status}).`)
+  // The server's own explanation; else one for the status (a dev proxy with no API behind it answers 5xx bare).
+  const message = data?.detail || requestFailureMessage({ status: response.status })
   const error = new ApiError(message, {
     status: response.status,
     errors: data?.errors ?? {},

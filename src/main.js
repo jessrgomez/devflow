@@ -44,10 +44,13 @@ onForbidden(() => useWorkspaceStore().refreshAccess())
 useLiveStore().onSessionEnded(() => showSignInAfterSessionEnded())
 useAuthStore().onSessionEnded(showSignInAfterSessionEnded)
 
-// Android app: offline access follows what the server last confirmed (platform/offlineSnapshots.js).
+// Android app: offline access follows what the server last confirmed (platform/offlineSnapshots.js),
+// and the Meetings of the projects it allows are kept ahead of time (platform/meetingPrefetch.js).
 if (isNativeApp()) {
   const { keepOfflineAccessUpToDate } = await import('./platform/offlineSnapshots.js')
-  keepOfflineAccessUpToDate(useAuthStore(), useWorkspaceStore())
+  const { keepMeetingsPrefetched } = await import('./platform/meetingPrefetch.js')
+  const prefetch = keepMeetingsPrefetched(useAuthStore(), useWorkspaceStore())
+  keepOfflineAccessUpToDate(useAuthStore(), useWorkspaceStore(), { afterRemember: prefetch.maybeRun })
 }
 
 app.mount('#app')

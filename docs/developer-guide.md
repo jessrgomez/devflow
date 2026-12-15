@@ -65,8 +65,8 @@ on every push to `main` and every pull request.
 DevFlow also runs as an Android app: the same Vue app, in an Android WebView, on the same Spring Boot API.
 **Offline:** someone who signed in on the phone can open the app without the server (offline access, below), and
 **My Tasks**, **Issues & Bugs** and the **QA Center** work offline: changes are saved on the phone and marked
-"Pending sync". Back online, **Sync** sends them to the server (sending changes made offline, below). Other pages
-say they need a connection.
+"Pending sync". Back online, **Sync** sends them to the server (sending changes made offline, below). **Meetings**
+can be read offline, never changed (offline Meetings, below). Other pages say they need a connection.
 
 - **Environments (Step 12):** besides this local build and the DevFlow Demo, `npm run android:dev` and
   `npm run android:uat` build the **DevFlow DEV** and **DevFlow UAT** apps (`com.jessrgomez.devflow.dev` / `.uat`,
@@ -118,7 +118,7 @@ say they need a connection.
     signing in** removes everyone else's local data and offline access. **The server ending the sign-in** removes offline
     access; local data stays encrypted and unreachable until the same person signs in online again.
   - **Offline, pages need a connection:** each says so instead of asking the server (route meta `offline: true` marks
-    the ones that keep data: My Tasks, Issues & Bugs, QA Center). Live updates pause until the server is back.
+    the ones that keep data: My Tasks, Issues & Bugs, QA Center, Meetings). Live updates pause until the server is back.
 - **Offline My Tasks** (`src/composables/useLocalTasks.js`, rules in `src/offline/taskChanges.js`, phone side in
   `src/platform/offlineTasks.js`):
   - **Kept:** each time My Tasks loads online, the tasks assigned to you (the server's whole list) replace the copy on
@@ -202,6 +202,128 @@ say they need a connection.
     takes no new result online until they're sent, and a bug with changes on the phone isn't sent back or verified
     from the QA Center (this closes the Step 6 limitation); the queue is read again first, and if it can't be read,
     nothing is recorded. Sync sends them (below).
+- **Offline Meetings, read-only (Step 1A)**: the Meetings pages can be read offline in the Android app; nothing about
+  meetings can be changed offline. Built in eight steps on `feature/meetings-offline`; **device validation is still
+  required** before a release (release checklist, section 4, "Offline Meetings").
+  - **Where:**
+    - `src/offline/meetingSnapshots.js`: the rules, as pure functions (kinds and scope keys, `forKeeping`,
+      `filterDecisions`, `readOnlyCopy`, `isSnapshotCurrent`, occurrences, which projects to keep).
+    - `src/offline/localRepository.js`: the `meeting_snapshots` table (phone migration v3) and its methods.
+    - `src/platform/offlineMeetings.js`: keeping and reading snapshots on the phone (through `withLocalData`).
+    - `src/composables/useMeetingCache.js`: when the server is asked and when the phone's copy is read.
+    - `src/composables/useMeetingsPageData.js`: the pages' loaders, `useSavedAsyncData`, the banner and empty-state
+      wording.
+    - `src/components/meetings/OfflineNote.vue`: the "Saved on this phone" note.
+    - `src/platform/meetingPrefetch.js`: kept ahead of time. `afterOnlineCheck` in `src/platform/offlineSession.js`:
+      removed when access goes.
+  - **What is kept:** one **snapshot** per API answer, as the server sent it for the person signed in, under a kind
+    and a scope key. Rows are scoped by workspace (the server's address) and user, like the rest of the local data,
+    in the same SQLCipher-encrypted database. There are 14 kinds, a fixed registry
+    (`MEETING_SNAPSHOT_RESOURCES`); any other name is refused:
+
+    | Kind | Scope key | Answer of |
+    |---|---|---|
+    | `meetings` | project | `GET /projects/{id}/meetings` (a 62-day window) |
+    | `meeting` | meeting | `GET /meetings/{id}` |
+    | `past` | project, page | `GET /projects/{id}/meetings/past` (one page each; the newest is `latest`) |
+    | `decisions` | project | `GET /projects/{id}/decisions`, unfiltered |
+    | `templates` | project | `GET /projects/{id}/meeting-templates` |
+    | `work_items`, `attachments`, `minutes_overview`, `history`, `bug_review`, `sprint_review` | meeting | that meeting's GET (history: its first page only) |
+    | `minutes` | meeting, date | `GET /meetings/{id}/minutes/{date}` |
+    | `minutes_revision` | minutes, revision | `GET /meeting-minutes/{id}/revisions/{n}` |
+    | `standup` | meeting, day | `GET /meetings/{id}/standup` (`today` for its latest day) |
+
+    A snapshot replaces the one kept before for the same kind and scope. Limits: 2,000,000 bytes (UTF-8) per
+    snapshot (a larger answer is refused, and the copy before stays) and 300 snapshots per project (the oldest go).
+    `meetingSnapshots.js` lists the Meetings GETs that are deliberately not kept.
+  - **Attachments are metadata only:** name, type, size, who attached them and when (`forKeeping` drops `url`,
+    `downloadUrl` and `preview`, and sets `canDelete` and `canUpload` to false). Nothing on the phone can open,
+    preview or download a file offline.
+  - **When the server is asked** (`useMeetingCache.read`):
+    - **In a browser:** the server only, exactly as before. Nothing is kept or read on the device, and the phone's
+      side (`offlineMeetings.js`) is never loaded (`isNativeApp()` is false, also in the DevFlow Demo).
+    - **App, online:** the server's answer is shown, then kept in the background. A request that fails keeps
+      nothing, so the copy kept before stays. Requests are numbered as they start, so a slow, older answer never
+      replaces a newer one kept.
+    - **App, online, but the server can't be reached** (no answer or a timeout): the copy kept is shown with
+      "DevFlow can't reach the server right now…". A refusal (401, 403, 404, 409, 5xx) is shown as an error, never
+      hidden behind an old copy.
+    - **App, offline:** the copy kept, and no request at all.
+  - **What's shown offline:** each section shows its copy with a note, "Offline, read-only… Saved on this phone:
+    <date> (<how long ago>)." (`OfflineNote`; never "synced": these copies are never sent anywhere), or an empty
+    state: "No offline data yet" (never kept: open it once online), "Offline data is too old", or "Access removed"
+    (the project's Meetings are no longer yours to see).
+    - **The upcoming list:** the page shows 14 days, worked out again for today from the 62-day copy
+      (`occurrencesBetween`, the server's algorithm), so it stays right as the days pass; cancelled meetings are left
+      out.
+    - **A meeting opened by link:** its own copy. If only the list has it, it's labelled **"Summary only"**, never
+      shown as the meeting's own details.
+    - **The Decision Log:** searched and filtered on the phone with the server's rules (`filterDecisions`: the same
+      validation and messages, a 200-character search, accent- and case-insensitive).
+    - **The other tabs and sections:** Past meetings, templates, minutes, related work, files, history, and the
+      Standup, Bug Review and Sprint Review panels show their copies.
+  - **Read-only, twice:**
+    - Every copy read from the phone goes through `readOnlyCopy`: each boolean `can…` flag in it (`canManage`,
+      `canEdit`, `canSubmit`, a minutes' `permissions`, an item's `canUpdate`…) becomes false; read flags
+      (`canSee…`, `canView…`) stay.
+    - Each page and section also hides its changes offline and refuses them in its functions. That covers
+      scheduling, editing, cancelling, templates, decisions, minutes (writing, publishing, revising, archiving,
+      exporting, uploading, action items), linking work, files, standup updates and blockers, and bug and sprint
+      review actions.
+    - Every change still goes to the server, which checks it.
+  - **7 days, never more:** a copy kept 7 days ago or more (`isSnapshotCurrent`, the length of offline access) is
+    never shown, offline or with the server out of reach. A copy whose time is missing, unreadable or ahead of the
+    phone's clock by more than 5 minutes counts as too old. Reading a copy never makes it newer; only a new answer
+    from the server replaces it.
+  - **Access:** a copy is shown only if the permissions last confirmed online still give `meetings.view` in its
+    project ("Access removed" otherwise). Templates are shown only to people with `meetings.manage`.
+  - **Kept ahead of time** (`meetingPrefetch.js`, started in `main.js`, Android app only):
+    - **When:** right after offline access is renewed with what the server just confirmed (`offlineSnapshots.js`:
+      the session, the projects and the permissions in each, for the person signed in, online), and when the app
+      comes back online or to the foreground.
+    - **How often:** at most **once every 15 minutes** per person and server (`PREFETCH_INTERVAL_MS`), one run at a
+      time. It has no timer of its own.
+    - **Which projects:** only those whose permissions in that server answer include `meetings.view`; templates only
+      where they include `meetings.manage`. Never the offline snapshot, and nothing when the answer can't be read.
+    - **What, per project:** the upcoming list, the newest page of Past meetings, the unfiltered Decision Log and the
+      templates.
+    - **What, per meeting:** for the **10 soonest upcoming meetings**, the meeting, its related work, its files
+      (metadata), its minutes overview and the minutes of the newest date the server lists with minutes, the first
+      page of its history, and its Standup (latest day), Bug Review or Sprint Review.
+    - **Same rules as the pages:** everything goes through the pages' own loaders and cache, so the same requests,
+      `forKeeping`, the size limit, the request order, and only for the person signed in.
+    - **Failures:** a refused request keeps nothing (the copy before stays); the run notes its status only, never
+      the answer, and goes on.
+    - **When it stops:** the server out of reach, offline, signing out or another person signing in stops the run.
+      Offline, nothing is asked and nothing is removed.
+  - **Removed when access goes** (`afterOnlineCheck`):
+    - After each online check, saved meetings are kept only for projects whose permissions in the server's answer
+      include `meetings.view` (`meetingProjectIdsOf`, then `keepOnlyMeetingProjects`). A project the answer no
+      longer lists loses them too (`keepOnlyProjects`).
+    - **Only a successful, readable answer removes anything.** An empty list of such projects removes them all.
+    - A failed check removes nothing: no answer, 401, 403 or 500 means the server sent no workspace, so no check runs.
+      Permissions that can't be read (missing, not lists) remove nothing either.
+    - Another person's saved meetings are never touched by this; they're removed when someone else signs in, and
+      everything is removed on signing out.
+  - **Limitations:**
+    - **Not all meeting history is offline.** Minutes of other dates, minutes revisions, earlier pages of Past
+      meetings, and meetings beyond the 10 soonest are on the phone only once they've been opened online.
+      History never goes beyond its first page offline.
+    - **The offline Decision Log is only the latest server response kept on the phone.** The server sends at most
+      the newest 500 decisions (`DecisionService.LIST_MAX`; "Showing the newest … of …"), so older decisions aren't
+      on the phone and never match an offline search. Decisions recorded, changed or withdrawn since the last sync
+      aren't either. A filtered list asked for online isn't kept, because it isn't the whole log.
+    - **Copies don't sync.** They're refreshed by opening pages online and by the prefetch; there's no offline queue
+      for Meetings.
+  - **Tests** (`npx vitest run`, from PowerShell on Windows):
+    - **Rules:** `src/offline/meetingSnapshots.test.js`, `localRepository.test.js` and `database.test.js` (the
+      v2 → v3 upgrade).
+    - **Cache and loaders:** `src/composables/useMeetingCache.test.js` and `useMeetingsPageData.test.js`.
+    - **Phone side:** `src/platform/offlineMeetings.test.js` and `offlineSession.test.js` (cleanup on a real SQLite
+      database).
+    - **Prefetch:** `meetingPrefetch.test.js` and `meetingPrefetch.integration.test.js` (end to end, on Node's
+      SQLite).
+    - Automated tests don't replace the device checks in the release checklist.
 - **Sending changes made offline (Step 8)** (`src/stores/syncStore.js` decides when; the runner is
   `src/platform/offlineSync.js`; the rules are in `src/offline/syncPlan.js`; the UI is `SyncStatus.vue` and `SyncPanel.vue`
   in the top bar):
@@ -256,16 +378,32 @@ say they need a connection.
     offline; 401, 403 and 409 never do. The phone losing its network while online asks the server right away (at
     most every 10 s); the server answering means online, whatever the phone says. Tapping it offline reconnects.
     Offline, one short line under the top bar says previously authorized offline access is in use, with Reconnect.
+    - **Back online** (`useConnectionNotice.js`, Step 9 review 2026-12-11): for 4 seconds after reconnecting from
+      Offline or Server unavailable, the indicator says "Back online" (announced to screen readers). Never on
+      start-up, after signing in again, or in a browser; no listener or request of its own.
+    - **No offline access** (e.g. a phone without a screen lock, so no offline mode): when the session check gets
+      no answer, the indicator says Offline or Server unavailable rather than "Checking…" for ever, and asks the
+      server again when the network comes back (at most every 10 s). Tapping it asks again. Without offline mode
+      nothing is saved on the phone, so it says "Connect to the internet to keep working".
   - **Each record** (`SyncBadge.vue`, from the queue by the record's id): Saved locally (offline), Pending sync,
     Syncing, Sync failed, Conflict, Authorization blocked. Nothing once it's sent (the top bar says Synced). A badge
     that needs the person opens the Sync panel at that change (a conflict ready to review).
   - **Sync panel:** how many changes are in each state, the last run (complete, partly complete, server not
     reached), and when changes last reached the server (kept on the phone, `sync_state` "changes_sent"). Long
     queues show 50 changes, then "Show all".
+  - **Meetings** (read-only, `OfflineNote.vue`, the same look as `OfflineDataNote`): "Offline, read-only… Saved
+    on this phone: <date> (<how long ago>)."; never "synced" or "pending", since nothing is sent. See offline
+    Meetings above for its empty states.
   - **Pages** (`OfflineDataNote.vue` in My Tasks, Issues & Bugs, QA Center): "Showing locally saved data from
     <date> (<how long ago>)", "Loading saved records…", "Some changes are saved on this device and have not yet
     been synchronized."; with nothing saved, "No offline data is available for this module yet. Connect to the
     server to load your records."
+  - **A request with no message of its own** (`requestFailureMessage`, used by `http.js`, web too): no answer
+    and no network on the device, "No internet connection. Check your connection and try again."; no answer with a
+    network, "DevFlow can't reach the server right now. Try again in a moment."; too slow, "DevFlow's server took
+    too long to answer. Try again."; 401, 403, 404 ("This item wasn't found. It may have been deleted or moved.")
+    and 5xx in plain words. Never a status code, a URL or "the backend"; the server's own message wins when it
+    sends one (its 500 is already generic).
   - **Errors** (`src/utils/errorMessages.js`): network, server unavailable, session ended, access denied,
     validation, conflict, phone storage. The phone database's technical text never shows ("Saved data could not be
     loaded. Try reopening the application."); developers get the error's code and message in the console (logcat).

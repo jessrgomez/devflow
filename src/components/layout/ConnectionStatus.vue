@@ -1,12 +1,15 @@
 <script setup>
 /*
  * Android app: how DevFlow is connected (Step 9), in the top bar: Offline, Server unavailable,
- * Checking connection, Sign in required. Hidden in a browser and while online (the live-updates
- * pill next to it says "Live" then). Tapping it while offline asks the server again (Reconnect).
- * Icon and text, never color alone; nothing about the server beyond "can't reach it".
+ * Checking connection, Sign in required, and "Back online" for a few seconds after reconnecting
+ * (useConnectionNotice). Hidden in a browser and otherwise while online (the live-updates pill next
+ * to it says "Live" then). Tapping it while offline asks the server again (Reconnect). Icon and
+ * text, never color alone; nothing about the server beyond "can't reach it". A status region that's
+ * always there announces "Back online" to screen readers.
  */
 import { computed } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
+import { useConnectionNotice } from '@/composables/useConnectionNotice.js'
 import { isNativeApp } from '@/platform/platform.js'
 import { CONNECTION, useAuthStore } from '@/stores/authStore.js'
 
@@ -35,21 +38,38 @@ const STATES = {
   },
 }
 
-const state = computed(() => (enabled ? (STATES[auth.connection] ?? null) : null))
+const RESTORED = { label: 'Back online', icon: 'check-circle', hint: 'DevFlow is connected to the server again.', reconnect: false }
+const { restored } = useConnectionNotice(auth, { enabled })
 
+const state = computed(() => {
+  if (!enabled) return null
+  return STATES[auth.connection] ?? (restored.value ? RESTORED : null)
+})
+const announcement = computed(() => (restored.value ? `${RESTORED.label}. ${RESTORED.hint}` : ''))
+
+/** Offline mode has its own recheck; online mode (no offline access) asks for the session again. */
 function reconnect() {
-  if (state.value?.reconnect && !auth.revalidating) auth.revalidate()
+  if (!state.value?.reconnect || auth.revalidating) return
+  if (auth.isOffline) auth.revalidate()
+  else auth.ensureSessionChecked({ maxAgeMs: 0 })
 }
+/** Not in offline mode (no offline access on this phone): nothing is saved here, so don't say it is. */
+const hint = computed(() =>
+  state.value && auth.connection === CONNECTION.OFFLINE && !auth.isOffline
+    ? 'You are offline. Connect to the internet to keep working.'
+    : (state.value?.hint ?? ''),
+)
 </script>
 
 <template>
+  <span v-if="enabled" class="visually-hidden" role="status" aria-live="polite">{{ announcement }}</span>
   <button
     v-if="state"
     type="button"
     class="connection-status"
-    :class="`connection-status--${auth.connection}`"
-    :title="state.hint"
-    :aria-label="`${state.label}. ${state.hint}${state.reconnect ? ' Tap to reconnect.' : ''}`"
+    :class="state === RESTORED ? 'connection-status--restored' : `connection-status--${auth.connection}`"
+    :title="hint"
+    :aria-label="`${state.label}. ${hint}${state.reconnect ? ' Tap to reconnect.' : ''}`"
     :aria-disabled="!state.reconnect"
     @click="reconnect"
   >
@@ -95,6 +115,11 @@ function reconnect() {
   color: var(--tone-blue-fg);
 }
 
+.connection-status--restored {
+  background: var(--tone-teal-bg);
+  color: var(--tone-teal-fg);
+}
+
 .connection-status__spin {
   animation: connection-status-spin 1s linear infinite;
 }
@@ -111,10 +136,14 @@ function reconnect() {
   }
 }
 
-/* Phones: the icon only (the label is in aria-label). */
+/* Phones: the icon only (the label is in aria-label); "Back online" is short and brief, so it's said. */
 @media (max-width: 599px) {
   .connection-status__label {
     display: none;
+  }
+
+  .connection-status--restored .connection-status__label {
+    display: inline;
   }
 }
 </style>

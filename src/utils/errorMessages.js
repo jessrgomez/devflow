@@ -20,6 +20,10 @@ export const ERROR_CATEGORIES = {
 export const ERROR_MESSAGES = {
   network: 'No usable network connection. Your supported changes are saved on this device.',
   backendUnavailable: 'DevFlow can’t reach the server right now. Try again in a moment.',
+  /** No answer, and the device has no network (any page, offline-capable or not). */
+  noInternet: 'No internet connection. Check your connection and try again.',
+  timeout: 'DevFlow’s server took too long to answer. Try again.',
+  notFound: 'This item wasn’t found. It may have been deleted or moved.',
   authExpired: 'Your session ended. Sign in again to continue.',
   accessDenied: 'You don’t have permission to do this.',
   conflict: 'This record was modified on the server. Review the differences before continuing.',
@@ -49,6 +53,7 @@ export function describeError(error, { online = networkUp() } = {}) {
   }
   if (error?.name === 'ApiError') {
     const { status, code } = error
+    if (status === 0 && code === 'timeout') return { category: BACKEND_UNAVAILABLE, message: ERROR_MESSAGES.timeout }
     if (status === 0) {
       return online
         ? { category: BACKEND_UNAVAILABLE, message: ERROR_MESSAGES.backendUnavailable }
@@ -91,6 +96,23 @@ export const SIGN_IN_MESSAGES = {
  */
 export function unreachableSignInMessage(online = networkUp()) {
   return online ? SIGN_IN_MESSAGES.serverUnavailable : SIGN_IN_MESSAGES.offline
+}
+
+/**
+ * The message of an API error that came without one of its own (http.js): no answer (worded by
+ * whether the device has a network), too slow, or a status the server sent no explanation for.
+ * Nothing technical: never a status code, a URL or what was sent.
+ */
+export function requestFailureMessage({ status = 0, code = null, online = networkUp() } = {}) {
+  if (status === 0) {
+    if (code === 'timeout') return ERROR_MESSAGES.timeout
+    return online ? ERROR_MESSAGES.backendUnavailable : ERROR_MESSAGES.noInternet
+  }
+  if (status === 401) return ERROR_MESSAGES.authExpired
+  if (status === 403) return ERROR_MESSAGES.accessDenied
+  if (status === 404) return ERROR_MESSAGES.notFound
+  if (status >= 500) return ERROR_MESSAGES.backendUnavailable
+  return ERROR_MESSAGES.unexpected
 }
 
 /** For developers (console, logcat): what failed, the error's code and message. Never shown, never a payload. */

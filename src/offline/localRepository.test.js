@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { createLocalDatabase } from './database.js'
-import { clearAllLocalData, createLocalRepository } from './localRepository.js'
+import {
+  MEETING_SNAPSHOT_MAX_BYTES,
+  MEETING_SNAPSHOT_RESOURCES,
+  MEETING_SNAPSHOTS_PER_PROJECT,
+  clearAllLocalData,
+  createLocalRepository,
+} from './localRepository.js'
 import { MIGRATIONS } from './migrations.js'
 import { nodeSqliteAvailable, openNodeSqlite } from './nodeSqliteDriver.js'
 
@@ -431,5 +437,155 @@ describe.skipIf(!sqlite)('local repository: sending the queue (Step 8)', () => {
     expect(await as('u-1').othersPendingCount()).toBe(0)
     expect(await as('u-2').othersPendingCount()).toBe(1)
     expect(await as('u-1', 'https://other.example.com').othersPendingCount()).toBe(1)
+  })
+})
+
+describe.skipIf(!sqlite)('local repository: Meetings snapshots, read-only (Step 1A)', () => {
+  /** A repository whose clock moves on a second each time it's read, so each snapshot is newer. */
+  function ticking(db, userId = 'u-1', workspace = 'https://devflow.acme.com') {
+    let second = 0
+    const now = () => new Date(Date.UTC(2026, 11, 10, 8, 0, second++)).toISOString()
+    return createLocalRepository(db, { workspace, userId }, { now })
+  }
+  const meetings = [{ id: 'mtg-web-review', title: 'Sprint review prep', occurrences: ['2026-12-10T13:00:00Z'] }]
+
+  it('keeps an answer as the server sent it, replaces it, lists and forgets it', async () => {
+    const db = createLocalDatabase(() => openNodeSqlite())
+    const alex = ticking(db)
+    const keptAt = await alex.putMeetingSnapshot('meetings', 'p-web', 'p-web', meetings)
+    expect(keptAt).toBe('2026-12-10T08:00:00.000Z')
+    expect(await alex.getMeetingSnapshot('meetings', 'p-web')).toEqual({
+      projectId: 'p-web',
+      payload: meetings,
+      cachedAt: '2026-12-10T08:00:00.000Z',
+    })
+
+    // The same answer again replaces it: one row, the newer time.
+    await alex.putMeetingSnapshot('meetings', 'p-web', 'p-web', [])
+    expect(await alex.getMeetingSnapshot('meetings', 'p-web')).toMatchObject({ payload: [], cachedAt: '2026-12-10T08:00:01.000Z' })
+    expect(await db.query('SELECT COUNT(*) AS n FROM meeting_snapshots')).toEqual([{ n: 1 }])
+
+    await alex.putMeetingSnapshot('minutes', 'mtg-web-review|2026-12-03', 'p-web', { revision: 1 })
+    await alex.putMeetingSnapshot('minutes', 'mtg-pay-sync|2026-11-30', 'p-pay', { revision: 2 })
+    expect((await alex.listMeetingSnapshots('minutes')).map((row) => row.scopeKey)).toEqual([
+      'mtg-pay-sync|2026-11-30',
+      'mtg-web-review|2026-12-03',
+    ])
+    expect(await alex.listMeetingSnapshots('minutes', { projectId: 'p-web' })).toEqual([
+      { scopeKey: 'mtg-web-review|2026-12-03', projectId: 'p-web', payload: { revision: 1 }, cachedAt: '2026-12-10T08:00:02.000Z' },
+    ])
+
+    expect(await alex.removeMeetingSnapshot('minutes', 'mtg-web-review|2026-12-03')).toBe(true)
+    expect(await alex.removeMeetingSnapshot('minutes', 'mtg-web-review|2026-12-03')).toBe(false)
+    expect(await alex.getMeetingSnapshot('minutes', 'mtg-web-review|2026-12-03')).toBeNull()
+  })
+
+  it('refuses a snapshot without its scope, project or answer, keeping the one before', async () => {
+    const db = createLocalDatabase(() => openNodeSqlite())
+    const alex = ticking(db)
+    await alex.putMeetingSnapshot('decisions', 'p-web', 'p-web', { items: [] })
+    await expect(alex.putMeetingSnapshot('decisions', ' ', 'p-web', {})).rejects.toMatchObject({ code: 'invalid_record' })
+    await expect(alex.putMeetingSnapshot('decisions', 'p-web', null, {})).rejects.toMatchObject({ code: 'invalid_record' })
+    await expect(alex.putMeetingSnapshot('decisions', 'p-web', 'p-web', undefined)).rejects.toMatchObject({ code: 'invalid_record' })
+    expect(await alex.getMeetingSnapshot('decisions', 'p-web')).toMatchObject({ payload: { items: [] } })
+  })
+
+  it('accepts only the registered kinds of snapshot, reading or writing', async () => {
+    const db = createLocalDatabase(() => openNodeSqlite())
+    const alex = ticking(db)
+    expect(MEETING_SNAPSHOT_RESOURCES).toContain('decisions')
+    expect(Object.isFrozen(MEETING_SNAPSHOT_RESOURCES)).toBe(true)
+    await alex.putMeetingSnapshot('decisions', 'p-web', 'p-web', { items: [] })
+    for (const name of ['', 'tasks', 'DECISIONS', 'decisions; DROP TABLE tasks', null, undefined, 42]) {
+      await expect(alex.putMeetingSnapshot(name, 'p-web', 'p-web', {})).rejects.toMatchObject({ code: 'unknown_resource' })
+      await expect(alex.getMeetingSnapshot(name, 'p-web')).rejects.toMatchObject({ code: 'unknown_resource' })
+      await expect(alex.listMeetingSnapshots(name)).rejects.toMatchObject({ code: 'unknown_resource' })
+      await expect(alex.removeMeetingSnapshot(name, 'p-web')).rejects.toMatchObject({ code: 'unknown_resource' })
+    }
+    expect(await db.query('SELECT resource FROM meeting_snapshots')).toEqual([{ resource: 'decisions' }])
+    // Every registered kind can be kept.
+    for (const name of MEETING_SNAPSHOT_RESOURCES) await alex.putMeetingSnapshot(name, 'k', 'p-web', {})
+    expect(await db.query('SELECT COUNT(*) AS n FROM meeting_snapshots')).toEqual([{ n: MEETING_SNAPSHOT_RESOURCES.length + 1 }])
+  })
+
+  it('measures the size limit in UTF-8 bytes, keeping the one before when refused', async () => {
+    const db = createLocalDatabase(() => openNodeSqlite())
+    const alex = ticking(db)
+    await alex.putMeetingSnapshot('minutes', 'mtg-1|2026-12-03', 'p-web', 'kept')
+    // JSON adds 2 bytes of quotes: exactly the limit is accepted, one byte more is not.
+    await alex.putMeetingSnapshot('minutes', 'mtg-2|2026-12-03', 'p-web', 'x'.repeat(MEETING_SNAPSHOT_MAX_BYTES - 2))
+    await expect(
+      alex.putMeetingSnapshot('minutes', 'mtg-1|2026-12-03', 'p-web', 'x'.repeat(MEETING_SNAPSHOT_MAX_BYTES - 1)),
+    ).rejects.toMatchObject({ code: 'too_large' })
+    // "é" is one character but two bytes: under the limit in characters, over it in bytes.
+    const accents = 'é'.repeat(MEETING_SNAPSHOT_MAX_BYTES / 2)
+    expect(JSON.stringify(accents).length).toBeLessThan(MEETING_SNAPSHOT_MAX_BYTES)
+    await expect(alex.putMeetingSnapshot('minutes', 'mtg-1|2026-12-03', 'p-web', accents)).rejects.toMatchObject({
+      code: 'too_large',
+    })
+    expect(await alex.getMeetingSnapshot('minutes', 'mtg-1|2026-12-03')).toMatchObject({ payload: 'kept' })
+  })
+
+  it('keeps each person’s snapshots apart, per server', async () => {
+    const db = createLocalDatabase(() => openNodeSqlite())
+    await ticking(db, 'u-1').putMeetingSnapshot('meetings', 'p-web', 'p-web', meetings)
+    expect(await ticking(db, 'u-2').getMeetingSnapshot('meetings', 'p-web')).toBeNull()
+    expect(await ticking(db, 'u-1', 'https://other.example.com').getMeetingSnapshot('meetings', 'p-web')).toBeNull()
+    expect(await ticking(db, 'u-2').listMeetingSnapshots('meetings')).toEqual([])
+    await ticking(db, 'u-2').putMeetingSnapshot('meetings', 'p-web', 'p-web', [])
+    expect((await ticking(db, 'u-1').getMeetingSnapshot('meetings', 'p-web')).payload).toEqual(meetings)
+  })
+
+  it('keeps the newest snapshots of a project up to the limit, never the one just kept', async () => {
+    const db = createLocalDatabase(() => openNodeSqlite())
+    const alex = ticking(db)
+    for (let i = 0; i < MEETING_SNAPSHOTS_PER_PROJECT; i++) {
+      await alex.putMeetingSnapshot('minutes', `mtg-${i}|2026-12-01`, 'p-web', { i })
+    }
+    await alex.putMeetingSnapshot('meetings', 'p-pay', 'p-pay', []) // another project: not counted
+    await alex.putMeetingSnapshot('minutes', 'mtg-new|2026-12-01', 'p-web', { i: 'new' })
+
+    const web = await alex.listMeetingSnapshots('minutes', { projectId: 'p-web' })
+    expect(web).toHaveLength(MEETING_SNAPSHOTS_PER_PROJECT)
+    expect(web[0].scopeKey).toBe('mtg-new|2026-12-01')
+    expect(web.map((row) => row.scopeKey)).not.toContain('mtg-0|2026-12-01') // the oldest went
+    expect(await alex.getMeetingSnapshot('meetings', 'p-pay')).not.toBeNull()
+  })
+
+  it('forgets the snapshots of projects whose Meetings the person no longer sees', async () => {
+    const db = createLocalDatabase(() => openNodeSqlite())
+    const alex = ticking(db)
+    await alex.putMeetingSnapshot('meetings', 'p-web', 'p-web', [])
+    await alex.putMeetingSnapshot('decisions', 'p-pay', 'p-pay', {})
+    await alex.putMeetingSnapshot('minutes', 'mtg-fld|2026-12-01', 'p-fld', {})
+    await ticking(db, 'u-2').putMeetingSnapshot('meetings', 'p-pay', 'p-pay', [])
+
+    expect(await alex.keepOnlyMeetingProjects(['p-web', 'p-fld'])).toBe(1)
+    expect(await alex.getMeetingSnapshot('decisions', 'p-pay')).toBeNull()
+    expect(await alex.getMeetingSnapshot('meetings', 'p-web')).not.toBeNull()
+    // Removed from a project altogether: keepOnlyProjects takes its snapshots too.
+    await alex.keepOnlyProjects(['p-web'])
+    expect(await alex.getMeetingSnapshot('minutes', 'mtg-fld|2026-12-01')).toBeNull()
+    // Not the server's list (a failed or missing answer): refused, nothing forgotten.
+    await expect(alex.keepOnlyMeetingProjects(undefined)).rejects.toMatchObject({ code: 'invalid_filter' })
+    await expect(alex.keepOnlyMeetingProjects(null)).rejects.toMatchObject({ code: 'invalid_filter' })
+    expect(await alex.getMeetingSnapshot('meetings', 'p-web')).not.toBeNull()
+    // Meetings seen nowhere (the server said so): none left. Someone else's stay.
+    expect(await alex.keepOnlyMeetingProjects([])).toBe(1)
+    expect(await alex.listMeetingSnapshots('meetings')).toEqual([])
+    expect(await ticking(db, 'u-2').getMeetingSnapshot('meetings', 'p-pay')).not.toBeNull()
+  })
+
+  it('goes with the rest of the person’s data: clearing, another person signing in, signing out', async () => {
+    const db = createLocalDatabase(() => openNodeSqlite())
+    await ticking(db, 'u-1').putMeetingSnapshot('meetings', 'p-web', 'p-web', [])
+    await ticking(db, 'u-2').putMeetingSnapshot('meetings', 'p-web', 'p-web', [])
+    await ticking(db, 'u-3').putMeetingSnapshot('meetings', 'p-web', 'p-web', [])
+
+    expect(await ticking(db, 'u-1').clear()).toBe(1)
+    expect(await ticking(db, 'u-2').forgetOtherUsers()).toBe(1) // u-3's
+    expect(await ticking(db, 'u-2').getMeetingSnapshot('meetings', 'p-web')).not.toBeNull()
+    expect(await clearAllLocalData(db)).toBe(1)
+    expect(await db.query('SELECT COUNT(*) AS n FROM meeting_snapshots')).toEqual([{ n: 0 }])
   })
 })

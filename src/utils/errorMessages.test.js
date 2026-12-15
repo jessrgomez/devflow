@@ -8,6 +8,7 @@ import {
   describeError,
   localSaveMessage,
   logDiagnostic,
+  requestFailureMessage,
   unreachableSignInMessage,
 } from './errorMessages.js'
 
@@ -53,5 +54,27 @@ describe('error messages (Step 9)', () => {
     logDiagnostic('Saving', new LocalDatabaseError('query_failed', 'disk full'))
     expect(warn).toHaveBeenCalledWith('Saving:', 'LocalDatabaseError', 'query_failed', 'disk full')
     warn.mockRestore()
+  })
+})
+
+describe('a failed request’s message when the server sent none (Step 9)', () => {
+  it('no answer: no internet, or the server out of reach; too slow: said so', () => {
+    expect(requestFailureMessage({ status: 0, online: false })).toBe(ERROR_MESSAGES.noInternet)
+    expect(requestFailureMessage({ status: 0, online: true })).toBe(ERROR_MESSAGES.backendUnavailable)
+    expect(requestFailureMessage({ status: 0, code: 'timeout', online: false })).toBe(ERROR_MESSAGES.timeout)
+  })
+
+  it('each status in plain words, never a code or anything technical', () => {
+    expect(requestFailureMessage({ status: 401 })).toBe(ERROR_MESSAGES.authExpired)
+    expect(requestFailureMessage({ status: 403 })).toBe(ERROR_MESSAGES.accessDenied)
+    expect(requestFailureMessage({ status: 404 })).toBe(ERROR_MESSAGES.notFound)
+    expect(requestFailureMessage({ status: 500 })).toBe(ERROR_MESSAGES.backendUnavailable)
+    expect(requestFailureMessage({ status: 503 })).toBe(ERROR_MESSAGES.backendUnavailable)
+    expect(requestFailureMessage({ status: 418 })).toBe(ERROR_MESSAGES.unexpected)
+    for (const message of Object.values(ERROR_MESSAGES)) expect(message).not.toMatch(/\d{3}|backend|api|http/i)
+  })
+
+  it('describeError says a timeout as one', () => {
+    expect(describeError(api(0, { code: 'timeout' }))).toEqual({ category: ERROR_CATEGORIES.BACKEND_UNAVAILABLE, message: ERROR_MESSAGES.timeout })
   })
 })

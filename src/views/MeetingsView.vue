@@ -14,11 +14,19 @@
  * its Minutes of Meeting (MeetingMinutes; ?minutes=<date> opens a date's minutes) and its History
  * (MeetingHistory: what happened to it).
  *
- * Tabs (online and outside demo mode): Meetings, Past meetings (?tab=past; PastMeetings, each opening
+ * Tabs (outside demo mode): Meetings, Past meetings (?tab=past; PastMeetings, each opening
  * the meeting with that day's minutes), the project's Decision Log (?tab=decisions; DecisionLog,
  * where ?decision=<number> highlights one) and, for whoever schedules meetings, its meeting templates
  * (?tab=templates; MeetingTemplates). A new meeting can start from a template, and a meeting can be
  * saved as one (MeetingFormDialog's template mode).
+ *
+ * Android app, offline (Step 1A, read-only): the upcoming meetings, a meeting's details, Past meetings,
+ * the Decision Log and the templates as last kept on the phone (useMeetingsPageData), each with when it
+ * was kept (OfflineNote); nothing can be scheduled, edited, cancelled, recorded or deleted. An opened
+ * meeting's sections (workflow, related work, files as metadata only, minutes, the first page of its
+ * history) show the phone's copy of each, read-only (Step 6). Never opened online: an empty state
+ * says to open it once while online; kept 7 days ago or more: it says the copy is too old. A meeting
+ * opened by link whose own details were never kept shows the list's summary of it, labelled as one.
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -33,6 +41,7 @@ import MeetingMinutes from '@/components/meetings/minutes/MeetingMinutes.vue'
 import MeetingFormDialog from '@/components/meetings/MeetingFormDialog.vue'
 import MeetingHistory from '@/components/meetings/MeetingHistory.vue'
 import MeetingTemplates from '@/components/meetings/MeetingTemplates.vue'
+import OfflineNote from '@/components/meetings/OfflineNote.vue'
 import PastMeetings from '@/components/meetings/PastMeetings.vue'
 import MeetingWorkItems from '@/components/meetings/MeetingWorkItems.vue'
 import MeetingWorkflow from '@/components/meetings/workflows/MeetingWorkflow.vue'
@@ -42,11 +51,11 @@ import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { usePermissions } from '@/composables/usePermissions.js'
 import { MEETING_VIEWS, getMeetingTypeMeta } from '@/constants/meetingTypes.js'
 import { PROJECT_PERMISSIONS } from '@/constants/roles.js'
-import { cancelMeeting, createMeeting, fetchMeeting, fetchProjectMeetings, updateMeeting } from '@/services/meetingService.js'
+import { offlineProblemOf, savedWhen, syncNoteOf, useMeetingsPageData } from '@/composables/useMeetingsPageData.js'
+import { cancelMeeting, createMeeting, updateMeeting } from '@/services/meetingService.js'
 import {
   createMeetingTemplate,
   deleteMeetingTemplate,
-  fetchMeetingTemplates,
   updateMeetingTemplate,
 } from '@/services/meetingTemplateService.js'
 import { useAuthStore } from '@/stores/authStore.js'
@@ -91,10 +100,13 @@ const projectNotFound = computed(
 
 const perms = usePermissions(project)
 const canManage = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_MEETINGS))
+/** Scheduling, editing, cancelling and templates need the server: never offline (read-only on the phone). */
+const canChange = computed(() => canManage.value && !auth.isOffline)
 const canSeeBugs = computed(() => perms.canIn(PROJECT_PERMISSIONS.VIEW_BUGS))
 const canCreateTasks = computed(() => perms.canIn(PROJECT_PERMISSIONS.CREATE_TASKS))
 /** "Related Tasks & Issues", the workflows and "Attachments" need the server (not in demo mode, nor offline). */
-const showsWorkItems = computed(() => !IS_DEMO && !auth.isOffline)
+/** An opened meeting's sections (outside demo mode); offline, each shows the phone's copy, read-only (Step 1A). */
+const showsWorkItems = computed(() => !IS_DEMO)
 const canEditSettings = computed(() => perms.canIn(PROJECT_PERMISSIONS.MANAGE_PROJECT_SETTINGS))
 const callLink = computed(() => (isSafeMeetingLink(project.value?.meetingUrl) ? project.value.meetingUrl : ''))
 
@@ -107,14 +119,15 @@ watch(
   { immediate: true },
 )
 
-// ---------- Tabs (?tab=): the meetings, past meetings or the project's Decision Log (need the server) ----------
-const showsDecisions = computed(() => !IS_DEMO && !auth.isOffline)
+// ---------- Tabs (?tab=): the meetings, past meetings, the project's Decision Log or its templates ----------
+// Offline (Android app) too, from the phone's copy, read-only.
+const showsTabs = computed(() => !IS_DEMO)
 const TABS = ['past', 'decisions', 'templates']
 /** Templates are for whoever schedules meetings (the API checks it too). */
-const showsTemplates = computed(() => showsDecisions.value && canManage.value)
+const showsTemplates = computed(() => showsTabs.value && canManage.value)
 const tab = computed(() => {
   const asked = route.query.tab
-  if (!showsDecisions.value || !TABS.includes(asked)) return 'meetings'
+  if (!showsTabs.value || !TABS.includes(asked)) return 'meetings'
   return asked === 'templates' && !showsTemplates.value ? 'meetings' : asked
 })
 const TAB_TITLES = { meetings: 'Meetings', past: 'Past meetings', decisions: 'Decisions', templates: 'Meeting templates' }
@@ -155,11 +168,33 @@ function range() {
   const from = new Date(today.getFullYear(), today.getMonth(), today.getDate())
   return { from, to: new Date(from.getTime() + DAYS_SHOWN * DAY_MS) }
 }
+const pageData = useMeetingsPageData()
 const data = useAsyncData(
   () => project.value?.id,
-  (projectId) => fetchProjectMeetings(projectId, range()),
+  (projectId) => pageData.loadUpcoming(projectId, range()),
 )
-const meetings = computed(() => data.data.value ?? [])
+const meetings = computed(() => data.data.value?.meetings ?? [])
+// Back online (or offline again): the list and the templates are read again, from the server or the phone.
+watch(
+  () => auth.isOffline,
+  () => {
+    data.refresh()
+    templatesData.refresh()
+  },
+)
+
+// ---------- The phone's copy (Android app): when it was kept, or why it couldn't be shown ----------
+const syncNote = computed(() =>
+  syncNoteOf(data.data.value, 'Offline, read-only. Scheduling and changes need a connection.'),
+)
+const offlineProblem = computed(() =>
+  data.status.value === 'error'
+    ? offlineProblemOf(
+        data.error.value,
+        'This project’s meetings haven’t been saved on this phone yet. Open Meetings once while online, and its upcoming meetings stay available offline.',
+      )
+    : null,
+)
 
 // ---------- Views (?view=): all, mine, or one kind ----------
 const showsViews = computed(() => !IS_DEMO)
@@ -207,7 +242,10 @@ useLiveEvents((event) => {
   if (event.type === 'meeting.templates') templatesData.refreshSoon()
   if (event.type === 'meeting.saved') {
     data.refreshSoon()
-    if (event.data?.id === highlighted.value?.id) highlighted.value = event.data
+    if (event.data?.id === highlighted.value?.id) {
+      highlighted.value = event.data
+      highlightedSaved.value = null
+    }
   }
 })
 
@@ -226,17 +264,38 @@ const showsHighlighted = computed(
   () => Boolean(highlighted.value) && !occurrences.value.some((item) => item.meeting.id === highlighted.value.id),
 )
 const highlighted = ref(null)
+/** The Android app's copy of the opened meeting: { cachedAt, summaryOnly } (null: the server's answer). */
+const highlightedSaved = ref(null)
+const highlightedNote = computed(() => {
+  const saved = highlightedSaved.value
+  if (!saved) return ''
+  const when = savedWhen(saved.cachedAt)
+  const at = when ? ` Saved on this phone: ${when}.` : ' Saved on this phone.'
+  return saved.summaryOnly
+    ? `Summary only: this meeting as this project’s meetings list showed it. Its own details weren’t saved on this phone; open it while online to save them.${at}`
+    : `Available offline, read-only.${at}`
+})
 watch(
   () => [requestedId.value, data.status.value],
   async () => {
     highlighted.value = null
+    highlightedSaved.value = null
     if (!requestedId.value || data.status.value !== 'success') return
     if (meetings.value.some((meeting) => meeting.id === requestedId.value)) return
+    const asked = requestedId.value
     try {
-      const meeting = await fetchMeeting(requestedId.value)
-      if (meeting.projectId === project.value?.id) highlighted.value = meeting
+      const loaded = await pageData.loadMeeting(asked, {
+        kept: data.data.value?.kept ?? [],
+        keptAt: data.data.value?.cachedAt ?? null,
+      })
+      // Only the answer for the meeting still asked for (the link may have changed meanwhile).
+      if (asked === requestedId.value && loaded.meeting.projectId === project.value?.id) {
+        highlighted.value = loaded.meeting
+        highlightedSaved.value = loaded.fromCache ? { cachedAt: loaded.cachedAt, summaryOnly: loaded.summaryOnly } : null
+      }
     } catch {
       highlighted.value = null
+      highlightedSaved.value = null
     }
   },
   { immediate: true },
@@ -258,12 +317,14 @@ function isPast(occurrence) {
 const dialog = reactive({ open: false, meeting: null, startTemplateId: '' })
 
 function openSchedule() {
+  if (!canChange.value) return
   dialog.meeting = null
   dialog.startTemplateId = ''
   dialog.open = true
 }
 
 function openEdit(meeting) {
+  if (!canChange.value) return
   dialog.meeting = meeting
   dialog.startTemplateId = ''
   dialog.open = true
@@ -272,9 +333,26 @@ function openEdit(meeting) {
 // ---------- Meeting templates (whoever schedules meetings; the server's) ----------
 const templatesData = useAsyncData(
   () => (showsTemplates.value ? project.value?.id : null),
-  (projectId) => fetchMeetingTemplates(projectId),
+  (projectId) => pageData.loadTemplates(projectId),
 )
-const templates = computed(() => templatesData.data.value?.items ?? [])
+const templates = computed(() => {
+  const items = templatesData.data.value?.templates?.items
+  return Array.isArray(items) ? items : []
+})
+const templatesNote = computed(() =>
+  syncNoteOf(
+    templatesData.data.value,
+    'Offline, read-only. Scheduling from a template and creating, editing or deleting one need a connection.',
+  ),
+)
+const templatesProblem = computed(() =>
+  templatesData.status.value === 'error'
+    ? offlineProblemOf(
+        templatesData.error.value,
+        'This project’s meeting templates haven’t been saved on this phone yet. Open Templates once while online, and they stay available offline.',
+      )
+    : null,
+)
 const templatesStatus = computed(() => {
   const status = templatesData.status.value
   if (status === 'error') return 'error'
@@ -283,18 +361,22 @@ const templatesStatus = computed(() => {
 const templateDialog = reactive({ open: false, template: null, initial: null })
 
 function openNewTemplate() {
+  if (!canChange.value) return
   Object.assign(templateDialog, { open: true, template: null, initial: null })
 }
 
 function openEditTemplate(template) {
+  if (!canChange.value) return
   Object.assign(templateDialog, { open: true, template, initial: null })
 }
 
 function saveAsTemplate(meeting) {
+  if (!canChange.value) return
   Object.assign(templateDialog, { open: true, template: null, initial: templateFromMeeting(meeting) })
 }
 
 function scheduleFromTemplate(template) {
+  if (!canChange.value) return
   dialog.meeting = null
   dialog.startTemplateId = template.id
   dialog.open = true
@@ -313,6 +395,7 @@ async function saveTemplate(payload) {
 }
 
 async function removeTemplate(template) {
+  if (!canChange.value) return
   const ok = await confirm.ask({
     title: `Delete the template “${template.name}”?`,
     message: 'Meetings scheduled from it stay as they are. This can’t be undone.',
@@ -343,6 +426,7 @@ async function saveMeeting(payload) {
 }
 
 async function cancel(meeting) {
+  if (!canChange.value) return
   const repeats = meeting.repeat !== 'none'
   const ok = await confirm.ask({
     title: `Cancel “${meeting.title}”?`,
@@ -401,7 +485,7 @@ async function cancel(meeting) {
         <template #subtitle>
           <span>Calls and scheduled meetings of <strong>{{ project.name }}</strong>, in your time zone.</span>
         </template>
-        <template v-if="canManage" #actions>
+        <template v-if="canChange" #actions>
           <button type="button" class="btn btn--primary" @click="openSchedule">
             <AppIcon name="plus" :size="18" />
             Schedule meeting
@@ -434,7 +518,7 @@ async function cancel(meeting) {
         <CallActions :project="project" />
       </section>
 
-      <nav v-if="showsDecisions" class="meetings-tabs" aria-label="Meetings page">
+      <nav v-if="showsTabs" class="meetings-tabs" aria-label="Meetings page">
         <RouterLink
           :to="tabLink('meetings')"
           class="meetings-tabs__link"
@@ -485,18 +569,28 @@ async function cancel(meeting) {
 
       <PastMeetings v-else-if="tab === 'past'" :key="`past-${project.id}`" :project="project" />
 
-      <MeetingTemplates
-        v-else-if="tab === 'templates'"
-        :templates="templates"
-        :status="templatesStatus"
-        :error="templatesData.error.value"
-        :can-manage="canManage"
-        @create="openNewTemplate"
-        @schedule="scheduleFromTemplate"
-        @edit="openEditTemplate"
-        @delete="removeTemplate"
-        @retry="templatesData.reload()"
-      />
+      <template v-else-if="tab === 'templates'">
+        <OfflineNote v-if="templatesNote && templatesStatus === 'success'" :text="templatesNote" />
+        <StateMessage
+          v-if="templatesProblem"
+          :icon="templatesProblem.icon"
+          :title="templatesProblem.title"
+          :description="templatesProblem.description"
+          class="meetings-page__state"
+        />
+        <MeetingTemplates
+          v-else
+          :templates="templates"
+          :status="templatesStatus"
+          :error="templatesData.error.value"
+          :can-manage="canChange"
+          @create="openNewTemplate"
+          @schedule="scheduleFromTemplate"
+          @edit="openEditTemplate"
+          @delete="removeTemplate"
+          @retry="templatesData.reload()"
+        />
+      </template>
 
       <template v-else>
         <nav v-if="showsViews" class="meeting-views" aria-label="Meeting views">
@@ -519,6 +613,7 @@ async function cancel(meeting) {
           aria-label="The meeting you opened"
         >
           <div class="meeting-card__body">
+            <OfflineNote v-if="highlightedNote" class="meeting-card__offline" :text="highlightedNote" />
             <p class="meeting-card__title">
               {{ highlighted.title }}
               <BaseBadge v-if="meetingTypeOf(highlighted) !== 'general'" :tone="getMeetingTypeMeta(meetingTypeOf(highlighted)).tone">
@@ -546,7 +641,7 @@ async function cancel(meeting) {
             class="meeting-card__work"
             :meeting="highlighted"
             :project="project"
-            :can-manage="canManage"
+            :can-manage="canChange"
             :can-see-bugs="canSeeBugs"
             :can-create-tasks="canCreateTasks"
           />
@@ -574,8 +669,18 @@ async function cancel(meeting) {
           />
         </section>
 
+        <OfflineNote v-if="syncNote && data.status.value === 'success'" :text="syncNote" />
+
         <StateMessage
-          v-if="data.status.value === 'error'"
+          v-if="offlineProblem"
+          :icon="offlineProblem.icon"
+          :title="offlineProblem.title"
+          :description="offlineProblem.description"
+          class="meetings-page__state"
+        />
+
+        <StateMessage
+          v-else-if="data.status.value === 'error'"
           variant="error"
           title="Couldn't load meetings"
           :description="data.error.value?.message"
@@ -592,13 +697,13 @@ async function cancel(meeting) {
           icon="calendar"
           :title="emptyTitle"
           :description="
-            canManage
+            canChange
               ? 'Schedule a standup, a planning session or a review. Everyone invited gets a reminder 10 minutes before.'
               : 'Meetings scheduled for this project will be listed here.'
           "
           class="meetings-page__state"
         >
-          <button v-if="canManage" type="button" class="btn btn--primary btn--sm" @click="openSchedule">
+          <button v-if="canChange" type="button" class="btn btn--primary btn--sm" @click="openSchedule">
             Schedule meeting
           </button>
         </StateMessage>
@@ -661,7 +766,7 @@ async function cancel(meeting) {
                     <AppIcon name="video" :size="16" />
                     Join
                   </a>
-                  <template v-if="canManage">
+                  <template v-if="canChange">
                     <button
                       type="button"
                       class="btn btn--ghost btn--sm"
@@ -704,7 +809,7 @@ async function cancel(meeting) {
                   class="meeting-card__work"
                   :meeting="item.meeting"
                   :project="project"
-                  :can-manage="canManage"
+                  :can-manage="canChange"
                   :can-see-bugs="canSeeBugs"
                   :can-create-tasks="canCreateTasks"
                 />
@@ -933,6 +1038,10 @@ async function cancel(meeting) {
   flex-basis: 100%;
 }
 
+.meeting-card__offline {
+  margin-bottom: var(--space-2);
+}
+
 .meetings-tabs {
   display: flex;
   gap: var(--space-1);
@@ -941,8 +1050,14 @@ async function cancel(meeting) {
   scrollbar-width: none;
 }
 
+/*
+ * When the room runs out (a phone, or a narrow browser window whose scrollbar takes part of the width),
+ * a tab shrinks and a long label ("Past meetings") wraps onto two lines instead of pushing Templates out
+ * of sight. With room to spare, nothing shrinks or wraps.
+ */
 .meetings-tabs__link {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: var(--space-2);
   min-height: 44px;
@@ -951,12 +1066,13 @@ async function cancel(meeting) {
   border-bottom: 2px solid transparent;
   color: var(--color-text-secondary);
   font-weight: var(--weight-medium);
+  line-height: 1.2;
+  text-align: center;
   text-decoration: none;
-  white-space: nowrap;
 }
 
-/* Four tabs fit a phone without their icons. */
-@media (max-width: 479px) {
+/* Four tabs fit a phone without their icons (up to 519 px: with them, a 480 px browser window was too narrow). */
+@media (max-width: 519px) {
   .meetings-tabs__link {
     gap: var(--space-1);
     padding: 0 var(--space-2);
@@ -964,6 +1080,18 @@ async function cancel(meeting) {
 
   .meetings-tabs__link :deep(svg) {
     display: none;
+  }
+}
+
+/* The narrowest phones (320 px): all four tabs fit, so Templates isn't cut off out of sight (Step 9 review). */
+@media (max-width: 379px) {
+  .meetings-tabs {
+    gap: 0;
+  }
+
+  .meetings-tabs__link {
+    padding: 0 var(--space-1);
+    font-size: var(--text-sm);
   }
 }
 

@@ -1,7 +1,8 @@
 <script setup>
 /*
  * The opened meeting's own section for its kind: Daily Standup, Bug Review or Sprint Review (a plain
- * meeting has none). The parent shows it only online and outside demo mode (the server's data).
+ * meeting has none). The parent shows it outside demo mode; in the Android app, offline, each panel shows
+ * the copy kept on the phone, read-only (Step 1A).
  */
 import { computed } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'

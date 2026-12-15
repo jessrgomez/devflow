@@ -214,4 +214,26 @@ export const MIGRATIONS = [
       'CREATE INDEX idx_discarded_operations_user ON discarded_operations (workspace, user_id, discarded_at)',
     ],
   },
+  {
+    version: 3,
+    description: 'Meetings read-only offline (Step 1A): what the Meetings pages loaded, to show it offline',
+    statements: [
+      // One row per API answer the Meetings pages read (a project's meetings, its Decision Log, a
+      // meeting's minutes of a date...), as the server sent it for this person: read-only, never
+      // changed offline. resource: the kind of answer; scope_key: what it was for (a project ID, a
+      // meeting ID, "<meeting ID>|<date>"). project_id: the project it belongs to, so a project the
+      // person no longer sees (or whose Meetings they no longer see) takes its rows with it.
+      `CREATE TABLE meeting_snapshots (
+        workspace  TEXT NOT NULL,
+        user_id    TEXT NOT NULL,
+        resource   TEXT NOT NULL,
+        scope_key  TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        payload    TEXT NOT NULL CHECK (json_valid(payload)),
+        cached_at  TEXT NOT NULL,
+        PRIMARY KEY (workspace, user_id, resource, scope_key)
+      ) STRICT`,
+      'CREATE INDEX idx_meeting_snapshots_project ON meeting_snapshots (workspace, user_id, project_id, cached_at)',
+    ],
+  },
 ]

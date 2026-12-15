@@ -103,8 +103,8 @@ export const MODULES = [
     ],
   },
   {
-    // Calls and scheduled meetings (the video is in Meet, Teams, Zoom or Jitsi). Online only: the
-    // Android app shows "needs a connection" here (no `offline` route meta).
+    // Calls and scheduled meetings (the video is in Meet, Teams, Zoom or Jitsi). Offline, the Android
+    // app shows the meetings kept on the phone, read-only (Step 1A); calls and changes need the server.
     name: 'meetings',
     view: 'meetings.view',
     access: 'projects',

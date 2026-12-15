@@ -6,6 +6,9 @@
  * workspace. Its date is the older of the two confirmations (session, workspace), so permissions
  * that weren't loaded again never get a fresh 7 days. Offline, nothing is written: only the server
  * renews offline access.
+ *
+ * `afterRemember` (optional) runs once each renewal is done: the Meetings kept ahead of time
+ * (meetingPrefetch.js), after the cleanup of what the person no longer sees.
  */
 import { watch } from 'vue'
 import { rememberOffline } from '@/services/authService.js'
@@ -33,7 +36,11 @@ export function offlineStateOf(auth, workspace) {
   }
 }
 
-export function keepOfflineAccessUpToDate(auth, workspace, { delayMs = WRITE_DELAY_MS, remember = rememberOffline } = {}) {
+export function keepOfflineAccessUpToDate(
+  auth,
+  workspace,
+  { delayMs = WRITE_DELAY_MS, remember = rememberOffline, afterRemember = null } = {},
+) {
   let timer = null
   watch(
     () => [
@@ -56,7 +63,9 @@ export function keepOfflineAccessUpToDate(auth, workspace, { delayMs = WRITE_DEL
       timer = setTimeout(() => {
         const state = offlineStateOf(auth, workspace) // checked again: signed out meanwhile?
         if (!state) return
-        remember(state).catch((error) => console.warn('Offline access not renewed:', error?.message ?? error))
+        remember(state)
+          .then(() => afterRemember?.())
+          .catch((error) => console.warn('Offline access not renewed:', error?.message ?? error))
       }, delayMs)
     },
   )
