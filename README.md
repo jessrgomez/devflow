@@ -27,11 +27,12 @@ change appears live for everyone.
 
 | Area | What it does |
 | --- | --- |
-| **Dashboard** | Open work, unassigned work, open bugs, tests awaiting QA, team workload, the current sprint and today's meetings |
+| **Dashboard** | Open work, unassigned work, open bugs, tests awaiting QA, team workload, the current sprint, today's meetings and a **blocker radar** (work that has stopped moving) |
 | **Projects & Kanban** | Boards with drag and drop, filters, priorities, story points, due dates and a strict status workflow |
 | **Issues & Bugs** | Open → Triaged → In progress → Ready for QA → QA testing → Verified → Closed; the server decides who may take each step (a developer can't verify their own fix) |
 | **QA Center** | Test cases and suites, run history, pass rate; a failed test hands off to a new or existing bug, and a passing retest verifies the fix |
-| **Releases** | Plan versions, link tasks and commits, record deployments, and a readiness check (tasks done, no open bugs, tests passing, deployed to staging) |
+| **Releases** | Plan versions, link tasks and commits, record deployments, and a readiness check (tasks done, no open bugs, tests passing, deployed for testing on staging or UAT) |
+| **Delivery** | "Where is it now?": a board by environment (development, staging, UAT, production), what QA can test now, what is waiting for a deployment, a timeline on every task and a **Dev → QA handoff** (what changed, how to test it, where) |
 | **Team Chat** | Project groups, channels, private channels and a discussion per ticket, with @mentions, unread counts and notifications |
 | **Meetings** | Scheduling with time zones and repeats, call links (Meet, Teams, Zoom, Jitsi), agendas, attachments, linked work items and **Minutes of Meeting** with revisions, action items and PDF / Word export; reminders for action items and standup blockers when they're due or overdue; **meeting history** (what happened to each meeting, and past meetings with their minutes, decisions and open action items); **meeting templates** to schedule recurring meetings in a few clicks |
 | **Decision Log** | Every decision of a project in one place: what, why, when and who decided, linked to its meeting and work items. Published minutes add their decisions automatically; nothing is deleted, a decision is superseded or reversed |

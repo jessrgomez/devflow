@@ -11,7 +11,10 @@ import java.time.Instant;
 @Table(name = "deployments")
 public class Deployment {
 
+    /** The environments, in the order a release moves through them (Delivery shows them in this order). */
+    public static final String DEVELOPMENT = "development";
     public static final String STAGING = "staging";
+    public static final String UAT = "uat";
     public static final String PRODUCTION = "production";
     public static final String SUCCEEDED = "succeeded";
     public static final String FAILED = "failed";

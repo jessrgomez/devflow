@@ -1037,6 +1037,44 @@ Later options, not in this phase: video inside DevFlow (a self-hosted Jitsi, "Op
 notifications when the app is closed (Capacitor local notifications); an `.ics` download for Google or Outlook
 calendars; skipping one occurrence of a repeating meeting, and an end date for a series.
 
+## What Phase 10 adds
+
+**Delivery tracking: "Saan na?" (where is it now?) answered without asking anyone.** Built on the data Phase 9
+already keeps (tasks, Git links, releases, deployments); one new table, for handoffs (migration
+`V25__task_handoffs.sql`).
+
+- **Task timeline** (task details, "Release & development"): one task's way to production as a short stepper:
+  Started → Pull request → Code review → Release → Test environment → QA → Production, with "Where it is now"
+  on top ("QA · Being tested on Staging"). The task's status decides where it is; Git links and deployments
+  fill in the details, so teams without releases or GitHub still get a sensible timeline. While a task is in
+  QA, what stops QA testing it is flagged: its release isn't on staging or UAT, that deployment failed, or the
+  code was merged after the deployment. `src/utils/deliveryTimeline.js`.
+- **Delivery page** (`/delivery/WEB`, sidebar "Delivery", same access as Releases: `releases.view`): a board by
+  environment. Each column shows the release on that environment now (when, by whom or CI, the commit) and
+  warns when the newest deployment there failed. A task sits in the furthest environment its release reached;
+  production shows only the release on production now. "Waiting for a deployment" has work that is ready
+  (in review, in QA, merged, or done in a release) but isn't deployed anywhere. Cards say **Ready to test**
+  (in QA, on staging or UAT with its latest code), **Newer code not deployed**, and whether the developer
+  wrote a **QA handoff**. Filters in the URL: `?show=ready` (for QA) and `?show=mine`. Online only: the Android
+  app shows "needs a connection" here. `src/utils/deliveryBoard.js`.
+- **Environments:** deployments can now go to **development, staging, UAT and production** (the Releases page,
+  CI and the API). The readiness checklist's "Deployed for testing" counts staging or UAT.
+- **Blocker radar** (dashboard, everyone): the project's work that has stopped moving, most serious first:
+  failed deployments, tasks QA can't test yet, in review 2+ days or in QA 3+ days without a change, pull
+  requests open 3+ days. "No change" is the task's last update, so it never claims more than it knows. Without
+  `releases.view` it uses the tasks alone. The releases, deployments and Git links it uses load separately from
+  the rest of the dashboard: if they fail, the radar falls back to the tasks (and says so, with Try again) and
+  the other panels are unaffected. `src/utils/blockers.js`.
+- **Dev → QA handoff** (task details, stories and tasks): what changed, how to test it, where (development,
+  staging or UAT) and notes, written right in the panel by whoever may edit the task. "What changed" starts
+  from the task's pull requests. One per task (writing it again replaces it); anyone who can see the task reads
+  it, and it is flagged when a task in review or QA has none. Bugs have none: their report already says how to
+  reproduce them. Not the QA Center's *bug handoff* (a failed test creating or linking a bug), which is
+  unchanged. Live (`handoff.saved`) and in the activity feed ("handed over WEB-142 to QA"). Hidden offline in
+  the Android app.
+- **Tests:** unit tests for the timeline, the board, the blocker radar and the handoff rules; API tests for
+  handoffs (`HandoffsIT`) and the new environments; the endpoint security list has the handoff endpoints.
+
 ## What Phase 9 adds
 
 **Releases, Git integration, tests and deployment.**
@@ -1045,10 +1083,12 @@ calendars; skipping one occurrence of a repeating meeting, and an end date for a
   - **Releases:** a version, an optional name, target date and notes. The list shows upcoming releases first,
     with progress bars.
   - **Readiness checklist:** all tasks done, no open bugs, the test cases linked to its tasks passing, and the
-    latest staging deployment succeeded. Each line says what is left ("still open: WEB-131, WEB-147").
+    latest staging or UAT deployment succeeded (Phase 10; it was staging only). Each line says what is left
+    ("still open: WEB-131, WEB-147").
   - **Tasks:** added from the page ("Add tasks"; a task in another planned release moves) or removed. A release
     that has shipped keeps its tasks.
-  - **Deployments:** staging and production, recorded on the page or reported by CI. A successful production
+  - **Deployments:** development, staging, UAT and production (Phase 10 added development and UAT), recorded
+    on the page or reported by CI. A successful production
     deployment marks the release as **released**.
   - **Release notes:** generated in Markdown from the finished tasks (New, Fixes, Improvements), with a Copy
     button.
@@ -1303,7 +1343,7 @@ src/
     useLiveEvents.js    run a handler for each live update while a component is mounted
     useProjectReleases.js  a project's releases, deployments, Git links, tasks and tests, live + actions
   constants/
-    modules.js          The 8 modules: route, label, icon, roadmap phase. Drives sidebar and routes
+    modules.js          The 11 modules: route, label, icon, roadmap phase. Drives sidebar and routes
     taskMeta.js         Labels and badge tones for task statuses, priorities and types
     qaMeta.js           Labels, tones and icons for test results; result filter options
     releaseMeta.js      Labels and tones for release statuses, environments, deployments, pull requests
@@ -1423,6 +1463,7 @@ turns each row into a stacked card (explicit ARIA table roles keep it readable b
 | 7     | Authentication, roles and permissions, protected routes       | Done        |
 | 8     | Connect frontend to backend, real-time updates                | Done        |
 | 9     | Releases, Git integration, tests, deployment (activity history: dashboard feed only) | Done |
+| 10    | Delivery tracking: task timeline, Delivery board by environment, blocker radar, Dev → QA handoff | In review |
 | 11    | Project calls and meetings: call links, Start/Join call, scheduled meetings, reminders (video stays in Meet, Teams, Zoom or Jitsi) | In review |
 
 Settings is in the navigation but not yet assigned to a phase. The sprint workflow (shown as a

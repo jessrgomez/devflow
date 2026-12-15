@@ -92,6 +92,7 @@ export function createDemoData(now = Date.now()) {
     meetings: demoMeetings(snapshot.personas[0].responses, offset),
     calls: [], // calls started in the demo: { id, projectId, startedBy, startedByName, url, startedAt }
     gitLinks: [],
+    handoffs: [], // Dev → QA handoffs, one per story or task
     testCases: [],
     testResults: [],
     channels: [],

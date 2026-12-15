@@ -8,6 +8,7 @@
  * What comes first depends on who you are in the project (utils/dashboardFocus.js):
  * admins and leads see project performance and team workload, developers their work,
  * QA the testing queue, UI/UX their design work in review, viewers a read-only overview.
+ * Everyone gets the blocker radar: the project's work that has stopped moving.
  */
 import { computed } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
@@ -15,6 +16,7 @@ import PageHeader from '@/components/base/PageHeader.vue'
 import ReadOnlyNotice from '@/components/base/ReadOnlyNotice.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import ActivityFeed from '@/components/dashboard/ActivityFeed.vue'
+import BlockerRadarPanel from '@/components/dashboard/BlockerRadarPanel.vue'
 import MyTasksPanel from '@/components/dashboard/MyTasksPanel.vue'
 import RecentTasksPanel from '@/components/dashboard/RecentTasksPanel.vue'
 import SprintPanel from '@/components/dashboard/SprintPanel.vue'
@@ -24,7 +26,7 @@ import TodayMeetingsPanel from '@/components/dashboard/TodayMeetingsPanel.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { PERMISSIONS, getProjectRoleMeta, getRoleMeta } from '@/constants/roles.js'
-import { fetchProjectDashboard } from '@/services/dashboardService.js'
+import { fetchBlockerSignals, fetchProjectDashboard } from '@/services/dashboardService.js'
 import { useAuthStore } from '@/stores/authStore.js'
 import { useWorkspaceStore } from '@/stores/workspaceStore.js'
 import { DASHBOARD_FOCUS, dashboardFocus, showsTeamWorkload } from '@/utils/dashboardFocus.js'
@@ -35,6 +37,7 @@ import {
   selectMyInReview,
   selectQaQueue,
 } from '@/utils/dashboardMetrics.js'
+import { findBlockers } from '@/utils/blockers.js'
 import { formatLongDate } from '@/utils/dates.js'
 import { projectRoleOf } from '@/utils/permissions.js'
 
@@ -53,6 +56,14 @@ const { data, status, error, reload, refresh, refreshSoon } = useAsyncData(
   },
 )
 
+// The blocker radar's releases, deployments and Git links, only for those who can see Releases. Loaded on
+// their own: if they fail, the radar uses the tasks alone and the rest of the dashboard is unaffected.
+const seesReleases = computed(() => auth.canIn(workspace.currentProjectId, 'releases.view'))
+const signals = useAsyncData(
+  () => (workspace.currentProjectId && workspace.status === 'ready' && seesReleases.value ? workspace.currentProjectId : null),
+  (projectId) => fetchBlockerSignals(projectId),
+)
+
 // Everything that changes the stats, sprint, QA summary, activity feed or member list.
 const DASHBOARD_EVENTS = new Set([
   'task.saved',
@@ -62,11 +73,17 @@ const DASHBOARD_EVENTS = new Set([
   'channel.created',
   'project.saved',
 ])
+// What changes the radar's release data (task changes come with the dashboard's own tasks).
+const SIGNAL_EVENTS = new Set(['release.saved', 'deployment.created', 'git.linked'])
 
 useLiveEvents((event) => {
-  if (event.type === 'resync') refresh()
-  else if (event.type === 'user.saved') refreshSoon() // a member's name, title or picture
-  else if (DASHBOARD_EVENTS.has(event.type) && event.projectId === workspace.currentProjectId) refreshSoon()
+  if (event.type === 'resync') {
+    refresh()
+    signals.refresh()
+  } else if (event.type === 'user.saved') refreshSoon() // a member's name, title or picture
+  else if (event.projectId !== workspace.currentProjectId) return
+  else if (DASHBOARD_EVENTS.has(event.type)) refreshSoon()
+  else if (SIGNAL_EVENTS.has(event.type)) signals.refreshSoon()
 })
 
 // A workspace with no project (a new one, or someone not in any yet): nothing to load, so the panels
@@ -92,6 +109,20 @@ const qaSummary = computed(() => computeQaSummary(data.value?.qaSummary))
 const sprintProgress = computed(() => computeSprintProgress(data.value?.sprint, tasks.value))
 const qaQueue = computed(() => selectQaQueue(tasks.value))
 const myInReview = computed(() => selectMyInReview(tasks.value, userId.value))
+// Waits for the release data only while it is still coming the first time; after that (or without it,
+// or when it failed) the radar works from what it has.
+const signalsLoading = computed(() => signals.status.value === 'loading' && !signals.data.value)
+const signalsFailed = computed(() => seesReleases.value && signals.status.value === 'error')
+const blockers = computed(() => {
+  if (!data.value) return []
+  const extra = seesReleases.value && signals.data.value ? signals.data.value : {}
+  return findBlockers({
+    tasks: tasks.value,
+    gitLinks: extra.gitLinks ?? [],
+    deployments: extra.deployments ?? [],
+    releases: extra.releases ?? [],
+  })
+})
 
 /** "Frontend Developer in Customer Portal", or the workspace role for admins, managers and viewers. */
 const roleLabel = computed(() => {
@@ -381,6 +412,14 @@ const todayLabel = formatLongDate()
         </div>
         <div class="dashboard__aside">
           <TodayMeetingsPanel />
+          <BlockerRadarPanel
+            :items="blockers"
+            :project-key="workspace.currentProject?.key"
+            :show-delivery-link="seesReleases"
+            :loading="isLoading || signalsLoading"
+            :tasks-only="signalsFailed"
+            @retry="signals.reload()"
+          />
           <SprintPanel :sprint="sprintProgress" :loading="isLoading" />
           <ActivityFeed :items="activity" :users-by-id="usersById" :loading="isLoading" />
         </div>

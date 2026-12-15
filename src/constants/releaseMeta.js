@@ -8,9 +8,15 @@ export const RELEASE_STATUSES = [
   { key: 'released', label: 'Released', tone: 'teal' },
 ]
 
+/**
+ * In the order a release moves through them (backend Deployment). `testing`: where QA tests
+ * (Delivery's "ready to test" and the release checklist's "Deployed for testing").
+ */
 export const ENVIRONMENTS = [
-  { key: 'staging', label: 'Staging' },
-  { key: 'production', label: 'Production' },
+  { key: 'development', label: 'Development', short: 'Dev', tone: 'neutral', testing: false },
+  { key: 'staging', label: 'Staging', short: 'Staging', tone: 'blue', testing: true },
+  { key: 'uat', label: 'UAT', short: 'UAT', tone: 'amber', testing: true },
+  { key: 'production', label: 'Production', short: 'Prod', tone: 'violet', testing: false },
 ]
 
 export const DEPLOYMENT_STATUSES = [

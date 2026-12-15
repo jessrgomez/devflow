@@ -298,9 +298,12 @@ endpoints it maps to.
 | POST   | `/projects/{projectId}/releases` | Managers and admins: `{ version, name, description, targetDate }` | `releaseService.createRelease` |
 | PATCH  | `/releases/{releaseId}` | Managers and admins: any of those fields | `releaseService.updateRelease` |
 | GET    | `/projects/{projectId}/deployments` | The project's deployments, newest first | `releaseService.fetchProjectReleases` |
-| POST   | `/releases/{releaseId}/deployments` | Managers and admins: `{ environment, status, commitSha, url, notes }`; a successful production one ships the release | `releaseService.recordDeployment` |
+| POST   | `/releases/{releaseId}/deployments` | Managers and admins: `{ environment, status, commitSha, url, notes }`; environment development, staging, uat or production; a successful production one ships the release | `releaseService.recordDeployment` |
 | PATCH  | `/tasks/{taskId}` | Also takes `releaseId` (a planned release of the task's project, or `null`) | `taskService.updateTask` |
 | GET    | `/projects/{projectId}/git-links`, `/tasks/{taskId}/git-links` | Commits and pull requests linked to tasks | `releaseService` |
+| GET    | `/tasks/{taskId}/handoff` | The story's or task's Dev → QA handoff; **204** when none was written (always for a bug) | `handoffService.fetchTaskHandoff` |
+| PUT    | `/tasks/{taskId}/handoff` | Writes or replaces it (`tasks.update`, works in the project): `{ whatChanged, howToTest, environment, notes }`; environment development, staging, uat or null. **400** for a bug | `handoffService.saveTaskHandoff` |
+| GET    | `/projects/{projectId}/handoffs` | The project's handoffs (stories and tasks) | `releaseService.fetchProjectDelivery` |
 | GET    | `/bugs?projectId=&q=&status=&severity=&priority=&assigneeId=&sort=&page=&size=` | One page of bugs in a project (or `projectId=all`), with `counts` (total, open, inProgress, resolved). `sort`: newest, oldest, severity, updated; `assigneeId` can be `unassigned`; size 1–50 | `bugService.fetchBugs` |
 | POST   | `/projects/{projectId}/bugs` | Reports a bug: `{ title, description, stepsToReproduce, expectedResult, actualResult, severity, priority, environment, browserDevice, assigneeId, relatedTaskId }`. The key and reporter are set by the server | `bugService.createBug` |
 | GET    | `/bugs/{key}` | The bug with its attachments, `availableActions` (the steps you can take now), `canEdit` and `version` (its task's; list rows have it too) | `bugService.fetchBug` |
@@ -491,6 +494,7 @@ Project events go to whoever can see the project and the event's module (`chat.v
 | `meeting.minutes` | everyone | `{ meetingId }`: its minutes changed (written, published, revised, archived, an action item's progress, a document) |
 | `meeting.decisions` | everyone | `{ projectId }`: the project's Decision Log changed (a decision recorded, edited or its status changed, or minutes published); pages reload it with their own access |
 | `call.started` | everyone | the call `{ id, projectId, startedBy, startedByName, url, startedAt }`: pages offer "Join" |
+| `handoff.saved` | everyone | a story's or task's Dev → QA handoff (written or replaced) |
 | `notification.created` | the recipient | the notification, with its `actor` |
 | `notifications.read` | that user | `{ ids }` |
 | `conversation.read` | that user | `{ type, id, lastReadAt }` (for their other tabs) |
@@ -531,6 +535,7 @@ src/main/java/com/devflow/
   audit/         The audit log of account operations (admins can read it)
   search/        Global search across tasks, bugs, projects, people, test cases and releases
   integration/   Git links, the GitHub webhook (signature check, task keys), CI deployment reports
+  handoff/       Dev → QA handoffs on stories and tasks, their form rules
 src/main/resources/
   application.yml           Settings (see the table above)
   application-demo.yml      Adds the demo data migration
@@ -547,6 +552,7 @@ src/main/resources/
   db/migration/V11__role_permissions.sql  role_permissions: the role permission matrix (scope, role, permission), the defaults
   db/migration/V12__task_versions.sql  tasks.version (optimistic concurrency, If-Match; existing tasks start at 0)
   db/migration/V13__idempotency_keys.sql  idempotency_keys: kept answers to changes sent with Idempotency-Key (30 days)
+  db/migration/V14__device_sessions.sql  device_sessions: the Android app's sign-ins (hashed tokens)
   db/migration/V15__project_meetings.sql  projects.meeting_url, messages.link_url, notifications.subject_meeting_id,
                                        notification_preferences.meetings; project_calls, meetings, meeting_attendees,
                                        meeting_reminders; the meetings.* permissions' default rows
@@ -574,6 +580,8 @@ src/main/resources/
                                        entries linked when their title names exactly one meeting of the project
   db/migration/V24__meeting_templates.sql  meeting_templates (a project's saved meeting setups: name unique per
                                        project, agenda_items and attendee_ids JSON, optional start_time, version)
+  db/migration/V25__task_handoffs.sql  task_handoffs: one Dev → QA handoff per story or task (environment
+                                       development, staging, uat or NULL)
   db/demo/V1_1__demo_data.sql          Demo data (what the frontend's mock data was until Phase 8)
   db/demo/V2_1__demo_accounts.sql      Demo sign-in: roles and the shared demo password
   db/demo/V3_1__demo_releases.sql      Demo releases, deployments and Git links

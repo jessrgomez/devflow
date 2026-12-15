@@ -2,6 +2,7 @@
  * Release and deployment form rules. The API checks the same rules with the
  * same messages (backend ReleaseValidator and DeploymentValidator).
  */
+import { ENVIRONMENTS } from '@/constants/releaseMeta.js'
 import { parseLocalDate } from './dates.js'
 
 export const RELEASE_VERSION_MAX = 30
@@ -69,7 +70,9 @@ function isWebLink(text) {
 /** @param {{ environment, status, commitSha, url, notes }} values */
 export function validateDeploymentForm(values) {
   const errors = {}
-  if (!['staging', 'production'].includes(values.environment)) errors.environment = 'Choose staging or production.'
+  if (!ENVIRONMENTS.some((environment) => environment.key === values.environment)) {
+    errors.environment = 'Choose development, staging, uat or production.'
+  }
   if (!['succeeded', 'failed'].includes(values.status)) {
     errors.status = 'Choose whether the deployment succeeded or failed.'
   }

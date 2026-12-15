@@ -11,6 +11,7 @@ import BaseAvatar from '@/components/base/BaseAvatar.vue'
 import BaseDialog from '@/components/base/BaseDialog.vue'
 import StateMessage from '@/components/base/StateMessage.vue'
 import TaskDevelopment from './TaskDevelopment.vue'
+import TaskHandoff from './TaskHandoff.vue'
 import TaskDueDate from './TaskDueDate.vue'
 import TaskPriority from './TaskPriority.vue'
 import TaskTypeIcon from './TaskTypeIcon.vue'
@@ -190,6 +191,15 @@ const projectBoardLink = computed(() =>
         <p v-if="task.description" class="details__description">{{ task.description }}</p>
         <p v-else class="details__muted">No description yet.</p>
       </section>
+
+      <TaskHandoff
+        v-if="serverOnly && !isBug"
+        :task="task"
+        :users-by-id="usersById"
+        :can-edit="!readOnlyReason"
+        :can-see-git-links="auth.canIn(task.projectId, 'releases.view')"
+        class="details__section"
+      />
 
       <TaskDevelopment
         v-if="serverOnly && project && auth.canIn(task.projectId, 'releases.view')"

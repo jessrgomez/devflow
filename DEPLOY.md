@@ -149,7 +149,9 @@ When your pipeline deploys, it can tell DevFlow, so the Releases page shows the 
 production deployment marks the release as released.
 
 1. Set `DEVFLOW_DEPLOY_TOKEN` (at least 20 characters), restart, and store the same value as a CI secret.
-2. After deploying, call (the release must exist on the Releases page; `v2.14.0` and `2.14.0` both match it):
+2. After deploying, call (the release must exist on the Releases page; `v2.14.0` and `2.14.0` both match it).
+   `environment` is `development`, `staging`, `uat` or `production`; report each one, and the Delivery page
+   shows where every task is:
 
 ```bash
 curl -fsS -X POST https://devflow.example.com/api/integrations/deployments \

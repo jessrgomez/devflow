@@ -75,6 +75,13 @@ const routes = [
         meta: { title: 'QA Center', module: 'qa', offline: true },
       },
       {
+        // /delivery opens the selected project (the view adds its key); ?show=ready|mine filters it.
+        path: 'delivery/:projectKey?',
+        name: 'delivery',
+        component: () => import('@/views/DeliveryView.vue'),
+        meta: { title: 'Delivery', module: 'delivery' },
+      },
+      {
         // /releases opens the selected project (the view adds its key); ?release=2.14.0 opens a release.
         // No meta.title: the view sets the title, which would otherwise be overwritten on every ?release change.
         path: 'releases/:projectKey?',
@@ -187,7 +194,7 @@ router.beforeEach(async (to, from) => {
       if (project && !auth.canOpenModuleIn(module, project)) {
         return { name: 'forbidden', query: { from: to.fullPath } }
       }
-      if (!key && ['qa', 'releases', 'chat', 'meetings'].includes(String(to.name)) && !auth.canOpenModuleIn(module, workspace.currentProject)) {
+      if (!key && ['qa', 'delivery', 'releases', 'chat', 'meetings'].includes(String(to.name)) && !auth.canOpenModuleIn(module, workspace.currentProject)) {
         // "/qa" opens the selected project: pick one where the module is yours instead.
         const allowed = workspace.projects.find((candidate) => auth.canOpenModuleIn(module, candidate))
         if (allowed) return { name: to.name, params: { ...to.params, projectKey: allowed.key }, query: to.query }
