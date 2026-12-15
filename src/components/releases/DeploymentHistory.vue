@@ -40,7 +40,7 @@ const isSafeLink = (url) => isSafeEvidenceUrl({ type: 'link', url })
         </span>
         <div class="deploy__body">
           <p class="deploy__title">
-            <BaseBadge :tone="deployment.environment === 'production' ? 'violet' : 'blue'">
+            <BaseBadge :tone="getEnvironmentMeta(deployment.environment).tone">
               {{ getEnvironmentMeta(deployment.environment).label }}
             </BaseBadge>
             <span>{{ getDeploymentStatusMeta(deployment.status).label }}</span>

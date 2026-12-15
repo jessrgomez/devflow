@@ -2,6 +2,7 @@
  * Pure functions for the Releases page: ordering, progress, the readiness
  * checklist and release notes. No Vue, no API calls (unit tested).
  */
+import { ENVIRONMENTS, getEnvironmentMeta } from '@/constants/releaseMeta.js'
 import { latestResultByCase } from './qaMetrics.js'
 import { normalizeVersion } from './releaseValidation.js'
 
@@ -58,6 +59,17 @@ export function sortReleases(releases) {
   return [...planned, ...released]
 }
 
+/** Is this where QA tests (staging, UAT)? */
+export function isTestingEnvironment(environment) {
+  return ENVIRONMENTS.some((candidate) => candidate.key === environment && candidate.testing)
+}
+
+/** "staging or UAT" */
+function testingEnvironmentNames() {
+  const names = ENVIRONMENTS.filter((environment) => environment.testing).map((environment) => environment.label)
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names.at(-1)}` : names.join('')
+}
+
 /** "v2.14.0" (unless the version already starts with a v). */
 export function releaseLabel(release) {
   return /^v\d/i.test(release.version) ? release.version : `v${release.version}`
@@ -109,7 +121,9 @@ export function releaseReadiness(release, { tasks, testCases, results, deploymen
   const failing = linkedCases.filter((testCase) => ['failed', 'blocked'].includes(latest[testCase.id]?.status))
   const notRun = linkedCases.filter((testCase) => !latest[testCase.id])
 
-  const lastStaging = deploymentsOf(release, deployments).find((deployment) => deployment.environment === 'staging')
+  // Staging or UAT, whichever was deployed last: some teams test on one, some on both.
+  const lastTesting = deploymentsOf(release, deployments).find((deployment) => isTestingEnvironment(deployment.environment))
+  const lastTestingLabel = lastTesting ? getEnvironmentMeta(lastTesting.environment).label : ''
 
   const items = [
     {
@@ -141,14 +155,14 @@ export function releaseReadiness(release, { tasks, testCases, results, deploymen
             : `${linkedCases.length - notRun.length} of ${linkedCases.length} linked test cases passed${notRun.length ? `; ${notRun.length} not run yet` : ''}.`,
     },
     {
-      key: 'staging',
-      label: 'Deployed to staging',
-      state: lastStaging?.status === 'succeeded' ? 'ok' : 'problem',
-      detail: !lastStaging
-        ? 'Not deployed to staging yet.'
-        : lastStaging.status === 'succeeded'
-          ? 'The latest staging deployment succeeded.'
-          : 'The latest staging deployment failed.',
+      key: 'testing',
+      label: 'Deployed for testing',
+      state: lastTesting?.status === 'succeeded' ? 'ok' : 'problem',
+      detail: !lastTesting
+        ? `Not deployed to ${testingEnvironmentNames()} yet.`
+        : lastTesting.status === 'succeeded'
+          ? `The latest ${lastTestingLabel} deployment succeeded.`
+          : `The latest ${lastTestingLabel} deployment failed.`,
     },
   ]
   return { items, ready: items.every((item) => item.state !== 'problem') }

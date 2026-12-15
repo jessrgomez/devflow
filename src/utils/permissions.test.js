@@ -59,7 +59,9 @@ describe('which modules a person can open (sidebar, router guard, layout)', () =
   })
 
   it('shows project modules to people on a project, Team & roles to those who manage members', () => {
-    expect(open(MEMBER, QA_IN_WEB)).toEqual(['dashboard', 'my-tasks', 'projects', 'issues', 'qa', 'chat', 'releases', 'settings'])
+    expect(open(MEMBER, QA_IN_WEB)).toEqual([
+      'dashboard', 'my-tasks', 'projects', 'issues', 'qa', 'chat', 'delivery', 'releases', 'settings',
+    ])
     expect(open(MEMBER, { 'p-web': ['projects.view', PROJECT_PERMISSIONS.MANAGE_MEMBERS] })).toContain('team')
     expect(open([PERMISSIONS.MANAGE_USERS, PERMISSIONS.WORK_IN_ANY_PROJECT], {})).toContain('team')
   })

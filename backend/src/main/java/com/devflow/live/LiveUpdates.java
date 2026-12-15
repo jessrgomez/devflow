@@ -3,6 +3,7 @@ package com.devflow.live;
 import com.devflow.bug.BugResponses.BugSummary;
 import com.devflow.chat.ChatResponses.ChannelResponse;
 import com.devflow.chat.ChatResponses.MessageResponse;
+import com.devflow.handoff.HandoffResponse;
 import com.devflow.integration.GitLinkResponse;
 import com.devflow.notification.NotificationResponse;
 import com.devflow.project.ProjectResponse;
@@ -80,6 +81,11 @@ public class LiveUpdates {
 
     public void deploymentRecorded(DeploymentResponse deployment) {
         toEveryone("deployment.created", deployment.projectId(), deployment);
+    }
+
+    /** A story's or task's Dev → QA handoff was written (bugs have none, so projects.view is enough). */
+    public void handoffSaved(HandoffResponse handoff) {
+        toEveryone("handoff.saved", handoff.projectId(), handoff);
     }
 
     /** A commit or pull request that mentions a task was linked to it (GitHub webhook). */

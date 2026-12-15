@@ -1,17 +1,19 @@
 <script setup>
 /*
- * In the task details panel: the release the task ships in, and the pull
- * requests and commits that mention its key (linked by the GitHub webhook).
- * Loads with the panel and stays current through live updates.
+ * In the task details panel: where the task is on its way to production (TaskTimeline), the
+ * release it ships in, and the pull requests and commits that mention its key (linked by the
+ * GitHub webhook). Loads with the panel and stays current through live updates.
  */
 import { computed } from 'vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import BaseBadge from '@/components/base/BaseBadge.vue'
+import TaskTimeline from './TaskTimeline.vue'
 import { useAsyncData } from '@/composables/useAsyncData.js'
 import { useLiveEvents } from '@/composables/useLiveEvents.js'
 import { getPullRequestStateMeta, getReleaseStatusMeta } from '@/constants/releaseMeta.js'
-import { fetchReleases, fetchTaskGitLinks } from '@/services/releaseService.js'
+import { fetchDeployments, fetchReleases, fetchTaskGitLinks } from '@/services/releaseService.js'
 import { formatRelativeTime } from '@/utils/dates.js'
+import { taskTimeline } from '@/utils/deliveryTimeline.js'
 import { isSafeEvidenceUrl } from '@/utils/evidence.js'
 import { releaseLabel } from '@/utils/releaseMetrics.js'
 
@@ -23,18 +25,29 @@ const props = defineProps({
 const { data, status, reload, refreshSoon } = useAsyncData(
   () => props.task.id,
   async () => {
-    const [links, releases] = await Promise.all([fetchTaskGitLinks(props.task.id), fetchReleases(props.task.projectId)])
-    return { links, releases }
+    const [links, releases, deployments] = await Promise.all([
+      fetchTaskGitLinks(props.task.id),
+      fetchReleases(props.task.projectId),
+      fetchDeployments(props.task.projectId),
+    ])
+    return { links, releases, deployments }
   },
 )
 
 useLiveEvents((event) => {
   const aboutThisTask = event.type === 'git.linked' && event.data.taskId === props.task.id
-  const aboutItsRelease = event.type === 'release.saved' && event.projectId === props.task.projectId
+  const aboutItsRelease =
+    ['release.saved', 'deployment.created'].includes(event.type) && event.projectId === props.task.projectId
   if (aboutThisTask || aboutItsRelease || event.type === 'resync') refreshSoon()
 })
 
 const release = computed(() => data.value?.releases.find((item) => item.id === props.task.releaseId) ?? null)
+// Recomputed from the task prop too, so a status change shows at once.
+const timeline = computed(() =>
+  data.value
+    ? taskTimeline(props.task, { links: data.value.links, release: release.value, deployments: data.value.deployments })
+    : null,
+)
 const pullRequests = computed(() => (data.value?.links ?? []).filter((link) => link.kind === 'pull_request'))
 const commits = computed(() => (data.value?.links ?? []).filter((link) => link.kind === 'commit'))
 const isSafeLink = (url) => isSafeEvidenceUrl({ type: 'link', url })
@@ -51,6 +64,8 @@ const isSafeLink = (url) => isSafeEvidenceUrl({ type: 'link', url })
     </p>
 
     <template v-else>
+      <TaskTimeline v-if="timeline" :timeline="timeline" />
+
       <p class="details-dev__release">
         <AppIcon name="tag" :size="16" />
         <template v-if="release">

@@ -105,7 +105,7 @@ class IntegrationsIT extends ApiIntegrationTest {
         deploy("""
                 {"project": "WEB", "version": "2.14.0", "environment": "qa"}""")
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errors.environment").value("Choose staging or production."));
+                .andExpect(jsonPath("$.errors.environment").value("Choose development, staging, uat or production."));
     }
 
     @Test

@@ -133,7 +133,7 @@ class ReleasesIT extends ApiIntegrationTest {
         postJson("/api/releases/rel-web-2-13/deployments", """
                 {"environment": "qa", "status": "maybe", "commitSha": "not-a-sha", "url": "ftp://x"}""")
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errors.environment").value("Choose staging or production."))
+                .andExpect(jsonPath("$.errors.environment").value("Choose development, staging, uat or production."))
                 .andExpect(jsonPath("$.errors.status").value("Choose whether the deployment succeeded or failed."))
                 .andExpect(jsonPath("$.errors.commitSha").value("Enter a commit SHA: 7 to 40 letters a–f and digits."))
                 .andExpect(jsonPath("$.errors.url").value("Enter a full link, starting with https://"));

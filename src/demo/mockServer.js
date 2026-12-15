@@ -9,6 +9,7 @@
  * here runs on the phone.
  */
 import { ApiError } from '@/services/http.js'
+import { toHandoffPayload, validateHandoffForm } from '@/utils/handoffValidation.js'
 import { checkMeetingLink, isSafeMeetingLink } from '@/utils/meetingLink.js'
 import { isWeekdayIn, occurrencesBetween, REPEATS } from '@/utils/meetingOccurrences.js'
 import { isValidTimeZone } from '@/utils/meetingValidation.js'
@@ -541,6 +542,34 @@ route('GET', '/tasks/:id/git-links', ({ uid, params }) => {
   requireTask(uid, params.id)
   return data.gitLinks.filter((g) => g.taskId === params.id)
     .sort((a, b) => newestFirst('updatedAt')(a, b) || b.id.localeCompare(a.id))
+})
+// Dev → QA handoffs (backend HandoffService): stories and tasks only; whoever may edit tasks writes them.
+route('GET', '/tasks/:id/handoff', ({ uid, params }) => {
+  const task = requireTask(uid, params.id)
+  return task.type === 'bug' ? null : (data.handoffs.find((h) => h.taskId === task.id) ?? null)
+})
+route('PUT', '/tasks/:id/handoff', ({ uid, params, body }) => {
+  const task = requireTask(uid, params.id)
+  const p = project(task.projectId)
+  if (!canWorkIn(uid, p) || !can(uid, p, 'tasks.update')) throw forbidden('You can’t edit tasks in this project.')
+  if (task.type === 'bug') throw invalid({ task: 'Bugs carry their own steps to reproduce, so they don’t need a QA handoff.' })
+  const values = {
+    whatChanged: String(body?.whatChanged ?? ''), howToTest: String(body?.howToTest ?? ''),
+    environment: body?.environment || '', notes: String(body?.notes ?? ''),
+  }
+  const errors = validateHandoffForm(values)
+  if (Object.keys(errors).length) throw invalid(errors)
+  const existing = data.handoffs.find((h) => h.taskId === task.id)
+  const handoff = { taskId: task.id, projectId: p.id, ...toHandoffPayload(values), writtenById: uid, writtenAt: nowIso() }
+  if (existing) Object.assign(existing, handoff)
+  else data.handoffs.push(handoff)
+  record(p.id, 'handoff', existing ? 'updated the QA handoff of' : 'handed over', task.key, existing ? {} : { detail: 'to QA' })
+  return handoff
+})
+route('GET', '/projects/:id/handoffs', ({ uid, params }) => {
+  requireProject(uid, params.id)
+  const bugIds = new Set(data.tasks.filter((t) => t.projectId === params.id && t.type === 'bug').map((t) => t.id))
+  return data.handoffs.filter((h) => h.projectId === params.id && !bugIds.has(h.taskId))
 })
 route('GET', '/tasks/:id/test-results', ({ uid, params }) => {
   requireTask(uid, params.id)

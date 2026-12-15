@@ -1,7 +1,7 @@
 <script setup>
 /*
  * The checklist before shipping: tasks done, no open bugs, tests passing,
- * deployed to staging. Each line says what's left, not just a red mark.
+ * deployed for testing (staging or UAT). Each line says what's left, not just a red mark.
  */
 import AppIcon from '@/components/base/AppIcon.vue'
 import BasePanel from '@/components/base/BasePanel.vue'

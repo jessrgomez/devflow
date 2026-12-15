@@ -10,7 +10,7 @@
  *   'everyone'  every signed-in person
  *   'projects'  people who can see at least one project (admins and managers always)
  *   'team'      admins, and whoever may change some project's members
- * `view` (Issues & Bugs, QA Center, Team Chat, Releases): the module's view key in the role
+ * `view` (Issues & Bugs, QA Center, Team Chat, Delivery, Releases): the module's view key in the role
  * permission matrix; the module shows for whoever has it in at least one project, and its pages
  * only for those projects (canOpenModuleIn).
  * The API checks every action again: hiding a link is not a security control.
@@ -116,6 +116,20 @@ export const MODULES = [
     available: true,
     summary: 'A call link per project, one-click calls and scheduled meetings with reminders.',
     planned: ['Project call link', 'Start and join calls', 'Scheduled meetings', 'Reminders'],
+  },
+  {
+    // "Saan na?": the same data as Releases (same view key), seen by environment.
+    name: 'delivery',
+    view: 'releases.view',
+    access: 'projects',
+    path: '/delivery',
+    label: 'Delivery',
+    icon: 'map-pin',
+    section: 'main',
+    phase: 10,
+    available: true,
+    summary: 'What is on each environment, what QA can test now, and what is waiting for a deployment.',
+    planned: ['Board by environment', 'Ready to test', 'Waiting for a deployment'],
   },
   {
     name: 'releases',

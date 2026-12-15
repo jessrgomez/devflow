@@ -18,6 +18,7 @@ const TYPE_STYLES = {
   test_passed: { icon: 'check-circle', tone: 'teal' },
   test_blocked: { icon: 'ban', tone: 'amber' },
   deploy: { icon: 'rocket', tone: 'navy' },
+  handoff: { icon: 'clipboard-check', tone: 'teal' },
   created: { icon: 'plus', tone: 'neutral' },
   assigned: { icon: 'user', tone: 'amber' },
   completed: { icon: 'check', tone: 'teal' },

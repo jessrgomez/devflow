@@ -14,7 +14,9 @@ import java.util.regex.Pattern;
  */
 final class DeploymentValidator {
 
-    static final Set<String> ENVIRONMENTS = Set.of(Deployment.STAGING, Deployment.PRODUCTION);
+    static final Set<String> ENVIRONMENTS = Set.of(Deployment.DEVELOPMENT, Deployment.STAGING, Deployment.UAT,
+            Deployment.PRODUCTION);
+    static final String ENVIRONMENT_MESSAGE = "Choose development, staging, uat or production.";
     static final Set<String> STATUSES = Set.of(Deployment.SUCCEEDED, Deployment.FAILED);
     static final Pattern COMMIT_SHA = Pattern.compile("^[0-9a-f]{7,40}$");
     static final int URL_MAX = 2048;
@@ -38,7 +40,7 @@ final class DeploymentValidator {
     static FieldErrors validate(Values values) {
         FieldErrors errors = new FieldErrors();
         if (!ENVIRONMENTS.contains(values.environment())) {
-            errors.add("environment", "Choose staging or production.");
+            errors.add("environment", ENVIRONMENT_MESSAGE);
         }
         if (!STATUSES.contains(values.status())) {
             errors.add("status", "Choose whether the deployment succeeded or failed.");

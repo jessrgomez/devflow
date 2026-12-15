@@ -4,7 +4,10 @@
  *                                            GET  /api/projects/{projectId}/deployments
  *                                            GET  /api/projects/{projectId}/git-links
  *                                            GET  /api/projects/{projectId}/tasks, /test-cases, /test-results
+ *   fetchProjectDelivery(projectId)       -> GET  /api/projects/{projectId}/releases, /deployments,
+ *                                                 /git-links, /tasks, /handoffs
  *   fetchReleases(projectId)              -> GET  /api/projects/{projectId}/releases
+ *   fetchDeployments(projectId)           -> GET  /api/projects/{projectId}/deployments
  *   createRelease(projectId, input)       -> POST  /api/projects/{projectId}/releases
  *   updateRelease(releaseId, changes)     -> PATCH /api/releases/{releaseId}
  *   recordDeployment(releaseId, input)    -> POST  /api/releases/{releaseId}/deployments
@@ -32,8 +35,27 @@ export async function fetchProjectReleases(projectId) {
   return { releases, deployments, gitLinks, tasks, testCases, results }
 }
 
+/** What the Delivery page needs for one project (no test data: it doesn't need the QA Center). */
+export async function fetchProjectDelivery(projectId) {
+  const base = `/projects/${encodeURIComponent(projectId)}`
+  const options = { simulatable: true }
+  const [releases, deployments, gitLinks, tasks, handoffs] = await Promise.all([
+    api.get(`${base}/releases`, options),
+    api.get(`${base}/deployments`, options),
+    api.get(`${base}/git-links`, options),
+    api.get(`${base}/tasks`, options),
+    api.get(`${base}/handoffs`, options),
+  ])
+  return { releases, deployments, gitLinks, tasks, handoffs }
+}
+
 export function fetchReleases(projectId) {
   return api.get(`/projects/${encodeURIComponent(projectId)}/releases`)
+}
+
+/** The project's deployments, newest first. */
+export function fetchDeployments(projectId) {
+  return api.get(`/projects/${encodeURIComponent(projectId)}/deployments`)
 }
 
 /** input: { version, name, description, targetDate } */

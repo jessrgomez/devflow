@@ -87,7 +87,17 @@ describe('releaseReadiness', () => {
     expect(byKey.tasks.detail).toBe('1 of 3 done; still open: WEB-1, WEB-2.')
     expect(byKey.bugs.detail).toBe('1 open bug: WEB-2.')
     expect(byKey.tests.state).toBe('problem') // the newest result counts, not the older pass
-    expect(byKey.staging.detail).toBe('The latest staging deployment failed.')
+    expect(byKey.testing.detail).toBe('The latest Staging deployment failed.')
+  })
+
+  it('counts a UAT deployment for testing, and not a development one', () => {
+    const deployed = (environment) =>
+      releaseReadiness(release, {
+        ...ready,
+        deployments: [{ releaseId: 'rel-1', environment, status: 'succeeded', deployedAt: '2026-10-28T11:00:00.000Z' }],
+      }).items.find((item) => item.key === 'testing')
+    expect(deployed('uat')).toMatchObject({ state: 'ok', detail: 'The latest UAT deployment succeeded.' })
+    expect(deployed('development')).toMatchObject({ state: 'problem', detail: 'Not deployed to Staging or UAT yet.' })
   })
 
   it('treats an empty release as not ready, and no linked tests as nothing to check', () => {
@@ -95,7 +105,7 @@ describe('releaseReadiness', () => {
     const byKey = Object.fromEntries(readiness.items.map((item) => [item.key, item]))
     expect(byKey.tasks.state).toBe('problem')
     expect(byKey.tests.state).toBe('none')
-    expect(byKey.staging.detail).toBe('Not deployed to staging yet.')
+    expect(byKey.testing.detail).toBe('Not deployed to Staging or UAT yet.')
   })
 })
 
